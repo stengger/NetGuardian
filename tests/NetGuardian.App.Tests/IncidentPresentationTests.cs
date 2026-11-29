@@ -151,4 +151,104 @@ public sealed class IncidentPresentationTests
             Assert.False(raw.IsExpanded);
         });
     }
+
+    [Theory]
+    [InlineData(1040, 660, false)]
+    [InlineData(960, 600, true)]
+    public void 历史列表尚未滚到底时滚轮也能直接查看经过并返回概览(int width, int height, bool english)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var (view, history, page, inner) = ShowLongHistory(window, width, height, english);
+            var timeline = (TextBlock)view.FindName("TimelineHeading");
+            var steps = (ItemsControl)view.FindName("StepsList");
+            var firstStep = (FrameworkElement)steps.ItemContainerGenerator.ContainerFromIndex(0);
+            var selected = view.SelectedIncidentId;
+            Assert.True(page.ScrollableHeight > 0);
+            Assert.True(inner.ScrollableHeight > 20);
+            var historyOffset = inner.VerticalOffset;
+
+            // 从真实列表项发出滚轮路由，确保内部滚动容器没有截走页面滚动。
+            var row = (ListBoxItem)history.ItemContainerGenerator.ContainerFromIndex(0);
+            Wheel(row, -120);
+            DesktopFixture.Layout(window, width, height);
+            Assert.True(page.VerticalOffset > 0, "历史列表仍有记录时，页面应立即向下滚动。");
+            Assert.Equal(historyOffset, inner.VerticalOffset);
+
+            for (var i = 0; i < 12 && firstStep.TranslatePoint(new(), page).Y + firstStep.ActualHeight > page.ViewportHeight; i++)
+            {
+                Wheel(row, -120);
+                DesktopFixture.Layout(window, width, height);
+            }
+            var timelineY = timeline.TranslatePoint(new(), page).Y;
+            Assert.InRange(timelineY, 0, page.ViewportHeight - timeline.ActualHeight);
+            Assert.InRange(firstStep.TranslatePoint(new(), page).Y, 0, page.ViewportHeight - firstStep.ActualHeight);
+            Assert.Equal(historyOffset, inner.VerticalOffset);
+            Assert.Equal(selected, view.SelectedIncidentId);
+            DesktopFixture.Save(window, $"故障经过滚轮直达-{width}-{english}.png");
+
+            inner.ScrollToVerticalOffset(10);
+            DesktopFixture.Layout(window, width, height);
+            historyOffset = inner.VerticalOffset;
+            Assert.True(historyOffset > 0);
+            var pageOffset = page.VerticalOffset;
+            Wheel(inner, 120);
+            DesktopFixture.Layout(window, width, height);
+            Assert.True(page.VerticalOffset < pageOffset, "历史列表不在顶部时，页面也应优先向上滚动。");
+            Assert.Equal(historyOffset, inner.VerticalOffset);
+        });
+    }
+
+    [Theory]
+    [InlineData(-120)]
+    [InlineData(120)]
+    public void 页面到达边界后仍能用滚轮浏览历史记录(int delta)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var (_, _, page, inner) = ShowLongHistory(window, 1040, 660, false);
+            inner.ScrollToVerticalOffset(10);
+            if (delta < 0) page.ScrollToBottom();
+            else page.ScrollToTop();
+            DesktopFixture.Layout(window, 1040, 660);
+            var pageOffset = page.VerticalOffset;
+            var historyOffset = inner.VerticalOffset;
+            Wheel(inner, delta);
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.Equal(pageOffset, page.VerticalOffset);
+            Assert.True(delta < 0 ? inner.VerticalOffset > historyOffset : inner.VerticalOffset < historyOffset);
+        });
+    }
+
+    private static (IncidentTimelineView View, ListBox History, ScrollViewer Page, ScrollViewer Inner) ShowLongHistory(
+        Window window, int width, int height, bool english)
+    {
+        var view = new IncidentTimelineView();
+        ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
+        DesktopFixture.ShowPage(window, "IncidentPanel");
+        view.SetLanguage(english);
+        view.ShowIncidents(Enumerable.Range(0, 60).Select(i =>
+        {
+            var incident = Incident($"故障-{i}", "实验室网络", IncidentOutcome.NaturalRecovery);
+            return incident with { Steps = Enumerable.Range(0, 30).Select(step =>
+                new IncidentStep($"步骤-{i}-{step}", incident.StartedAt.AddSeconds(step),
+                    IncidentStepKind.Failure, "后台守护", "session", "实验室网络")).ToArray() };
+        }).ToArray());
+        DesktopFixture.Layout(window, width, height);
+        var history = (ListBox)view.FindName("HistoryList");
+        return (view, history, DesktopFixture.Descendants(view).OfType<ScrollViewer>().First(),
+            DesktopFixture.Descendants(history).OfType<ScrollViewer>().First());
+    }
+
+    private static void Wheel(UIElement target, int delta)
+    {
+        var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+        {
+            RoutedEvent = Mouse.PreviewMouseWheelEvent
+        };
+        target.RaiseEvent(args);
+        if (args.Handled) return;
+        args.RoutedEvent = Mouse.MouseWheelEvent;
+        target.RaiseEvent(args);
+    }
 }

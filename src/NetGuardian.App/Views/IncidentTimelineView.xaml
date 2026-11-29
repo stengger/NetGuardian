@@ -44,7 +44,7 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="IncidentPageScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <StackPanel>
             <Border x:Name="ObservabilityCard" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
@@ -104,7 +104,7 @@
                         <TextBlock x:Name="HistoryHeading" Text="历史故障" Style="{DynamicResource SectionTitleStyle}" />
                         <ListBox x:Name="HistoryList" AutomationProperties.Name="故障时间与恢复结果"
                                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                MaxHeight="232" SelectionChanged="HistorySelectionChanged"
+                                MaxHeight="232" SelectionChanged="HistorySelectionChanged" PreviewMouseWheel="HistoryPreviewMouseWheel"
                                 Background="Transparent" BorderThickness="0" Padding="0"
                                 ItemContainerStyle="{StaticResource IncidentHistoryRowStyle}">
                             <ListBox.ItemTemplate>

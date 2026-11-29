@@ -170,6 +170,19 @@ public partial class IncidentTimelineView : UserControl
         LatencyTrendLine.Points = pts;
     }
 
+    private void HistoryPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || e.Delta == 0 || Keyboard.Modifiers != ModifierKeys.None) return;
+        var page = IncidentPageScrollViewer;
+        if (e.Delta > 0 ? page.VerticalOffset <= 0 : page.VerticalOffset >= page.ScrollableHeight) return;
+        // 整页优先滚动，让故障经过可直接到达；页面到边界后仍可浏览历史列表。
+        e.Handled = true;
+        page.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent
+        });
+    }
+
     private void HistorySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_refreshing) Render(true);
