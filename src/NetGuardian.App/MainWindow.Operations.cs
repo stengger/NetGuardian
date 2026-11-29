@@ -128,6 +128,9 @@ public partial class MainWindow
                 }
                 break;
             }
+            case EngineEventKind.PrimaryFailbackRollbackFailed:
+                Log(string.Format(_localizer.T("PrimaryFailbackRollbackFailedLog"), args[0], args[1]), UiLogLevel.Warning, UiLogSource.Recovery);
+                break;
             case EngineEventKind.PrimaryFailbackRolledBack:
                 Log(string.Format(_localizer.T("PrimaryFailbackRolledBackLog"), args[0], args[1]), UiLogLevel.Warning, UiLogSource.Recovery);
                 break;

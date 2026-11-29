@@ -31,7 +31,8 @@ public enum EngineEventKind
     RecoverySuppressedByHealthyEthernet,
     PrimaryFailbackStarted,
     PrimaryFailbackSucceeded,
-    PrimaryFailbackRolledBack
+    PrimaryFailbackRolledBack,
+    PrimaryFailbackRollbackFailed
 }
 
 public sealed class EngineEventArgs : EventArgs

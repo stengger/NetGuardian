@@ -649,6 +649,7 @@ public sealed partial class MonitoringEngine : IDisposable
         DateTimeOffset? roundDeadline = null)
     {
         token.ThrowIfCancellationRequested();
+        _lastValidationReport = null;
         // 已启动的连接操作必须收尾后才释放检查控制权，避免停止后延迟切网。
         var profile = _profilesProvider().FirstOrDefault(item => RecoveryPlanner.SsidEquals(item.Ssid, ssid));
         using var deadline = new CancellationTokenSource(timeout);
@@ -680,6 +681,7 @@ public sealed partial class MonitoringEngine : IDisposable
                 var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(validationToken).WaitAsync(validationToken);
                 // 公网探测保留独立预算，不能被已结束的地址等待预算截断。
                 var report = await ProbeAsync(policy, diagnostics, token, connection);
+                _lastValidationReport = report;
                 token.ThrowIfCancellationRequested();
                 if (report.Ok)
                 {

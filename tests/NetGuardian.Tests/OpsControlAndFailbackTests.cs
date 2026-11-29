@@ -142,6 +142,32 @@ public sealed class OpsControlAndFailbackTests
         Assert.Equal("Backup-WiFi", wifi.CurrentSsid);
     }
 
+    [Fact]
+    public async Task 主网和备用网均失败不得报告已经回滚()
+    {
+        var policy = new MonitorPolicy { EnablePrimaryFailback = true };
+        var profiles = new[] {
+            new WifiProfile { Ssid = "Primary-WiFi", Priority = 0, CredentialSaved = true },
+            new WifiProfile { Ssid = "Backup-WiFi", Priority = 1, CredentialSaved = true }
+        };
+        var wifi = new StubWifiClient("Backup-WiFi", [new WifiNetwork("Primary-WiFi", 90, "WPA2-Personal", "CCMP", true, true)]);
+        var first = true;
+        var tester = new StubConnectivityTester((ssid, _) => {
+            var healthy = first; first = false;
+            return new ConnectivityReport { CurrentSsid = ssid, State = healthy ? NetworkState.Healthy : NetworkState.InternetIssue };
+        });
+        var events = new List<EngineEventArgs>();
+        using var engine = new MonitoringEngine(wifi, tester, new StubCommandRunner(), () => policy, () => profiles)
+        { WifiValidationTimeout = TimeSpan.FromMilliseconds(300), SsidPollInterval = TimeSpan.FromMilliseconds(1) };
+        engine.EngineEvent += (_, e) => events.Add(e);
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.PrimaryFailbackRolledBack);
+        Assert.Contains(events, e => e.Kind.ToString() == "PrimaryFailbackRollbackFailed");
+        Assert.True(engine.FailureStreak > 0);
+        Assert.True(engine.NextCheckAt <= DateTimeOffset.Now.AddSeconds(12));
+    }
+
     private sealed class StubWifiClient : IWifiClient
     {
         private readonly IReadOnlyList<WifiNetwork> _scanList;

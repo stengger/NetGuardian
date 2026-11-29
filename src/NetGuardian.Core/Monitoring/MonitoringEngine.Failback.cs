@@ -9,6 +9,7 @@ namespace NetGuardian.Core.Monitoring;
 public sealed partial class MonitoringEngine
 {
     private DateTimeOffset? _lastPrimaryFailbackAttemptAt;
+    private ConnectivityReport? _lastValidationReport;
     private readonly Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? _wiredInternetProbe;
 
     private Task<(bool Healthy, string? AdapterName)> CheckWiredInternetHealthyAsync(
@@ -131,14 +132,33 @@ public sealed partial class MonitoringEngine
         if (switched)
         {
             RememberVerifiedWifi(primary.Ssid);
+            PublishFailbackReport(primary.Ssid, true);
             Raise(EngineEventKind.PrimaryFailbackSucceeded, primary.Ssid);
             return;
         }
 
         // 回切主 Wi-Fi 未能通过公网校验，立即回滚到原先可用的备用 Wi-Fi。
-        await TryRecoveryStepAsync(
+        var rolledBack = await TryRecoveryStepAsync(
             () => ConnectAndValidateAsync(policy, currentSsid, budget, cancellationToken),
             cancellationToken);
-        Raise(EngineEventKind.PrimaryFailbackRolledBack, primary.Ssid, currentSsid);
+        cancellationToken.ThrowIfCancellationRequested();
+        PublishFailbackReport(currentSsid, rolledBack);
+        Raise(rolledBack ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackRollbackFailed,
+            primary.Ssid, currentSsid);
+    }
+
+    private void PublishFailbackReport(string ssid, bool healthy)
+    {
+        // 连接命令失败或出口改变时，不得继续公布切换前的健康报告。
+        var report = _lastValidationReport;
+        if (report is null || report.Ok != healthy)
+            report = new ConnectivityReport { State = healthy ? NetworkState.Healthy : NetworkState.Failed,
+                CurrentSsid = ssid, Summary = healthy ? "公网验证通过" : "主网回切与备用网回滚均未确认联网" };
+        lock (_lifecycle)
+        {
+            _lastCheckHealthy = healthy;
+            _failureStreak = healthy ? 0 : Math.Max(1, _failureStreak);
+        }
+        CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
     }
 }
