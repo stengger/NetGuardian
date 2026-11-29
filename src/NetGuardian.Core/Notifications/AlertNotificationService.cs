@@ -22,7 +22,7 @@ public sealed class AlertNotificationService
 
     private readonly string _queueFilePath;
     private readonly ILogSink? _log;
-    private readonly Func<string, string, int, CancellationToken, Task<(bool Ok, string? Error)>> _transport;
+    private readonly Func<NotificationChannelType, string, string, int, CancellationToken, Task<(bool Ok, string? Error)>> _transport;
     private readonly object _queueLock = new();
 
     public AlertNotificationService(
@@ -34,7 +34,9 @@ public sealed class AlertNotificationService
         var baseDir = string.IsNullOrWhiteSpace(dataDirectory) ? GuardianPaths.DefaultDirectory : dataDirectory;
         _queueFilePath = Path.Combine(baseDir, "alerts", "pending-notifications.json");
         _log = log;
-        _transport = transport ?? ((url, json, timeoutSec, ct) => PostJsonAsync(url, json, timeoutSec, httpHandler, ct));
+        _transport = transport is null
+            ? (channel, url, json, timeoutSec, ct) => PostJsonAsync(channel, url, json, timeoutSec, httpHandler, ct)
+            : (_, url, json, timeoutSec, ct) => transport(url, json, timeoutSec, ct);
     }
 
     public string QueueFilePath => _queueFilePath;
@@ -111,7 +113,7 @@ public sealed class AlertNotificationService
         }
 
         var payload = BuildPayloadJson(settings.Channel, message);
-        var (ok, error) = await _transport(settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
+        var (ok, error) = await _transport(settings.Channel, settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
         if (ok)
         {
             _log?.Write($"[Notify] Sent {message.EventKind} via {settings.Channel} ({NotificationSettings.RedactWebhookUrl(settings.WebhookUrl)}).");
@@ -151,7 +153,7 @@ public sealed class AlertNotificationService
             DateTimeOffset.UtcNow);
 
         var payload = BuildPayloadJson(settings.Channel, testMsg);
-        var (ok, error) = await _transport(settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
+        var (ok, error) = await _transport(settings.Channel, settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
         return ok
             ? new NotificationDispatchResult(true, false, null)
             : new NotificationDispatchResult(false, false, SanitizeError(error, settings.WebhookUrl));
@@ -190,7 +192,7 @@ public sealed class AlertNotificationService
             }
 
             var payload = BuildPayloadJson(settings.Channel, item);
-            var (ok, _) = await _transport(settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
+            var (ok, _) = await _transport(settings.Channel, settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
             if (ok)
             {
                 deliveredIds.Add(item.Id);
@@ -311,10 +313,12 @@ public sealed class AlertNotificationService
         {
             return error;
         }
-        return error.Replace(rawUrl, NotificationSettings.RedactWebhookUrl(rawUrl), StringComparison.OrdinalIgnoreCase);
+        var cleaned = DiagnosticTextRedactor.Redact(error.Replace(rawUrl, "[已脱敏地址]", StringComparison.OrdinalIgnoreCase), []);
+        return cleaned.Length <= 256 ? cleaned : cleaned[..256];
     }
 
     private static async Task<(bool Ok, string? Error)> PostJsonAsync(
+        NotificationChannelType channel,
         string url,
         string jsonPayload,
         int timeoutSeconds,
@@ -328,15 +332,26 @@ public sealed class AlertNotificationService
                 : new HttpClient(handler, disposeHandler: false);
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 3, 30));
             using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
-            using var response = await client.PostAsync(url, content, cancellationToken);
-            if (response.IsSuccessStatusCode)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(client.Timeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) return (false, $"HTTP {(int)response.StatusCode}");
+            if (channel == NotificationChannelType.GenericWebhook) return (true, null);
+            const int maxResponseBytes = 64 * 1024;
+            if (response.Content.Headers.ContentLength > maxResponseBytes) return (false, "通知渠道响应超过64KiB限制。");
+            using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[4096];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, timeout.Token)) > 0)
             {
-                return (true, null);
+                if (buffer.Length + read > maxResponseBytes) return (false, "通知渠道响应超过64KiB限制。");
+                buffer.Write(chunk, 0, read);
             }
-
-            return (false, $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+            return NotificationResponseValidator.Validate(channel, Encoding.UTF8.GetString(buffer.ToArray()));
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or IOException)
         {
             return (false, ex.Message);
         }
