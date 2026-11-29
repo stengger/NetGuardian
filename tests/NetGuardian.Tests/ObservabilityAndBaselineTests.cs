@@ -64,16 +64,33 @@ public sealed class ObservabilityAndBaselineTests : IDisposable
                 [new IncidentStep("s4", now.AddDays(-20), IncidentStepKind.Failure, "test", "sess-4", "Dorm-Net", "drop")])
         };
 
-        var sla7 = NetworkObservabilityAnalyzer.ComputeSla(incidents, 7, now);
+        // 明确提供每段观测依据，保留原来的算术和排行验证。
+        var points = new List<NetworkObservation>();
+        var cursor = now.AddDays(-30);
+        var sequence = 0;
+        void Segment(DateTimeOffset from, DateTimeOffset to, ObservationState state)
+        {
+            var session = (++sequence).ToString();
+            points.Add(new(session + "a", session, from, state, 31 * 86400));
+            points.Add(new(session + "b", session, to, state, 31 * 86400));
+        }
+        foreach (var incident in incidents.OrderBy(i => i.StartedAt))
+        {
+            Segment(cursor, incident.StartedAt, ObservationState.Healthy);
+            cursor = incident.EndedAt!.Value;
+            Segment(incident.StartedAt, cursor, ObservationState.Offline);
+        }
+        Segment(cursor, now, ObservationState.Healthy);
+        var sla7 = NetworkObservabilityAnalyzer.ComputeSla(incidents, 7, now, points);
         Assert.Equal(3, sla7.IncidentCount);
         Assert.Equal(2, sla7.RecoveredCount);
         Assert.Equal(15.0, sla7.MttrMinutes); // (10 + 20) / 2
         Assert.Equal(20.0, sla7.LongestOutageMinutes);
-        Assert.InRange(sla7.AvailabilityPercent, 99.5, 99.7); // 40 min / (7*1440 min) = ~99.60%
+        Assert.InRange(sla7.AvailabilityPercent!.Value, 99.5, 99.7); // 40 min / (7*1440 min) = ~99.60%
         Assert.Equal("Lab-WiFi", sla7.WifiStabilityRanking[0].Ssid);
         Assert.Equal(2, sla7.WifiStabilityRanking[0].OutageCount);
 
-        var sla30 = NetworkObservabilityAnalyzer.ComputeSla(incidents, 30, now);
+        var sla30 = NetworkObservabilityAnalyzer.ComputeSla(incidents, 30, now, points);
         Assert.Equal(4, sla30.IncidentCount);
         Assert.Equal(3, sla30.RecoveredCount);
     }

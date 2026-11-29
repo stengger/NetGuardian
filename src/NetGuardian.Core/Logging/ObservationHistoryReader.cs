@@ -46,7 +46,8 @@ public sealed class ObservationHistoryReader(IEnumerable<string> directories)
         Errors = errors;
         if (changed) _observations = _files.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
             .SelectMany(kv => kv.Value.Observations).GroupBy(o => o.Id, StringComparer.Ordinal)
-            .Where(g => g.Distinct().Count() == 1).Select(g => g.First()).OrderBy(o => o.At).ToArray();
+            .SelectMany(g => g.Distinct().Count() == 1 ? g.Take(1)
+                : g.Distinct().Select(o => o with { State = ObservationState.Unknown })).Distinct().OrderBy(o => o.At).ToArray();
         return _observations;
     }
 

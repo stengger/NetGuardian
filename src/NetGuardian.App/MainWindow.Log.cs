@@ -25,6 +25,8 @@ public partial class MainWindow
     private string _logReadError = "";
 
     private IncidentHistoryReader? _incidentReader;
+    private ObservationHistoryReader? _observationReader;
+    private IReadOnlyList<NetworkObservation> _networkObservations = [];
     private IncidentTimelineView? _incidentView;
     private IReadOnlyList<IncidentSummary> IncidentHistory { get; set; } = [];
     private bool IncidentEnglish => _localizer.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
@@ -80,6 +82,7 @@ public partial class MainWindow
             Path.Combine(GuardianPaths.MachineDirectory, "logs"), Path.Combine(GuardianPaths.UserDirectory, "logs")
         }.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!);
         _incidentReader = new(directories);
+        _observationReader = new(directories);
         _persistedLogReader = new(directories, MaxLogLines, localizer: _localizer);
         _logRefreshTimer.Interval = TimeSpan.FromSeconds(2);
         _logRefreshTimer.Tick += async (_, _) => await RefreshPersistedLogsAsync();
@@ -97,19 +100,22 @@ public partial class MainWindow
             var result = await Task.Run(() =>
             {
                 var batch = _persistedLogReader.Read();
-                return (Batch: batch, Incidents: _incidentReader.Read(), Summary: batch.Entries.Count > 0 ? _journal.GetSummary() : null);
+                return (Batch: batch, Incidents: _incidentReader.Read(), Observations: _observationReader?.Read() ?? [], Summary: batch.Entries.Count > 0 ? _journal.GetSummary() : null);
             });
             if (_resourcesCleaned) return;
             var previousCount = _eventLogStore.Entries.Count;
             // 无新增记录时只清理过期项，不重建视图，保留正在阅读的选择与滚动位置。
             EventLogPresentation.ImportHistory(LogGrid, _eventLogStore, result.Batch.Entries, DateTimeOffset.Now);
+            var observationsChanged = !ReferenceEquals(_networkObservations, result.Observations);
+            _networkObservations = result.Observations;
             if (!ReferenceEquals(IncidentHistory, result.Incidents))
             {
                 IncidentHistory = result.Incidents;
                 UpdateIncidentViews();
                 RebuildRecentEvents();
             }
-            _logReadError = string.Join(Environment.NewLine, result.Batch.Errors.Concat(_incidentReader.Errors));
+            else if (observationsChanged) RefreshObservabilitySummary();
+            _logReadError = string.Join(Environment.NewLine, result.Batch.Errors.Concat(_incidentReader.Errors).Concat(_observationReader?.Errors ?? []));
             UpdateLogScope();
             UpdateLogViewInfo();
             if (result.Batch.Entries.Count > 0 || previousCount != _eventLogStore.Entries.Count) RebuildRecentEvents();

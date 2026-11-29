@@ -37,6 +37,7 @@ public sealed class IncidentTimelineTests : IDisposable
         await engine.CheckNowAsync();
         var reader = new IncidentHistoryReader([_directory]);
         var first = Assert.Single(reader.Read());
+        Assert.Contains(new ObservationHistoryReader([_directory]).Read(), o => o.State == ObservationState.Unknown);
         Assert.Equal("主网", first.OriginalNetwork);
         Assert.Equal(3, first.SwitchAttempts);
         Assert.Equal(2, first.WifiAssociations);

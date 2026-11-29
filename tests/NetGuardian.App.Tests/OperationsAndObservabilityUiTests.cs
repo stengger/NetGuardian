@@ -143,6 +143,31 @@ public sealed class OperationsAndObservabilityUiTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 无观测显示数据不足并标明覆盖率与未知结果(bool english)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var host = (ContentControl)window.FindName("IncidentViewHost");
+            var view = new IncidentTimelineView();
+            host.Content = view;
+            view.SetLanguage(english);
+            var sla = NetworkObservabilityAnalyzer.ComputeSla([], 7);
+            view.ShowObservability(sla, sla, new QualityTrendSummary(0, null, null, null, []));
+            Assert.Equal(english ? "Insufficient data" : "暂无足够数据", ((TextBlock)view.FindName("Obs7dValue")).Text);
+            var coverage = Assert.IsType<TextBlock>(view.FindName("Obs7dCoverageText"));
+            Assert.Contains("0.00%", coverage.Text);
+            Assert.Contains(english ? "unknown" : "结果未知", ((TextBlock)view.FindName("ObsRecoveryOutcomesText")).Text);
+            Assert.Contains(english ? "observed" : "已观测", ((TextBlock)view.FindName("Obs7dLabel")).Text);
+            DesktopFixture.ShowPage(window, "IncidentPanel");
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.True(coverage.ActualHeight > 0);
+            DesktopFixture.Save(window, english ? "观测覆盖-英文.png" : "观测覆盖-中文.png");
+        });
+    }
+
     [Fact]
     public void MainWindow_FormatsProxyVpnBannerAndSavesOpsPolicy()
     {

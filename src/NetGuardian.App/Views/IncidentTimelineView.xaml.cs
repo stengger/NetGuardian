@@ -42,8 +42,8 @@ public partial class IncidentTimelineView : UserControl
         TimelineHeading.Text = english ? "Incident timeline" : "本次故障经过";
         RawDetails.Header = english ? "Raw records and probe evidence" : "原始记录与探针证据";
         ObservabilityHeading.Text = english ? "Availability & quality baseline" : "可用性与质量基线概览";
-        Obs7dLabel.Text = english ? "7-day availability" : "近 7 天可用率";
-        Obs30dLabel.Text = english ? "30-day availability" : "近 30 天可用率";
+        Obs7dLabel.Text = english ? "7-day observed availability" : "近 7 天已观测时段可用率";
+        Obs30dLabel.Text = english ? "30-day observed availability" : "近 30 天已观测时段可用率";
         ObsMttrLabel.Text = english ? "Mean recovery (MTTR)" : "平均恢复 (MTTR)";
         ObsLongestLabel.Text = english ? "Longest / recovery rate" : "最长中断 / 恢复率";
         ObsTrendHeading.Text = english ? "Recent HTTPS latency trend" : "近期网络延迟趋势 (HTTPS)";
@@ -92,11 +92,19 @@ public partial class IncidentTimelineView : UserControl
     {
         var sla7 = _sla7 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 7);
         var sla30 = _sla30 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 30);
-        Obs7dValue.Text = $"{sla7.AvailabilityPercent:F2}%";
-        Obs30dValue.Text = $"{sla30.AvailabilityPercent:F2}%";
+        var insufficient = _english ? "Insufficient data" : "暂无足够数据";
+        Obs7dValue.Text = sla7.AvailabilityPercent is { } a7 ? $"{a7:F2}%" : insufficient;
+        Obs30dValue.Text = sla30.AvailabilityPercent is { } a30 ? $"{a30:F2}%" : insufficient;
+        var coverageLabel = _english ? "Coverage" : "覆盖率";
+        Obs7dCoverageText.Text = $"{coverageLabel} {sla7.CoveragePercent:F2}%";
+        Obs30dCoverageText.Text = $"{coverageLabel} {sla30.CoveragePercent:F2}%";
+        ObsRecoveryOutcomesText.Text = _english
+            ? $"{sla7.RecoveredCount} confirmed recovered · {sla7.UnrecoveredCount} unresolved · {sla7.UnknownRecoveryCount} unknown"
+            : $"已确认恢复 {sla7.RecoveredCount} · 尚未恢复 {sla7.UnrecoveredCount} · 结果未知 {sla7.UnknownRecoveryCount}";
         ObsMttrValue.Text = sla7.MttrMinutes is { } mttr ? $"{mttr:F1} min" : "—";
         var longest = sla7.LongestOutageMinutes is { } lo ? $"{lo:F1} min" : "—";
-        ObsLongestValue.Text = $"{longest} / {sla7.RecoveryRatePercent:F0}%";
+        var recoveryRate = sla7.RecoveryRatePercent is { } rate ? $"{rate:F0}%" : "—";
+        ObsLongestValue.Text = $"{longest} / {recoveryRate}";
 
         if (sla7.WifiStabilityRanking.Count == 0)
         {

@@ -57,22 +57,25 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock x:Name="Obs7dLabel" Text="近 7 天可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="Obs7dValue" Text="100.00%" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="Obs7dLabel" TextWrapping="Wrap" Text="近 7 天已观测时段可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="Obs7dValue" Text="暂无足够数据" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs7dCoverageText" Text="覆盖率 0.00%" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                            <TextBlock x:Name="Obs30dLabel" Text="近 30 天可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="Obs30dValue" Text="100.00%" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="Obs30dLabel" TextWrapping="Wrap" Text="近 30 天已观测时段可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="Obs30dValue" Text="暂无足够数据" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs30dCoverageText" Text="覆盖率 0.00%" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Margin="0,0,8,0">
                             <TextBlock x:Name="ObsMttrLabel" Text="平均恢复 (MTTR)" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="ObsMttrValue" Text="—" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ObsMttrValue" Text="—" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="3">
                             <TextBlock x:Name="ObsLongestLabel" Text="最长中断 / 恢复率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="ObsLongestValue" Text="— / 100%" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ObsLongestValue" Text="— / —" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
+                    <TextBlock x:Name="ObsRecoveryOutcomesText" Text="已确认恢复 0 · 尚未恢复 0 · 结果未知 0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     <Grid Margin="{DynamicResource SpacingFieldGap}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1.2*" />

@@ -185,15 +185,19 @@ public partial class MainWindow
         }
     }
 
+    private int _observabilityRevision;
     private void RefreshObservabilitySummary()
     {
         if (_incidentView is null || _resourcesCleaned) return;
         var baseline = _baselineStore;
         var history = IncidentHistory;
+        var observations = _networkObservations;
+        var now = DateTimeOffset.Now;
+        var revision = Interlocked.Increment(ref _observabilityRevision);
         _ = Task.Run(() =>
         {
-            var sla7 = NetworkObservabilityAnalyzer.ComputeSla(history, 7);
-            var sla30 = NetworkObservabilityAnalyzer.ComputeSla(history, 30);
+            var sla7 = NetworkObservabilityAnalyzer.ComputeSla(history, 7, now, observations);
+            var sla30 = NetworkObservabilityAnalyzer.ComputeSla(history, 30, now, observations);
             var samples = baseline?.ReadWindow(7) ?? [];
             var trend = NetworkObservabilityAnalyzer.SummarizeQualityTrend(samples);
             return (sla7, sla30, trend);
@@ -203,7 +207,7 @@ public partial class MainWindow
             {
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (!_resourcesCleaned)
+                    if (!_resourcesCleaned && revision == _observabilityRevision)
                     {
                         _incidentView?.ShowObservability(t.Result.sla7, t.Result.sla30, t.Result.trend);
                     }

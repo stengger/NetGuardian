@@ -23,7 +23,8 @@ public sealed partial class EventJournal
             lock (_syncRoot)
             {
                 // 覆盖记录在健康事件去重之前写入；心跳导入不走这条实际探测路径。
-                if (Volatile.Read(ref observing) != 0 && (report is not null || kind == IncidentStepKind.Boundary))
+                if (Volatile.Read(ref observing) != 0 && (report is not null || kind is IncidentStepKind.Boundary
+                    or IncidentStepKind.SwitchAttempt or IncidentStepKind.ReconnectAttempt or IncidentStepKind.ActionStarted))
                 {
                     var at = _time.GetLocalNow();
                     var state = kind == IncidentStepKind.Boundary ? ObservationState.Boundary

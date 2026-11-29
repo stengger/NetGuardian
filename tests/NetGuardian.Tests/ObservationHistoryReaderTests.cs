@@ -92,9 +92,26 @@ public sealed class ObservationHistoryReaderTests : IDisposable
         new EventJournal(directory, clock).ObserveIncidents(engine, "测试");
         engine.Start();
         await engine.CheckNowAsync();
-        var point = Assert.Single(new ObservationHistoryReader([directory]).Read().Where(o => o.State != ObservationState.Boundary));
+        var point = Assert.Single(new ObservationHistoryReader([directory]).Read(), o => o.State != ObservationState.Boundary);
         Assert.Equal(expected, point.State);
         Assert.Equal(132, point.MaxSilenceSeconds);
+    }
+
+    [Fact]
+    public void 大日志重复刷新保留缓存且冲突标识保留未知断点()
+    {
+        var path = Path.Combine(directory, "events-202611.jsonl");
+        File.WriteAllLines(path, Enumerable.Range(0, 10000).Select(i => Line(i.ToString(), i)));
+        var reader = new ObservationHistoryReader([directory]);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var initial = reader.Read();
+        var firstMs = watch.ElapsedMilliseconds;
+        Assert.Equal(10000, initial.Count);
+        watch.Restart();
+        for (var i = 0; i < 20; i++) Assert.Same(initial, reader.Read());
+        Console.WriteLine($"观测读取：10000点首次{firstMs}毫秒，20次无增量刷新{watch.ElapsedMilliseconds}毫秒。");
+        File.AppendAllText(path, Line("0", 0).Replace("Healthy", "Offline") + "\n");
+        Assert.Equal(ObservationState.Unknown, Assert.Single(reader.Read(), o => o.Id == "0").State);
     }
 
     private sealed class Clock : TimeProvider
