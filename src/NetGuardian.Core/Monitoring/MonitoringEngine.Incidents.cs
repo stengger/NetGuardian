@@ -9,6 +9,9 @@ public sealed partial class MonitoringEngine
     internal int ObservationBudgetSeconds => (int)Math.Ceiling(CheckTimeout.TotalSeconds) +
         Math.Clamp(_policyProvider().CheckIntervalSeconds, 1, 10) + 2;
 
+    internal int ObservationBudgetSecondsFor(bool healthy) => (int)Math.Ceiling(CheckTimeout.TotalSeconds)
+        + (healthy ? Math.Max(1, _policyProvider().CheckIntervalSeconds) : Math.Clamp(_policyProvider().CheckIntervalSeconds, 1, 10)) + 2;
+
     private void Observe(IncidentStepKind kind, string? target = null, string? detail = null,
         ConnectivityReport? report = null, bool afterAction = false) =>
         IncidentObserved?.Invoke(kind, target, detail, report, afterAction);

@@ -22,6 +22,17 @@ public sealed partial class EventJournal
         {
             lock (_syncRoot)
             {
+                // 覆盖记录在健康事件去重之前写入；心跳导入不走这条实际探测路径。
+                if (Volatile.Read(ref observing) != 0 && (report is not null || kind == IncidentStepKind.Boundary))
+                {
+                    var at = _time.GetLocalNow();
+                    var state = kind == IncidentStepKind.Boundary ? ObservationState.Boundary
+                        : kind == IncidentStepKind.PublicVerified ? ObservationState.Healthy
+                        : kind == IncidentStepKind.Failure ? ObservationState.Offline : ObservationState.Unknown;
+                    Append(new JournalRecord { Timestamp = at, Type = "observation",
+                        Observation = new(Guid.NewGuid().ToString("N"), session, at, state,
+                            engine.ObservationBudgetSecondsFor(state == ObservationState.Healthy)) });
+                }
                 if (kind == IncidentStepKind.PublicVerified && healthy) return;
                 healthy = kind == IncidentStepKind.PublicVerified;
                 var now = _time.GetLocalNow();
@@ -38,8 +49,11 @@ public sealed partial class EventJournal
         };
         engine.EngineEvent += (_, e) =>
         {
-            if (e.Kind == EngineEventKind.MonitorStarted) Interlocked.Exchange(ref observing, 1);
-            if (e.Kind == EngineEventKind.MonitorStopped && Interlocked.Exchange(ref observing, 0) == 0) return;
+            if (e.Kind == EngineEventKind.MonitorStarted)
+            {
+                lock (_syncRoot) { session = Guid.NewGuid().ToString("N"); healthy = false; Interlocked.Exchange(ref observing, 1); }
+            }
+            if (e.Kind == EngineEventKind.MonitorStopped && Volatile.Read(ref observing) == 0) return;
             string? Arg(int n) => e.Args.Count > n ? e.Args[n]?.ToString() : null;
             (IncidentStepKind? Kind, string? Target, string? Detail) entry = e.Kind switch
             {
@@ -70,6 +84,7 @@ public sealed partial class EventJournal
                 _ => ((IncidentStepKind?)null, null, null)
             };
             if (entry.Kind is { } kind) Write(kind, entry.Target, entry.Detail, null, false);
+            if (e.Kind == EngineEventKind.MonitorStopped) Interlocked.Exchange(ref observing, 0);
         };
     }
 }

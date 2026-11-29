@@ -17,6 +17,7 @@ public sealed class JournalRecord
     [JsonPropertyName("severity")] public string? Severity { get; set; }
     [JsonPropertyName("schema")] public int? Schema { get; set; }
     [JsonPropertyName("incident")] public IncidentStep? Incident { get; set; }
+    [JsonPropertyName("observation")] public NetworkObservation? Observation { get; set; }
 }
 
 public sealed record WeeklySummary(int OutageEpisodes, int RecoveryAttempts, int RecoverySuccesses);
