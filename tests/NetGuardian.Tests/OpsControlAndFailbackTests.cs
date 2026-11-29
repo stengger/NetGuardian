@@ -168,10 +168,51 @@ public sealed class OpsControlAndFailbackTests
         Assert.True(engine.NextCheckAt <= DateTimeOffset.Now.AddSeconds(12));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 回切期间出口变化或停止不得报告成功(bool stop)
+    {
+        var policy = new MonitorPolicy { EnablePrimaryFailback = true };
+        var profiles = new[] { new WifiProfile { Ssid = "Primary-WiFi", Priority = 0, CredentialSaved = true },
+            new WifiProfile { Ssid = "Backup-WiFi", Priority = 1, CredentialSaved = true } };
+        var wifi = new StubWifiClient("Backup-WiFi", [new WifiNetwork("Primary-WiFi", 90, "WPA2-Personal", "CCMP", true, true)]);
+        MonitoringEngine? active = null;
+        var probes = 0;
+        var events = new List<EngineEventArgs>();
+        ConnectivityReport? latest = null;
+        var tester = new StubConnectivityTester((ssid, _) =>
+        {
+            if (++probes > 1)
+            {
+                if (stop) active!.Stop();
+                else wifi.CurrentSsid = "出口已改变";
+            }
+            return new ConnectivityReport { CurrentSsid = ssid, State = NetworkState.Healthy };
+        });
+        using var engine = new MonitoringEngine(wifi, tester, new StubCommandRunner(), () => policy, () => profiles);
+        active = engine;
+        engine.EngineEvent += (_, e) => events.Add(e);
+        engine.CheckCompleted += (_, e) => latest = e.Report;
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.DoesNotContain(events, e => e.Kind is EngineEventKind.PrimaryFailbackSucceeded or EngineEventKind.PrimaryFailbackRolledBack);
+        if (stop)
+        {
+            Assert.False(engine.IsMonitoring);
+            Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.PrimaryFailbackRollbackFailed);
+        }
+        else
+        {
+            Assert.False(latest!.Ok);
+            Assert.Contains(events, e => e.Kind == EngineEventKind.PrimaryFailbackRollbackFailed);
+        }
+    }
+
     private sealed class StubWifiClient : IWifiClient
     {
         private readonly IReadOnlyList<WifiNetwork> _scanList;
-        public string? CurrentSsid { get; private set; }
+        public string? CurrentSsid { get; set; }
         public string? LastConnectionFailure => null;
         public string? LastAdapterEnableFailure => null;
 

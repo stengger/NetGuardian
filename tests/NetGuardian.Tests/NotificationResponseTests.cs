@@ -51,6 +51,51 @@ public sealed class NotificationResponseTests : IDisposable
         Assert.False((await svc.SendTestAsync(new NotificationSettings { Channel = NotificationChannelType.WeCom, WebhookUrl = "https://example.invalid/hook" })).Succeeded);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HTTP拒绝或取消不得确认送达(bool cancel)
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        var svc = new AlertNotificationService(directory, httpHandler: new AsyncResponseHandler(async token =>
+        {
+            if (cancel) await Task.Delay(Timeout.Infinite, token);
+            return new HttpResponseMessage(HttpStatusCode.BadGateway);
+        }));
+        var result = await svc.SendTestAsync(new NotificationSettings { Channel = NotificationChannelType.WeCom,
+            WebhookUrl = "https://example.invalid/hook?token=FAKE_SECRET" }, cancellationToken: cancellation.Token);
+        Assert.False(result.Succeeded);
+        Assert.DoesNotContain("FAKE_SECRET", result.ErrorMessage ?? "");
+    }
+
+    [Fact]
+    public async Task 补发期间新增通知不会被旧快照覆盖()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var svc = new AlertNotificationService(directory, httpHandler: new AsyncResponseHandler(async token =>
+        {
+            var call = Interlocked.Increment(ref calls);
+            if (call == 2) { entered.SetResult(); await release.Task.WaitAsync(token); }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(call == 2 ? "{\"errcode\":0}" : "{\"errcode\":93000}") };
+        }));
+        var settings = new NotificationSettings { Enabled = true, Channel = NotificationChannelType.WeCom, WebhookUrl = "https://example.invalid/hook" };
+        var message = new AlertNotificationMessage("one", AlertEventKind.OfflineDetected, "模拟", "测试", null, DateTimeOffset.UtcNow);
+        await svc.NotifyAsync(settings, message);
+        var flush = svc.FlushPendingAsync(settings);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try { await svc.NotifyAsync(settings, message with { Id = "two" }); }
+        finally { release.SetResult(); }
+        Assert.Equal(1, await flush);
+        Assert.Equal("two", Assert.Single(svc.GetPendingSnapshot()).Id);
+    }
+
+    private sealed class AsyncResponseHandler(Func<CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => send(token);
+    }
+
     private sealed class ResponseHandler(Func<string> body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

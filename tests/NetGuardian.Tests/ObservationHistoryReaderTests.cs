@@ -55,11 +55,14 @@ public sealed class ObservationHistoryReaderTests : IDisposable
         Assert.Equal("two", Assert.Single(reader.Read()).Id);
     }
 
-    [Fact]
-    public async Task 实际探测每次记录健康点且重启监控更换会话()
+    [Theory]
+    [InlineData(90)]
+    [InlineData(300)]
+    [InlineData(3600)]
+    public async Task 实际探测每次记录健康点且重启监控更换会话(int interval)
     {
         var clock = new Clock();
-        var policy = new MonitorPolicy { CheckIntervalSeconds = 60, EnableAutoSwitch = false, EnableCurrentWifiReconnect = false };
+        var policy = new MonitorPolicy { CheckIntervalSeconds = interval, EnableAutoSwitch = false, EnableCurrentWifiReconnect = false };
         using var engine = new MonitoringEngine(new FakeWifiClient { CurrentSsid = "测试" }, new Tester(), new FakeCommandRunner(), () => policy, () => [], clock);
         new EventJournal(directory, clock).ObserveIncidents(engine, "测试");
         engine.Start();
@@ -69,7 +72,7 @@ public sealed class ObservationHistoryReaderTests : IDisposable
         var reader = new ObservationHistoryReader([directory]);
         var healthy = reader.Read().Where(o => o.State == ObservationState.Healthy).ToArray();
         Assert.Equal(2, healthy.Length);
-        Assert.All(healthy, o => Assert.Equal(182, o.MaxSilenceSeconds));
+        Assert.All(healthy, o => Assert.Equal(interval + 122, o.MaxSilenceSeconds));
         engine.Stop();
         engine.Start();
         clock.Advance(30);
