@@ -281,6 +281,11 @@ try
                     deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted)
                 && budget.TryReserve("ComputerRestart", DateTimeOffset.UtcNow, TimeSpan.FromHours(24)))
             {
+                // 持久化预算也可能耗时，命令前再次核对当前授权与维护时段。
+                if (control.IsManualControl || engine.IsChecking || !store.TryLoad(out var finalSettings)
+                    || !ComputerRestartPlanner.ShouldRestart(finalSettings, NetworkState.AdapterFault,
+                        deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted))
+                    continue;
                 log.Write("设备故障持续超过门槛，已预留24小时重启预算；将在60秒后重启电脑。");
                 await commands.RunAsync("shutdown.exe", ["/r", "/t", "60", "/c", "NetGuardian：持续无线设备故障，执行已授权的恢复重启"], cancellation.Token);
             }

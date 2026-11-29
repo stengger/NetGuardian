@@ -133,5 +133,40 @@ public sealed class RecoveryBudgetTests : IDisposable
         Assert.Equal(expected, ComputerRestartPlanner.ShouldRestart(enabled, state, now.AddMinutes(-minutes), now, 30, recoveryAttemptsCompleted: true));
     }
 
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, true)]
+    [InlineData(30, false)]
+    public void 整机重启遵守临时暂停截止时间(int pauseMinutes, bool expected)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var settings = new AppSettings { EnableComputerRestart = true };
+        settings.Policy.EnableHighRiskRecovery = true;
+        settings.Policy.PauseRecoveryUntilUtc = now.AddMinutes(pauseMinutes);
+        Assert.Equal(expected, ComputerRestartPlanner.ShouldRestart(settings, NetworkState.AdapterFault,
+            now.AddHours(-1), now, recoveryAttemptsCompleted: true));
+    }
+
+    [Theory]
+    [InlineData(1, 59, false)]
+    [InlineData(2, 0, true)]
+    [InlineData(4, 59, true)]
+    [InlineData(5, 0, false)]
+    public void 整机重启遵守本地维护窗口边界(int hour, int minute, bool suppressed)
+    {
+        var local = new DateTimeOffset(2026, 11, 29, hour, minute, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 11, 29, hour, minute, 0)));
+        var settings = new AppSettings { EnableComputerRestart = true };
+        settings.Policy.EnableHighRiskRecovery = true;
+        settings.Policy.EnableMaintenanceWindow = true;
+        settings.Policy.MaintenanceStartTime = "02:00";
+        settings.Policy.MaintenanceEndTime = "05:00";
+        Assert.Equal(!suppressed, ComputerRestartPlanner.ShouldRestart(settings, NetworkState.AdapterFault,
+            local.AddHours(-1), local.ToUniversalTime(), true));
+        settings.Policy.MaintenanceStartTime = "23:00";
+        settings.Policy.MaintenanceEndTime = "05:00";
+        Assert.Equal(hour < 5, !ComputerRestartPlanner.ShouldRestart(settings, NetworkState.AdapterFault,
+            local.AddHours(-1), local.ToUniversalTime(), true));
+    }
+
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 }

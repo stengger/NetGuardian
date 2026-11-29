@@ -62,7 +62,8 @@ public static class ComputerRestartPlanner
         var policy = settings.Policy;
         // 旧配置两项均为 false 时，引擎兼容执行两种动作；单项开启则严格遵循细分授权。
         var bothActionsEnabled = policy.EnableWlanServiceRestart == policy.EnableAdapterRestart;
-        return policy.EnableHighRiskRecovery && bothActionsEnabled
+        return !policy.IsRecoverySuppressed(now.ToLocalTime(), out _)
+            && policy.EnableHighRiskRecovery && bothActionsEnabled
             && ShouldRestart(settings.EnableComputerRestart, state, failedSince, now,
                 settings.DeviceFailureMinutesBeforeRestart, recoveryAttemptsCompleted);
     }
