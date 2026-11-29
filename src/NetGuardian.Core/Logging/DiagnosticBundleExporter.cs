@@ -53,21 +53,34 @@ public static class DiagnosticBundleExporter
 
         var tempZip = outputZipPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var includedEntries = new List<string>();
+        var secrets = new List<string>();
+        if (Uri.TryCreate(settings.Notifications.WebhookUrl, UriKind.Absolute, out var webhook))
+        {
+            if (!string.IsNullOrEmpty(webhook.UserInfo)) secrets.Add(webhook.UserInfo);
+            foreach (var parameter in webhook.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = parameter.Split('=', 2);
+                if (pair.Length == 2 && pair[1].Length > 0) secrets.Add(Uri.UnescapeDataString(pair[1]));
+            }
+            if (settings.Notifications.Channel == NotificationChannelType.Feishu)
+                secrets.Add(Uri.UnescapeDataString(webhook.Segments.LastOrDefault() ?? ""));
+        }
+        secrets.AddRange(settings.Profiles.Select(p => p.PortalAuth?.CredentialId ?? ""));
         try
         {
             using (var archive = ZipFile.Open(tempZip, ZipArchiveMode.Create, Encoding.UTF8))
             {
                 var redactedSettings = BuildRedactedSettingsPayload(settings);
-                WriteTextEntry(archive, "settings.redacted.json", JsonSerializer.Serialize(redactedSettings, JsonOptions));
+                WriteTextEntry(archive, "settings.redacted.json", JsonSerializer.Serialize(redactedSettings, JsonOptions), secrets);
                 includedEntries.Add("settings.redacted.json");
 
                 var proxySnapshot = proxySnapshotOverride ?? ProxyAndVpnInspector.Inspect();
-                WriteTextEntry(archive, "environment/proxy-vpn.json", JsonSerializer.Serialize(proxySnapshot, JsonOptions));
+                WriteTextEntry(archive, "environment/proxy-vpn.json", JsonSerializer.Serialize(proxySnapshot, JsonOptions), secrets);
                 includedEntries.Add("environment/proxy-vpn.json");
 
-                CopyOptionalFile(archive, Path.Combine(baseDir, "guardian-status.json"), "runtime/guardian-status.json", includedEntries);
-                CopyOptionalFile(archive, Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json", includedEntries);
-                CopyOptionalFile(archive, Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json", includedEntries);
+                CopyOptionalFile(archive, Path.Combine(baseDir, "guardian-status.json"), "runtime/guardian-status.json", includedEntries, secrets);
+                CopyOptionalFile(archive, Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json", includedEntries, secrets);
+                CopyOptionalFile(archive, Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json", includedEntries, secrets);
 
                 var logsDir = Path.Combine(baseDir, "logs");
                 if (Directory.Exists(logsDir))
@@ -81,8 +94,7 @@ public static class DiagnosticBundleExporter
                         }
 
                         var entryName = $"logs/{fileName}";
-                        CopyLogFileWithTailCap(archive, file, entryName);
-                        includedEntries.Add(entryName);
+                        CopyOptionalFile(archive, file, entryName, includedEntries, secrets);
                     }
                 }
 
@@ -98,7 +110,7 @@ public static class DiagnosticBundleExporter
                     excludedSensitiveDirectories = new[] { "portal-credentials" },
                     files = includedEntries
                 };
-                WriteTextEntry(archive, "manifest.json", JsonSerializer.Serialize(manifest, JsonOptions));
+                WriteTextEntry(archive, "manifest.json", JsonSerializer.Serialize(manifest, JsonOptions), secrets);
                 includedEntries.Add("manifest.json");
             }
 
@@ -195,48 +207,40 @@ public static class DiagnosticBundleExporter
         return false;
     }
 
-    private static void CopyOptionalFile(ZipArchive archive, string sourcePath, string entryName, List<string> included)
+    private static void CopyOptionalFile(ZipArchive archive, string sourcePath, string entryName, List<string> included, IReadOnlyCollection<string> secrets)
     {
-        if (!File.Exists(sourcePath))
-        {
-            return;
-        }
-
+        if (!File.Exists(sourcePath)) return;
         try
         {
-            using var fs = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-            using var dst = entry.Open();
-            fs.CopyTo(dst);
+            CopyLogFileWithTailCap(archive, sourcePath, entryName, secrets);
             included.Add(entryName);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 如果文件正在被并发替换且瞬间锁住，跳过不影响整包导出。
+            // 并发替换或独占锁定时跳过该文件，不读取门户凭据。
         }
     }
 
-    private static void CopyLogFileWithTailCap(ZipArchive archive, string sourcePath, string entryName)
+    private static void CopyLogFileWithTailCap(ZipArchive archive, string sourcePath, string entryName, IReadOnlyCollection<string> secrets)
     {
-        using var fs = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-        using var dst = entry.Open();
-        if (fs.Length <= MaxSingleLogFileBytes)
+        using var fs = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var truncated = fs.Length > MaxSingleLogFileBytes;
+        if (truncated)
         {
-            fs.CopyTo(dst);
-            return;
+            fs.Seek(-MaxSingleLogFileBytes, SeekOrigin.End);
+            // 丢弃首个残缺行，也避免从 UTF-8 多字节字符中间解码。
+            while (fs.ReadByte() is var b && b != -1 && b != '\n') { }
         }
-
-        var marker = Encoding.UTF8.GetBytes($"[NetGuardian] Truncated head; kept last {MaxSingleLogFileBytes} bytes.\n");
-        dst.Write(marker, 0, marker.Length);
-        fs.Seek(-MaxSingleLogFileBytes, SeekOrigin.End);
-        fs.CopyTo(dst);
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var content = reader.ReadToEnd();
+        if (truncated) content = "[NetGuardian] 已截断日志头部，仅保留末尾完整行。\n" + content;
+        WriteTextEntry(archive, entryName, content, secrets);
     }
 
-    private static void WriteTextEntry(ZipArchive archive, string entryName, string content)
+    private static void WriteTextEntry(ZipArchive archive, string entryName, string content, IReadOnlyCollection<string> secrets)
     {
         var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-        writer.Write(content);
+        writer.Write(DiagnosticTextRedactor.Redact(content, secrets));
     }
 }
