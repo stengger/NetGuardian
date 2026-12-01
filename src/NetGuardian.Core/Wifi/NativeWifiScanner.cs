@@ -151,32 +151,37 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
 
         try
         {
-            var numberOfItems = Marshal.ReadInt32(listPointer);
-            var current = IntPtr.Add(listPointer, 8);
-            var itemSize = Marshal.SizeOf<WlanAvailableNetwork>();
-            var networks = new List<WifiNetwork>();
-
-            for (var index = 0; index < numberOfItems; index++)
-            {
-                var item = Marshal.PtrToStructure<WlanAvailableNetwork>(current);
-                if (requireFresh && item.NumberOfBssids == 0) continue;
-                var ssid = DecodeSsid(item.Dot11Ssid);
-                networks.Add(new WifiNetwork(
-                    ssid,
-                    (int)item.WlanSignalQuality,
-                    FormatAuth(item.Dot11DefaultAuthAlgorithm),
-                    FormatCipher(item.Dot11DefaultCipherAlgorithm),
-                    item.SecurityEnabled,
-                    item.NetworkConnectable));
-                current = IntPtr.Add(current, itemSize);
-            }
-
-            return networks;
+            return ParseAvailableNetworks(listPointer, requireFresh);
         }
         finally
         {
             WlanFreeMemory(listPointer);
         }
+    }
+
+    /// <summary>解析 WLAN_AVAILABLE_NETWORK_LIST；恢复扫描只保留本次扫描实际看到的网络。</summary>
+    internal static List<WifiNetwork> ParseAvailableNetworks(IntPtr listPointer, bool requireFresh)
+    {
+        var numberOfItems = Marshal.ReadInt32(listPointer);
+        var itemSize = Marshal.SizeOf<WlanAvailableNetwork>();
+        var networks = new List<WifiNetwork>();
+
+        for (var index = 0; index < numberOfItems; index++)
+        {
+            // 按序号定位条目；跳过条目时不能停留在原地址，否则会漏掉其后的全部网络。
+            var item = Marshal.PtrToStructure<WlanAvailableNetwork>(IntPtr.Add(listPointer, 8 + index * itemSize));
+            if (requireFresh && item.NumberOfBssids == 0) continue;
+            var ssid = DecodeSsid(item.Dot11Ssid);
+            networks.Add(new WifiNetwork(
+                ssid,
+                (int)item.WlanSignalQuality,
+                FormatAuth(item.Dot11DefaultAuthAlgorithm),
+                FormatCipher(item.Dot11DefaultCipherAlgorithm),
+                item.SecurityEnabled,
+                item.NetworkConnectable));
+        }
+
+        return networks;
     }
 
     private static async Task<(HashSet<Guid> Completed, bool TimedOut)> ScanAndWaitAsync(
@@ -420,7 +425,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WlanAvailableNetwork
+    internal struct WlanAvailableNetwork
     {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
         public string ProfileName;
@@ -452,7 +457,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
         public uint Reserved;
     }
 
-    private enum Dot11AuthAlgorithm : uint
+    internal enum Dot11AuthAlgorithm : uint
     {
         Open = 1,
         SharedKey = 2,
@@ -465,7 +470,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
         Wpa3Sae = 9
     }
 
-    private enum Dot11CipherAlgorithm : uint
+    internal enum Dot11CipherAlgorithm : uint
     {
         None = 0x00,
         Wep40 = 0x01,
