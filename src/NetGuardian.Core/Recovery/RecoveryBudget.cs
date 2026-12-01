@@ -3,32 +3,85 @@ using NetGuardian.Core.SystemCommands;
 
 namespace NetGuardian.Core.Recovery;
 
-/// <summary>动作执行前持久化预算，进程重启不能绕过冷却；记录损坏时拒绝破坏性恢复。</summary>
+public enum RecoveryBudgetDecision { Reserved, CoolingDown, Unavailable }
+
+public sealed record RecoveryBudgetReservation(RecoveryBudgetDecision Decision, TimeSpan Remaining = default, string? Reason = null)
+{
+    public bool Granted => Decision == RecoveryBudgetDecision.Reserved;
+}
+
+/// <summary>
+/// 动作执行前持久化预算，进程重启不能绕过冷却。
+/// 记录损坏时另存原文件并重建，一个冷却期内仍拒绝破坏性恢复，之后自动恢复。
+/// </summary>
 public sealed class RecoveryBudget(string directory)
 {
+    private const string FileName = "recovery-budget.json";
+    // 损坏后无法得知上次执行时间，按“所有动作在重建时刻刚执行过”处理。
+    private const string RecordResetKey = "RecordReset";
     private readonly object _sync = new();
 
-    public bool TryReserve(string action, DateTimeOffset now, TimeSpan cooldown)
+    public bool TryReserve(string action, DateTimeOffset now, TimeSpan cooldown) => Reserve(action, now, cooldown).Granted;
+
+    public RecoveryBudgetReservation Reserve(string action, DateTimeOffset now, TimeSpan cooldown)
     {
         lock (_sync)
         {
+            var path = Path.Combine(directory, FileName);
             try
             {
                 Directory.CreateDirectory(directory);
-                var path = Path.Combine(directory, "recovery-budget.json");
-                var history = File.Exists(path)
-                    ? JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(path))
-                    : new Dictionary<string, DateTimeOffset>();
-                if (history is null) return false;
-                if (history.TryGetValue(action, out var previous) && now - previous < cooldown) return false;
+                var history = Load(path);
+                if (history is null) return ResetCorruptRecord(path, now);
+                if (LastRun(history, action) is { } previous && now - previous < cooldown)
+                    return new(RecoveryBudgetDecision.CoolingDown, cooldown - (now - previous));
                 history[action] = now;
-                File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(history));
-                File.Move(path + ".tmp", path, overwrite: true);
-                return true;
+                Save(path, history);
+                return new(RecoveryBudgetDecision.Reserved);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new(RecoveryBudgetDecision.Unavailable, Reason: $"无法读写恢复预算记录 {FileName}：{ex.Message}");
+            }
         }
     }
+
+    private static Dictionary<string, DateTimeOffset>? Load(string path)
+    {
+        if (!File.Exists(path)) return new();
+        try { return JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(path)); }
+        catch (JsonException) { return null; }
+    }
+
+    private static DateTimeOffset? LastRun(Dictionary<string, DateTimeOffset> history, string action)
+    {
+        DateTimeOffset? last = history.TryGetValue(action, out var previous) ? previous : null;
+        if (history.TryGetValue(RecordResetKey, out var reset) && (last is null || reset > last)) last = reset;
+        return last;
+    }
+
+    private static RecoveryBudgetReservation ResetCorruptRecord(string path, DateTimeOffset now)
+    {
+        // 先保留原文件再重建；任一步失败时原文件保持不变，下次重试。
+        File.Copy(path, path + ".corrupt", overwrite: true);
+        Save(path, new Dictionary<string, DateTimeOffset> { [RecordResetKey] = now });
+        return new(RecoveryBudgetDecision.Unavailable,
+            Reason: $"恢复预算记录损坏，原文件已另存为 {FileName}.corrupt 并重建；为安全起见，一个冷却期内不执行高风险动作。");
+    }
+
+    private static void Save(string path, Dictionary<string, DateTimeOffset> history)
+    {
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(history));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+}
+
+/// <summary>持久化预算拒绝执行。动作没有发出，调用方不得按“已执行”处理。</summary>
+public sealed class RecoveryBudgetDeniedException(string action, RecoveryBudgetReservation reservation)
+    : InvalidOperationException(reservation.Reason ?? $"动作 {action} 仍在持久化冷却期，剩余 {reservation.Remaining}。")
+{
+    public string Action { get; } = action;
+    public RecoveryBudgetReservation Reservation { get; } = reservation;
 }
 
 public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, RecoveryBudget budget, Func<TimeSpan> cooldown,
@@ -43,8 +96,9 @@ public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, Reco
     private async Task<SystemCommandResult> RunAsync(string action, Func<CancellationToken, Task<SystemCommandResult>> run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!budget.TryReserve(action, DateTimeOffset.UtcNow, cooldown()))
-            return new SystemCommandResult(75, "动作仍在持久化冷却期，或无法安全保存恢复记录。");
+        var reservation = budget.Reserve(action, DateTimeOffset.UtcNow, cooldown());
+        // 未取得预算时动作没有发出，不能伪装成一次普通的命令失败。
+        if (!reservation.Granted) throw new RecoveryBudgetDeniedException(action, reservation);
         try { return await run(token); }
         finally
         {

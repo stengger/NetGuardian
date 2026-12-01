@@ -606,6 +606,12 @@ public sealed partial class MonitoringEngine : IDisposable
             commandResult = await run(cancellationToken);
         }
         catch (OperationCanceledException) { throw; }
+        catch (RecoveryBudgetDeniedException denied)
+        {
+            // 动作没有发出：不等待、不复测，也不能发出“已执行”事件；下一项动作由各自的预算决定。
+            ReportBudgetDenied(action, denied.Reservation);
+            return false;
+        }
         catch (Exception ex)
         {
             // 动作失败仍可重新验证；后续验证失败则交给外层结束本轮，不继续升级。
@@ -629,6 +635,19 @@ public sealed partial class MonitoringEngine : IDisposable
         Raise(EngineEventKind.HighRiskActionCompleted,
             action, commandResult.Ok, reportAfter.Ok, reportBefore.State.ToString(), reportAfter.State.ToString());
         return reportAfter.Ok || !RecoveryPlanner.IsDeviceLayerFailure(reportAfter.State);
+    }
+
+    private void ReportBudgetDenied(string action, RecoveryBudgetReservation reservation)
+    {
+        if (reservation.Decision == RecoveryBudgetDecision.CoolingDown)
+        {
+            Observe(IncidentStepKind.ActionResult, action, "未执行：仍在持久化冷却期");
+            Raise(EngineEventKind.HighRiskCooldownActive, reservation.Remaining);
+            return;
+        }
+        var reason = reservation.Reason ?? "恢复预算不可用。";
+        Observe(IncidentStepKind.ActionResult, action, $"未执行：{reason}");
+        Raise(EngineEventKind.CheckError, reason);
     }
 
     private bool IsSsidCoolingDown(string ssid) =>

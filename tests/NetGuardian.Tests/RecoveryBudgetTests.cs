@@ -1,4 +1,5 @@
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Settings;
 using Xunit;
@@ -77,9 +78,96 @@ public sealed class RecoveryBudgetTests : IDisposable
         var budget = new RecoveryBudget(_directory);
         Assert.True(budget.TryReserve("WlanService", DateTimeOffset.UtcNow, TimeSpan.FromHours(1)));
         var service = new BudgetedRecoveryService(new CompletedRecovery(), budget, () => TimeSpan.FromHours(1), tracker.RecordRecoveryAttempt);
-        Assert.Equal(75, (await service.RestartWlanServiceAsync()).ExitCode);
+        await Assert.ThrowsAsync<RecoveryBudgetDeniedException>(() => service.RestartWlanServiceAsync());
         await service.RestartAdapterAsync("WLAN");
         Assert.False(tracker.RecoveryAttemptsCompleted);
+    }
+
+    [Fact]
+    public void 冷却中的预约返回剩余时间()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var budget = new RecoveryBudget(_directory);
+        Assert.True(budget.TryReserve("Adapter", now, TimeSpan.FromMinutes(30)));
+        var denied = budget.Reserve("Adapter", now.AddMinutes(10), TimeSpan.FromMinutes(30));
+        Assert.Equal(RecoveryBudgetDecision.CoolingDown, denied.Decision);
+        Assert.Equal(TimeSpan.FromMinutes(20), denied.Remaining);
+    }
+
+    [Fact]
+    public void 记录损坏时另存原文件并在一个冷却期后恢复()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "recovery-budget.json");
+        File.WriteAllText(path, "{坏数据");
+        var now = DateTimeOffset.UtcNow;
+        var budget = new RecoveryBudget(_directory);
+
+        var first = budget.Reserve("WlanService", now, TimeSpan.FromMinutes(30));
+        Assert.Equal(RecoveryBudgetDecision.Unavailable, first.Decision);
+        Assert.Contains("recovery-budget.json.corrupt", first.Reason);
+        Assert.Equal("{坏数据", File.ReadAllText(path + ".corrupt"));
+        // 无法得知损坏前的执行时间，冷却期内所有动作都按刚执行过处理。
+        Assert.Equal(RecoveryBudgetDecision.CoolingDown, budget.Reserve("Adapter", now.AddMinutes(1), TimeSpan.FromMinutes(30)).Decision);
+        Assert.True(budget.TryReserve("WlanService", now.AddMinutes(31), TimeSpan.FromMinutes(30)));
+    }
+
+    [Fact]
+    public async Task 持久化冷却拒绝的高风险动作不等待复测也不按已执行上报()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var budget = new RecoveryBudget(_directory);
+        Assert.True(budget.TryReserve("WlanService", now, TimeSpan.FromHours(1)));
+        Assert.True(budget.TryReserve("Adapter", now, TimeSpan.FromHours(1)));
+        var (engine, commands, events) = BudgetedEngine(budget);
+        using (engine)
+        {
+            engine.Start();
+            // 复测前的等待设为 5 分钟；拒绝后若仍等待，这里会超时。
+            await engine.CheckNowAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.HighRiskActionCompleted);
+        Assert.Equal(2, events.Count(e => e.Kind == EngineEventKind.HighRiskCooldownActive));
+        Assert.DoesNotContain(commands.Invocations, i => i.FileName is "net.exe" or "netsh.exe");
+    }
+
+    [Fact]
+    public async Task 预算记录损坏时给出可区分的诊断而不按已执行上报()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(Path.Combine(_directory, "recovery-budget.json"), "{坏数据");
+        var (engine, commands, events) = BudgetedEngine(new RecoveryBudget(_directory));
+        using (engine)
+        {
+            engine.Start();
+            await engine.CheckNowAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.HighRiskActionCompleted);
+        Assert.Contains(events, e => e.Kind == EngineEventKind.CheckError
+            && e.Args[0]?.ToString()?.Contains("recovery-budget.json.corrupt") == true);
+        Assert.DoesNotContain(commands.Invocations, i => i.FileName is "net.exe" or "netsh.exe");
+    }
+
+    private static (MonitoringEngine Engine, FakeCommandRunner Commands, List<EngineEventArgs> Events) BudgetedEngine(RecoveryBudget budget)
+    {
+        var commands = new FakeCommandRunner();
+        var policy = new MonitorPolicy
+        {
+            CheckIntervalSeconds = 3600, ConsecutiveFailuresBeforeRecovery = 1, RecoveryCooldownSeconds = 0,
+            EnableAutoSwitch = false, EnableCurrentWifiReconnect = false, EnableWifiAdapterAutoEnable = false,
+            PreferEthernetWhenHealthy = false, EnableHighRiskRecovery = true, HighRiskAfterFailedRounds = 1
+        };
+        var service = new BudgetedRecoveryService(new HighRiskRecoveryService(commands), budget, () => TimeSpan.FromHours(1));
+        var engine = new MonitoringEngine(new FakeWifiClient(), new FakeConnectivityTester { NextState = NetworkState.WifiDisconnected },
+            commands, () => policy, () => [], highRiskService: service)
+        {
+            HighRiskSettleDelay = TimeSpan.FromMinutes(5), SsidPollInterval = TimeSpan.Zero, AdapterEnableSettleDelay = TimeSpan.Zero
+        };
+        var events = new List<EngineEventArgs>();
+        engine.EngineEvent += (_, e) => { lock (events) events.Add(e); };
+        return (engine, commands, events);
     }
 
     private sealed class CompletedRecovery : IHighRiskRecoveryService
