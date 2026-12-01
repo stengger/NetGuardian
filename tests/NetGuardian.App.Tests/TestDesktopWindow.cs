@@ -21,7 +21,7 @@ internal static class TestDesktopWindow
         return window.ShowDialog();
     }
 
-    private static void Prepare(Window window)
+    internal static void Prepare(Window window)
     {
         window.ShowInTaskbar = false;
         var hwnd = new WindowInteropHelper(window).EnsureHandle();

@@ -56,10 +56,12 @@ public partial class App : Application
         ApplyConfiguredTheme(_services.GetRequiredService<NetGuardian.Core.Settings.SettingsStore>().Load().Theme);
         var mainWindow = _services.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
-        mainWindow.Show();
-        // 主窗口拥有 HWND 后，自动主题才能绑定系统消息监听。
-        ApplyConfiguredTheme(_services.GetRequiredService<SettingsStore>().Load().Theme);
-        if (e.Args is ["--update-ready", var token] && Guid.TryParseExact(token, "N", out var job))
+        Guid? updateJob = e.Args is ["--update-ready", var token] && Guid.TryParseExact(token, "N", out var parsed) ? parsed : null;
+        // 主窗口加载后，自动主题才能绑定系统消息监听；留在托盘时推迟到首次打开窗口。
+        if (StartupWindowPresenter.Present(mainWindow, mainWindow.StartMinimizedToTray, updateJob is not null,
+                () => ApplyConfiguredTheme(_configuredTheme)))
+            ApplyConfiguredTheme(_services.GetRequiredService<SettingsStore>().Load().Theme);
+        if (updateJob is { } job)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {

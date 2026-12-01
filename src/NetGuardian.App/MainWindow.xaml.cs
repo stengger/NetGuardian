@@ -223,12 +223,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         });
         _ = Dispatcher.BeginInvoke(async () => await RunUiActionAsync(RefreshScheduledStartupSettingAsync));
         _ = Dispatcher.BeginInvoke(async () => await RunUiActionAsync(RefreshUserLogonStartupAsync));
-
-        if (_settings.StartMinimizedToTray)
-        {
-            HideToTray();
-        }
     }
+
+    /// <summary>启动时是否只保留托盘图标；由 App 决定是否显示窗口，构造函数里隐藏会被随后的 Show 覆盖。</summary>
+    internal bool StartMinimizedToTray => _settings.StartMinimizedToTray;
 
     private async void CheckNow_Click(object sender, RoutedEventArgs e) => await RunCheckAsync();
     private async void StartMonitor_Click(object sender, RoutedEventArgs e) => await StartMonitoringAsync();
