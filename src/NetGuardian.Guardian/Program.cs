@@ -238,6 +238,7 @@ try
     engine.Start();
     // 不阻塞心跳；引擎负责单轮超时，监督负责最终发现假死。
     var firstCheck = engine.CheckNowAsync(cancellation.Token);
+    var statusWriteFailing = false;
     while (!cancellation.IsCancellationRequested)
     {
         var stopRequest = Path.Combine(directory, "stop.request");
@@ -264,9 +265,14 @@ try
         }
         if (engine.IsChecking && DateTimeOffset.UtcNow.UtcTicks - Interlocked.Read(ref progressTicks) > TimeSpan.FromMinutes(10).Ticks)
             throw new TimeoutException("监控引擎十分钟没有进展，退出供计划任务重新启动。");
-        GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
+        // 心跳写入失败不能结束守护进程，否则内存中的恢复冷却与失败计数会随重启丢失。
+        var statusWritten = GuardianStatusStore.TryWrite(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : state, engine.IsChecking,
-            Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion));
+            Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion),
+            out var statusWriteError);
+        if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
+        else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");
+        statusWriteFailing = !statusWritten;
         if (firstCheck.IsCompleted) await firstCheck;
         if (!control.IsManualControl && !engine.IsChecking && ComputerRestartPlanner.ShouldRestart(settings,
             Volatile.Read(ref lastReport)?.State ?? NetworkState.Healthy,

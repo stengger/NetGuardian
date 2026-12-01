@@ -28,6 +28,40 @@ public sealed class GuardianRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void 心跳无法替换时返回失败而不抛出异常()
+    {
+        // 目标位置被目录占用时替换必然失败，模拟界面正在读取或权限导致的写入异常。
+        Directory.CreateDirectory(Path.Combine(_directory, "guardian-status.json"));
+        var status = new GuardianStatus(123, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Healthy", false);
+        Assert.False(GuardianStatusStore.TryWrite(_directory, status, out var error));
+        Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public void 心跳写入成功时可读回最新状态()
+    {
+        var first = new GuardianStatus(123, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Healthy", false);
+        var second = first with { State = "InternetIssue", FailureStreak = 2 };
+        Assert.True(GuardianStatusStore.TryWrite(_directory, first, out _));
+        Assert.True(GuardianStatusStore.TryWrite(_directory, second, out var error));
+        Assert.Null(error);
+        Assert.Equal(second, GuardianStatusStore.Read(_directory));
+    }
+
+    [Fact]
+    public void 心跳占用解除后下一轮写入恢复成功()
+    {
+        // Windows 替换被其他进程打开的文件会失败；守护进程只能跳过本轮，下一轮必须能继续写入。
+        var blocker = Path.Combine(_directory, "guardian-status.json");
+        Directory.CreateDirectory(blocker);
+        var status = new GuardianStatus(123, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Healthy", false);
+        Assert.False(GuardianStatusStore.TryWrite(_directory, status, out _));
+        Directory.Delete(blocker);
+        Assert.True(GuardianStatusStore.TryWrite(_directory, status, out var error), error);
+        Assert.Equal(status, GuardianStatusStore.Read(_directory));
+    }
+
+    [Fact]
     public void 心跳损坏时读取为空()
     {
         Directory.CreateDirectory(_directory);

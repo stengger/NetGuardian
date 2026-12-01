@@ -36,6 +36,9 @@ public sealed record GuardianStatus(int ProcessId, DateTimeOffset ProcessStarted
 
 public static class GuardianStatusStore
 {
+    private const int WriteAttempts = 3;
+    private static readonly TimeSpan WriteRetryDelay = TimeSpan.FromMilliseconds(50);
+
     public static void Write(string directory, GuardianStatus status)
     {
         Directory.CreateDirectory(directory);
@@ -43,6 +46,32 @@ public static class GuardianStatusStore
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(status));
         File.Move(temp, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// 心跳写入偶发失败时短暂重试；仍失败则返回原因，由调用方记录后在下一轮继续。
+    /// Windows 替换正被界面读取的文件会被拒绝，与读取端的共享模式无关，只能靠重试和下一轮补写。
+    /// </summary>
+    public static bool TryWrite(string directory, GuardianStatus status, out string? error)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Write(directory, status);
+                error = null;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= WriteAttempts)
+                {
+                    error = ex.Message;
+                    return false;
+                }
+                Thread.Sleep(WriteRetryDelay);
+            }
+        }
     }
 
     public static GuardianStatus? Read(string directory)
