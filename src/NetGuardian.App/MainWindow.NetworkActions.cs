@@ -78,6 +78,7 @@ public partial class MainWindow
     private void RefreshNetworkActionUi()
     {
         if (_resourcesCleaned) return;
+        RefreshOptimizationActionState();
         UpdateWifiSelectionUi();
         UpdateMonitorStatus();
         UpdateDnsApplyAvailability();

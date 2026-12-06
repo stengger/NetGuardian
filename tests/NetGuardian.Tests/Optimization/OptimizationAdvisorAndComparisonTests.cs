@@ -8,6 +8,29 @@ namespace NetGuardian.Tests.Optimization;
 public sealed class OptimizationAdvisorAndComparisonTests
 {
     [Fact]
+    public void 网关采样随快照往返且兼容旧快照()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"optimization-{Guid.NewGuid():N}.json");
+        var store = new OptimizationComparisonStore(path);
+        try
+        {
+            File.WriteAllText(path, """{"baseline":{"sampledAt":"1970-01-01T00:00:00Z"}}""");
+            Assert.Null(store.Load().Baseline!.GatewaySamples);
+            BurstPingSample[] samples = [new(1, TimeSpan.Zero, 2.5), new(2, TimeSpan.FromMilliseconds(100), null)];
+            var gateway = GatewayBurstPingService.Summarize("192.168.1.1", DateTimeOffset.UnixEpoch, samples);
+            var snapshot = new OptimizationAssessment(null, null, gateway, null, []).CreateSnapshot(DateTimeOffset.UnixEpoch);
+            store.Save(new(snapshot, snapshot));
+            var loaded = store.Load();
+            Assert.Equal(samples, loaded.Baseline!.GatewaySamples);
+            Assert.Equal(samples, loaded.Current!.GatewaySamples);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void 前后对比保留未舍入百分比及缺失值()
     {
         var baseline = new OptimizationSnapshot(DateTimeOffset.UnixEpoch, GatewayAvgMs: 22.62, PacketLossPercent: 0, RssiDbm: -67);

@@ -12,6 +12,7 @@ internal static class PanelNavigationPresenter
     [
         ("StatusPanel", "Status", "HomeWorkspaceHint"), ("IncidentPanel", "Incidents", null), ("WifiPanel", "Wifi", null),
         ("ToolsPanel", "DiagnosticsWorkspace", "DiagnosticsWorkspaceHint"),
+        ("OptimizationPanel", "OptimizationWorkspace", "OptimizationWorkspaceHint"),
         ("ConfigurationWorkspace", "ConfigurationWorkspace", "ConfigurationWorkspaceHint"),
         ("PolicyPanel", "RecoveryWorkspace", "RecoveryWorkspaceHint"),
         ("LogPanel", "Log", null), ("SettingsPanel", "Settings", null)

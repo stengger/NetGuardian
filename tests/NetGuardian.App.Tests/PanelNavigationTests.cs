@@ -16,6 +16,27 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class PanelNavigationTests
 {
+    [Fact]
+    public void 网络优化在诊断下方并使用独立页面标题()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var navigation = (PanelNavigationView)window.FindName("RootNavigation");
+            var index = navigation.MenuItems.IndexOf(window.FindName("ToolsNavButton"));
+            var item = Assert.IsType<PanelNavigationItem>(navigation.MenuItems[index + 1]);
+            Assert.Equal("OptimizationPanel", item.Tag);
+            Assert.True(navigation.SelectPanel("OptimizationPanel"));
+
+            var localizer = new Localizer();
+            localizer.SetLanguage("en-US");
+            PanelNavigationPresenter.Show(window, "OptimizationPanel", localizer);
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("OptimizationPanel")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("ToolsPanel")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("PageActionBar")).Visibility);
+            Assert.Equal("Optimization", ((System.Windows.Controls.TextBlock)window.FindName("PageTitleText")).Text);
+        });
+    }
+
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(960, 500, "en-US")]
@@ -191,8 +212,8 @@ public sealed class PanelNavigationTests
             Assert.IsAssignableFrom<ISelectionProvider>(selection.SelectionContainer.GetPatternProvider(10001));
             Assert.Throws<InvalidOperationException>(selection.RemoveFromSelection);
             var actualItems = peer.GetChildren()!.Where(child => child.GetPattern(PatternInterface.SelectionItem) is ISelectionItemProvider).ToArray();
-            Assert.Equal(6, actualItems.Length);
-            Assert.Equal(6, actualItems.Select(child => child.GetName()).Distinct().Count());
+            Assert.Equal(7, actualItems.Length);
+            Assert.Equal(7, actualItems.Select(child => child.GetName()).Distinct().Count());
         });
     }
 
@@ -208,7 +229,7 @@ public sealed class PanelNavigationTests
             var localizer = new Localizer();
             localizer.SetLanguage(language);
             var items = navigation.MenuItems.Cast<object>().Concat(navigation.FooterMenuItems.Cast<object>()).OfType<PanelNavigationItem>().ToArray();
-            Assert.Equal(6, items.Length);
+            Assert.Equal(7, items.Length);
             var changes = 0;
             navigation.SelectionChanged += (_, _) => changes++;
             navigation.SelectionChanged += (_, _) => PanelNavigationPresenter.Show(window, (navigation.SelectedItem as NavigationViewItem)?.Tag?.ToString(), localizer);
@@ -219,11 +240,11 @@ public sealed class PanelNavigationTests
             var actionMap = new[]
             {
                 ("StatusPanel", (string?)null), ("IncidentPanel", (string?)null), ("WifiPanel", "WifiPageActions"),
-                ("ToolsPanel", "QualityPageActions"), ("ConfigurationWorkspace", "NetworkPageActions"),
+                ("ToolsPanel", "QualityPageActions"), ("OptimizationPanel", (string?)null), ("ConfigurationWorkspace", "NetworkPageActions"),
                 ("PolicyPanel", "PolicyPageActions"), ("LogPanel", "LogPageActions"),
                 ("SettingsPanel", (string?)null)
             };
-            foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings") })
+            foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("OptimizationNavButton", "OptimizationWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings") })
             {
                 var item = (PanelNavigationItem)window.FindName(name);
                 item.Content = localizer.T(key);
@@ -235,8 +256,7 @@ public sealed class PanelNavigationTests
                 Assert.Same(item, navigation.SelectedItem);
                 var panel = (FrameworkElement)window.FindName((string)item.Tag);
                 Assert.Equal(Visibility.Visible, panel.Visibility);
-                Assert.Equal(1, new[] { "StatusPanel", "IncidentPanel", "WifiPanel", "ToolsPanel", "ConfigurationWorkspace", "PolicyPanel", "LogPanel", "SettingsPanel" }
-                    .Count(tag => ((FrameworkElement)window.FindName(tag)).Visibility == Visibility.Visible));
+                Assert.Single(actionMap, action => ((FrameworkElement)window.FindName(action.Item1)).Visibility == Visibility.Visible);
                 var expectedAction = actionMap.Single(action => action.Item1 == (string)item.Tag);
                 Assert.Equal(expectedAction.Item2 is not null, ((FrameworkElement)window.FindName("PageActionBar")).Visibility == Visibility.Visible);
                 foreach (var action in actionMap.Where(action => action.Item2 is not null))
@@ -244,7 +264,7 @@ public sealed class PanelNavigationTests
                 Assert.Equal(localizer.T(key), ((System.Windows.Controls.TextBlock)window.FindName("PageTitleText")).Text);
                 Assert.True(navigation.SelectPanel((string)item.Tag));
             }
-            Assert.Equal(6, changes);
+            Assert.Equal(7, changes);
             Assert.False(navigation.SelectPanel("Unknown"));
             var disabled = items[0];
             disabled.IsEnabled = false;
@@ -252,7 +272,7 @@ public sealed class PanelNavigationTests
             var disabledPeer = UIElementAutomationPeer.CreatePeerForElement(disabled)!;
             var disabledSelection = (ISelectionItemProvider)disabledPeer.GetPattern(PatternInterface.SelectionItem);
             Assert.Throws<System.Windows.Automation.ElementNotEnabledException>(disabledSelection.Select);
-            Assert.Equal(6, changes);
+            Assert.Equal(7, changes);
             DesktopFixture.Layout(window, 1040, 660);
             navigation.IsPaneOpen = expanded;
             window.UpdateLayout();

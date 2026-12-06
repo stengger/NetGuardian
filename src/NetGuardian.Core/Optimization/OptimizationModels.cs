@@ -31,13 +31,14 @@ public sealed record OptimizationAssessment(WifiConnectionInfo? Connection, Spec
         Spectrum?.CurrentBss?.PrimaryChannel ?? Connection?.Channel, Spectrum?.CurrentBss?.ChannelWidthMhz,
         Gateway?.AvgMs, Gateway?.MaxMs, Gateway?.StdDevMs, Gateway?.PacketLossPercent, Spectrum?.CurrentBss?.RssiDbm,
         Connection?.ReceiveRateMbps, Connection?.TransmitRateMbps,
-        Spectrum?.CurrentBss is null ? null : Spectrum.StrongInterferers.Count);
+        Spectrum?.CurrentBss is null ? null : Spectrum.StrongInterferers.Count, Gateway?.Samples);
 }
 
 public sealed record OptimizationSnapshot(DateTimeOffset SampledAt, string? Ssid = null, string? Bssid = null,
     string? Band = null, int? PrimaryChannel = null, int? ChannelWidthMhz = null, double? GatewayAvgMs = null,
     double? GatewayMaxMs = null, double? GatewayStdDevMs = null, double? PacketLossPercent = null, int? RssiDbm = null,
-    double? ReceiveRateMbps = null, double? TransmitRateMbps = null, int? StrongInterfererCount = null);
+    double? ReceiveRateMbps = null, double? TransmitRateMbps = null, int? StrongInterfererCount = null,
+    IReadOnlyList<BurstPingSample>? GatewaySamples = null);
 
 public sealed record OptimizationSnapshots(OptimizationSnapshot? Baseline = null, OptimizationSnapshot? Current = null);
 

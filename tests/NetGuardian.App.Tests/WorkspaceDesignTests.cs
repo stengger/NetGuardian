@@ -37,7 +37,7 @@ public sealed class WorkspaceDesignTests
         DesktopFixture.Run(window =>
         {
             var nav = (PanelNavigationView)window.FindName("RootNavigation");
-            Assert.Equal(new[] { "StatusPanel", "WifiPanel", "ToolsPanel", "ConfigurationWorkspace", "PolicyPanel" },
+            Assert.Equal(new[] { "StatusPanel", "WifiPanel", "ToolsPanel", "OptimizationPanel", "ConfigurationWorkspace", "PolicyPanel" },
                 nav.MenuItems.OfType<PanelNavigationItem>().Select(item => item.Tag));
             Assert.Equal("SettingsPanel", Assert.Single(nav.FooterMenuItems.OfType<PanelNavigationItem>()).Tag);
         });

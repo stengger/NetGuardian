@@ -49,6 +49,7 @@
                         <presentation:PanelNavigationItem x:Name="StatusNavButton" Click="ParentWorkspace_Click" Content="Status" Icon="{ui:SymbolIcon Home24}" Tag="StatusPanel" />
                         <presentation:PanelNavigationItem x:Name="WifiNavButton" Content="Wi-Fi" Icon="{ui:SymbolIcon Wifi124}" Tag="WifiPanel" />
                         <presentation:PanelNavigationItem x:Name="ToolsNavButton" Content="网络诊断" Icon="{ui:SymbolIcon DesktopPulse24}" Tag="ToolsPanel" />
+                        <presentation:PanelNavigationItem x:Name="OptimizationNavButton" Content="网络优化" Icon="{ui:SymbolIcon TopSpeed24}" Tag="OptimizationPanel" />
                         <presentation:PanelNavigationItem x:Name="AdapterNavButton" Content="网络配置" Icon="{ui:SymbolIcon DesktopSignal24}" Tag="ConfigurationWorkspace" />
                         <presentation:PanelNavigationItem x:Name="PolicyNavButton" Click="ParentWorkspace_Click" Content="自动恢复" Icon="{ui:SymbolIcon Shield24}" Tag="PolicyPanel" />
                     </presentation:PanelNavigationView.MenuItems>
@@ -808,6 +809,7 @@
                     </Grid>
                 </Border>
 
+                <views:NetworkOptimizationView x:Name="OptimizationPanel" Visibility="Collapsed" />
                 <Grid x:Name="ConfigurationWorkspace" Visibility="Collapsed" Grid.IsSharedSizeScope="True">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />

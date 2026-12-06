@@ -1,0 +1,111 @@
+<UserControl x:Class="NetGuardian.App.Views.NetworkOptimizationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:presentation="clr-namespace:NetGuardian.App.Presentation">
+    <UserControl.Resources>
+        <Style x:Key="OptimizationCaption" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer x:Name="OptimizationScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                  presentation:ScrollWheelChaining.IsEnabled="True" Padding="{DynamicResource SpacingScrollViewport}">
+        <StackPanel>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}" Padding="{DynamicResource SpacingCompactCardPadding}">
+                <StackPanel>
+                    <WrapPanel>
+                        <Button x:Name="RunButton" Click="Run_Click" Content="一键全面体检" Style="{DynamicResource PrimaryButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="CancelButton" Click="Cancel_Click" Content="取消" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="BaselineButton" Click="Baseline_Click" Content="设为优化前基线" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="RetestButton" Click="Retest_Click" Content="优化后复测对比" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="ClearButton" Click="Clear_Click" Content="清除基线" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="CopyButton" Click="Copy_Click" Content="复制脱敏摘要" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="ExportButton" Click="Export_Click" Content="导出报告" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                    </WrapPanel>
+                    <ui:ToggleSwitch x:Name="AwdlToggle" Margin="0,2" />
+                    <TextBlock x:Name="StatusText" Style="{StaticResource OptimizationCaption}" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="BaselineText" Style="{StaticResource OptimizationCaption}" />
+                </StackPanel>
+            </Border>
+            <UniformGrid x:Name="SummaryCards" Columns="4" Margin="{DynamicResource SpacingGroupGap}">
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock x:Name="BandHeading" Style="{StaticResource OptimizationCaption}" />
+                        <TextBlock x:Name="BandValue" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4" />
+                        <TextBlock x:Name="BandDetail" Style="{StaticResource OptimizationCaption}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock x:Name="SignalHeading" Style="{StaticResource OptimizationCaption}" />
+                        <TextBlock x:Name="SignalValue" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4" />
+                        <TextBlock x:Name="SignalDetail" Style="{StaticResource OptimizationCaption}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock x:Name="LinkHeading" Style="{StaticResource OptimizationCaption}" />
+                        <TextBlock x:Name="LinkValue" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4" />
+                        <TextBlock x:Name="LinkDetail" Style="{StaticResource OptimizationCaption}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="0">
+                    <StackPanel>
+                        <TextBlock x:Name="LatencyHeading" Style="{StaticResource OptimizationCaption}" />
+                        <TextBlock x:Name="LatencyValue" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4" />
+                        <TextBlock x:Name="LatencyDetail" Style="{StaticResource OptimizationCaption}" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <DockPanel LastChildFill="True">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <RadioButton x:Name="Band5Button" Content="5 GHz" GroupName="OptimizationBand" Margin="6,0"
+                                         Tag="5 GHz" Checked="Band_Checked" IsChecked="True" />
+                            <RadioButton x:Name="Band24Button" Content="2.4 GHz" GroupName="OptimizationBand" Margin="6,0"
+                                         Tag="2.4 GHz" Checked="Band_Checked" />
+                        </StackPanel>
+                        <TextBlock x:Name="SpectrumHeading" Style="{DynamicResource SectionTitleStyle}" TextWrapping="Wrap" />
+                    </DockPanel>
+                    <WrapPanel x:Name="SpectrumLegend" Margin="0,6,0,4" />
+                    <TextBlock x:Name="SpectrumEmpty" Style="{StaticResource OptimizationCaption}" />
+                    <Canvas x:Name="SpectrumCanvas" Height="192" ClipToBounds="True" SizeChanged="Chart_SizeChanged"
+                            AutomationProperties.Name="{Binding Text, ElementName=SpectrumHeading}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <TextBlock x:Name="GatewayHeading" Style="{DynamicResource SectionTitleStyle}" />
+                    <WrapPanel x:Name="GatewayLegend" Margin="0,6,0,4" />
+                    <TextBlock x:Name="GatewayEmpty" Style="{StaticResource OptimizationCaption}" />
+                    <Canvas x:Name="GatewayCanvas" Height="174" ClipToBounds="True" SizeChanged="Chart_SizeChanged"
+                            AutomationProperties.Name="{Binding Text, ElementName=GatewayHeading}" />
+                    <StackPanel x:Name="ComparisonSection" Margin="0,8,0,0">
+                        <TextBlock x:Name="ComparisonHeading" Style="{DynamicResource SectionTitleStyle}" />
+                        <StackPanel x:Name="ComparisonRows" Margin="0,6,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <TextBlock x:Name="RecommendationsHeading" Style="{DynamicResource SectionTitleStyle}" />
+                    <TextBlock x:Name="RecommendationsEmpty" Style="{StaticResource OptimizationCaption}" />
+                    <StackPanel x:Name="RecommendationRows" />
+                </StackPanel>
+            </Border>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="RestoreDnsButton" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" DockPanel.Dock="Right" Click="RestoreDns_Click" />
+                        <TextBlock x:Name="DnsHeading" Style="{DynamicResource SectionTitleStyle}" />
+                    </DockPanel>
+                    <TextBlock x:Name="DnsEmpty" Style="{StaticResource OptimizationCaption}" />
+                    <StackPanel x:Name="DnsRows" Margin="0,6,0,0" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -11,6 +11,7 @@ using NetGuardian.Core.Connectivity;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Network;
+using NetGuardian.Core.Optimization;
 using NetGuardian.Core.Settings;
 using NetGuardian.Core.SystemCommands;
 using NetGuardian.Core.Wifi;
@@ -136,6 +137,13 @@ public partial class App : Application
         services.AddSingleton<WebsiteTestService>();
         services.AddSingleton<PublicIpInfoService>();
         services.AddSingleton<NetworkSpeedTestService>();
+        services.AddSingleton<IWifiBssScanner, NativeWifiScanner>();
+        services.AddSingleton<ChannelSpectrumAnalyzer>();
+        services.AddSingleton<IGatewayBurstPingService, GatewayBurstPingService>();
+        services.AddSingleton<IDnsBenchmarkService, DnsBenchmarkService>();
+        services.AddSingleton<WifiOptimizationAdvisor>();
+        services.AddSingleton(provider => new OptimizationComparisonStore(Path.Combine(
+            Path.GetDirectoryName(provider.GetRequiredService<SettingsStore>().Path)!, "optimization-snapshots.json")));
         services.AddSingleton(provider => new FileLogSink(
             retentionDays: provider.GetRequiredService<SettingsStore>().Load().LogRetentionDays));
         services.AddSingleton<ILogSink>(provider => provider.GetRequiredService<FileLogSink>());

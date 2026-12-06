@@ -25,6 +25,7 @@ using NetGuardian.Core.Logging;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Network;
+using NetGuardian.Core.Optimization;
 using NetGuardian.Core.Portal;
 using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Runtime;
@@ -109,7 +110,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ILogSink logSink,
         EventJournal journal,
         Wpf.Ui.ISnackbarService snackbarService,
-        UserLogonStartup userLogonStartup)
+        UserLogonStartup userLogonStartup,
+        IWifiBssScanner? bssScanner = null,
+        ChannelSpectrumAnalyzer? spectrumAnalyzer = null,
+        IGatewayBurstPingService? gatewayBurstPing = null,
+        IDnsBenchmarkService? dnsBenchmark = null,
+        WifiOptimizationAdvisor? optimizationAdvisor = null,
+        OptimizationComparisonStore? optimizationStore = null)
     {
         _store = store;
         _fileLog = logSink;
@@ -136,6 +143,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         var dataDirectory = Path.GetDirectoryName(_store.Path)!;
         InitializeOperationsServices(dataDirectory);
+        InitializeOptimization(dataDirectory, bssScanner, spectrumAnalyzer, gatewayBurstPing, dnsBenchmark, optimizationAdvisor, optimizationStore);
         var isMachineDirectory = string.Equals(
             Path.GetFullPath(dataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             Path.GetFullPath(GuardianPaths.MachineDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -2022,6 +2030,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         PolicyNavButton.Content = _localizer.T("RecoveryWorkspace");
         AdapterNavButton.Content = _localizer.T("ConfigurationWorkspace");
         ToolsNavButton.Content = _localizer.T("DiagnosticsWorkspace");
+        OptimizationNavButton.Content = _localizer.T("OptimizationWorkspace");
+        OptimizationPanel.ApplyLanguage(_localizer);
         IncidentRawLogButton.Content = _localizer.T("RawEventLog");
         MetricReturnButton.Content = _localizer.T("BackToHome");
         RefreshIncidentLanguage();
@@ -3121,6 +3131,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         _resourcesCleaned = true;
+        _optimizationCancellation?.Cancel();
         _updateSession?.Dispose();
         _updateHttp.Dispose();
         _currentWifiLifetime.Cancel();
