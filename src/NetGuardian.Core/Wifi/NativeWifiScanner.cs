@@ -111,14 +111,14 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
     private static IReadOnlyList<WlanInterfaceInfo> EnumerateInterfaces(IntPtr handle, Action<uint>? reportError = null)
     {
         var result = WlanEnumInterfaces(handle, IntPtr.Zero, out var listPointer);
-        if (result != ErrorSuccess || listPointer == IntPtr.Zero)
-        {
-            if (result != ErrorSuccess) reportError?.Invoke(result);
-            return [];
-        }
-
         try
         {
+            if (result != ErrorSuccess || listPointer == IntPtr.Zero)
+            {
+                if (result != ErrorSuccess) reportError?.Invoke(result);
+                return [];
+            }
+
             var numberOfItems = Marshal.ReadInt32(listPointer);
             var current = IntPtr.Add(listPointer, 8);
             var itemSize = Marshal.SizeOf<WlanInterfaceInfo>();
@@ -134,7 +134,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
         }
         finally
         {
-            WlanFreeMemory(listPointer);
+            if (listPointer != IntPtr.Zero) WlanFreeMemory(listPointer);
         }
     }
 

@@ -35,11 +35,18 @@ public partial class MainWindow
         try
         {
             inventory = await _wifi.GetSavedProfilesAsync(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            if (_resourcesCleaned) return;
             if (!inventory.Success)
             {
                 Log(string.Format(_localizer.T("SavedWifiImportFailed"), inventory.Error), UiLogLevel.Warning);
                 return;
             }
+            if (inventory.SkippedCount > 0)
+                Log(string.Format(_localizer.T("SavedWifiImportSkipped"), inventory.SkippedCount,
+                    inventory.Warning ?? inventory.Error), UiLogLevel.Warning);
+            else if (inventory.Warning is { } warning)
+                Log(string.Format(_localizer.T("SavedWifiImportIncomplete"), warning), UiLogLevel.Warning);
             currentSsid = await _wifi.GetCurrentSsidAsync(deadline.Token);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -67,6 +74,7 @@ public partial class MainWindow
             }
         }
         _settings.Profiles = _profiles.ToList();
+        _nearbySavedWifi.View.Refresh();
         ProfileGrid.Items.Refresh();
         UpdateEmptyStates();
         RefreshNearbyPriorityMarkers();

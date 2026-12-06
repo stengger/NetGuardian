@@ -162,27 +162,50 @@ public sealed partial class NetshWifiClient : IWifiClient
 
     public async Task<SavedWifiProfileInventory> GetSavedProfilesAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var inventory = await GetProfileInventoryAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!inventory.Success) return new(false, [], inventory.Error);
-        var profiles = new List<SavedWifiProfile>();
-        foreach (var name in inventory.Names)
+        var names = inventory.Names.Where(SavedWifiProfileImporter.IsImportableProfileName).ToArray();
+        var details = new (SavedWifiProfile? Profile, string? Error)[names.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, names.Length), new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (name.StartsWith("NetGuardian-Verify-", StringComparison.OrdinalIgnoreCase)) continue;
-            // 只查询元数据，不使用 key=clear，不读取或落盘无线密码。
+            MaxDegreeOfParallelism = 4,
+            CancellationToken = cancellationToken
+        }, async (index, token) => details[index] = await ReadSavedProfileAsync(names[index], token));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var profiles = details.Select(detail => detail.Profile).OfType<SavedWifiProfile>().ToList();
+        var skippedCount = names.Length - profiles.Count;
+        var warning = details.FirstOrDefault(detail => detail.Error is not null).Error;
+        return profiles.Count == 0 && skippedCount > 0
+            ? new(false, [], warning, skippedCount)
+            : new(true, profiles, SkippedCount: skippedCount, Warning: warning);
+    }
+
+    private async Task<(SavedWifiProfile? Profile, string? Error)> ReadSavedProfileAsync(
+        string name, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            // 此命令只查询配置元数据。
             var result = await RunNetshAsync(["wlan", "show", "profile", $"name={name}"], cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var ssid = result.ExitCode == 0 ? ParseProfileSsid(result.Output) : null;
             if (ssid is null)
-                return new(false, [], $"无法读取无线配置“{name}”（退出码 {result.ExitCode}）。{result.Output}");
+                return (null, $"无法读取无线配置“{name}”（退出码 {result.ExitCode}）。{result.Output}");
             var authentication = SplitLines(result.Output)
                 .Select(line => line.Split(':', 2))
                 .Where(parts => parts.Length == 2 && (parts[0].Trim().Equals("Authentication", StringComparison.OrdinalIgnoreCase)
                     || parts[0].Trim() == "身份验证"))
                 .Select(parts => parts[1].Trim()).FirstOrDefault() ?? "";
-            profiles.Add(new(name, ssid, authentication));
+            return (new(name, ssid, authentication), null);
         }
-        return new(true, profiles);
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return (null, $"无法读取无线配置“{name}”。{ex.Message}");
+        }
     }
 
     public async Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default)

@@ -6,15 +6,17 @@ public sealed class WifiClient : IWifiClient
 {
     private readonly NativeWifiScanner _nativeScanner = new();
     private readonly INativeWifiConnector _nativeConnector;
+    private readonly INativeWifiProfileReader? _nativeProfileReader;
     private readonly IWifiClient _netsh;
     private readonly WifiDeviceInspector _deviceInspector;
     public string? LastConnectionFailure { get; private set; }
     public string? LastAdapterEnableFailure => _netsh.LastAdapterEnableFailure;
 
     public WifiClient(INativeWifiConnector? nativeConnector = null, IWifiClient? fallback = null,
-        WifiDeviceInspector? deviceInspector = null)
+        WifiDeviceInspector? deviceInspector = null, INativeWifiProfileReader? nativeProfileReader = null)
     {
         _nativeConnector = nativeConnector ?? _nativeScanner;
+        _nativeProfileReader = nativeProfileReader ?? (fallback is null ? _nativeScanner : null);
         _netsh = fallback ?? new NetshWifiClient();
         _deviceInspector = deviceInspector ?? new WifiDeviceInspector(new NetGuardian.Core.SystemCommands.ProcessCommandRunner());
     }
@@ -72,8 +74,26 @@ public sealed class WifiClient : IWifiClient
     public Task<WifiProfileInventory> GetProfileInventoryAsync(CancellationToken cancellationToken = default) =>
         _netsh.GetProfileInventoryAsync(cancellationToken);
 
-    public Task<SavedWifiProfileInventory> GetSavedProfilesAsync(CancellationToken cancellationToken = default) =>
-        _netsh.GetSavedProfilesAsync(cancellationToken);
+    public async Task<SavedWifiProfileInventory> GetSavedProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_nativeProfileReader is { } reader)
+        {
+            try
+            {
+                var reading = Task.Run(() => reader.GetSavedProfiles(cancellationToken), cancellationToken);
+                var inventory = await reading.WaitAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (inventory.Success) return inventory;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                // 原生 WLAN 查询不可用时，继续用 netsh 读取配置元数据。
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return await _netsh.GetSavedProfilesAsync(cancellationToken);
+    }
 
     public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default)
     {

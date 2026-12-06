@@ -81,6 +81,25 @@ public sealed class SavedWifiProfileImportTests
     }
 
     [Fact]
+    public void 部分结果保留未匹配的凭据并更新匹配项和新增网络()
+    {
+        var omitted = new WifiProfile { Ssid = "未读到", CredentialSaved = true, WindowsProfileName = "原配置" };
+        var matched = new WifiProfile { Ssid = "已读到", CredentialSaved = false, Security = "WPA2-Personal" };
+        var settings = new AppSettings { Profiles = [omitted, matched] };
+
+        var result = SavedWifiProfileImporter.Apply(settings, new(true,
+            [new("新配置名称", "已读到", "WPA3-Personal"), new("新增配置", "新增网络")], SkippedCount: 1), null);
+
+        Assert.Equal(new WifiProfileImportResult(1, true), result);
+        Assert.True(omitted.CredentialSaved);
+        Assert.Equal("原配置", omitted.WindowsProfileName);
+        Assert.True(matched.CredentialSaved);
+        Assert.Equal("新配置名称", matched.WindowsProfileName);
+        Assert.Equal("WPA3-Personal", matched.Security);
+        Assert.True(Assert.Single(settings.Profiles, profile => profile.Ssid == "新增网络").CredentialSaved);
+    }
+
+    [Fact]
     public void 同一SSID存在多个配置时保留现有配置映射()
     {
         var settings = new AppSettings { Profiles = [new() { Ssid = "网络", WindowsProfileName = "B", CredentialSaved = true }] };
