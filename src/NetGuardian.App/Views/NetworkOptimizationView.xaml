@@ -106,6 +106,72 @@
                     <StackPanel x:Name="DnsRows" Margin="0,6,0,0" />
                 </StackPanel>
             </Border>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <TextBlock x:Name="RoamingHeading" Style="{DynamicResource SectionTitleStyle}" TextWrapping="Wrap" />
+                    <WrapPanel Margin="0,6,0,0">
+                        <ComboBox x:Name="RoamingDuration" SelectedIndex="1" MinWidth="100" VerticalAlignment="Center"
+                                  Style="{DynamicResource CompactFilterComboBoxStyle}" Margin="{DynamicResource SpacingActionGap}">
+                            <ComboBoxItem x:Name="RoamingDuration60" />
+                            <ComboBoxItem x:Name="RoamingDuration120" />
+                        </ComboBox>
+                        <Button x:Name="StartRoamingButton" Click="StartRoaming_Click" Style="{DynamicResource PrimaryButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="StopRoamingButton" Click="StopRoaming_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="CancelRoamingButton" Click="CancelRoaming_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                    </WrapPanel>
+                    <TextBlock x:Name="RoamingStatus" Style="{StaticResource OptimizationCaption}" AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel x:Name="RoamingResults" Margin="0,8,0,0">
+                        <UniformGrid Columns="4">
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock x:Name="RoamingRatingLabel" Style="{StaticResource OptimizationCaption}" />
+                                <TextBlock x:Name="RoamingRatingValue" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock x:Name="RoamingSwitchesLabel" Style="{StaticResource OptimizationCaption}" />
+                                <TextBlock x:Name="RoamingSwitchesValue" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock x:Name="RoamingDisconnectsLabel" Style="{StaticResource OptimizationCaption}" />
+                                <TextBlock x:Name="RoamingDisconnectsValue" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock x:Name="RoamingRssiLabel" Style="{StaticResource OptimizationCaption}" />
+                                <TextBlock x:Name="RoamingRssiValue" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </UniformGrid>
+                        <TextBlock x:Name="RoamingChartHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0,12,0,0" TextWrapping="Wrap" />
+                        <WrapPanel x:Name="RoamingLegend" Margin="0,4,0,0" />
+                        <TextBlock x:Name="RoamingChartEmpty" Style="{StaticResource OptimizationCaption}" />
+                        <Canvas x:Name="RoamingCanvas" Height="132" ClipToBounds="True" SizeChanged="RoamingChart_SizeChanged"
+                                AutomationProperties.Name="{Binding Text, ElementName=RoamingChartHeading}" />
+                        <TextBlock x:Name="RoamingEventHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                        <TextBlock x:Name="RoamingEventsEmpty" Style="{StaticResource OptimizationCaption}" />
+                        <StackPanel x:Name="RoamingEventRows" Margin="0,4,0,0" />
+                        <TextBlock x:Name="RoamingAdviceHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                        <StackPanel x:Name="RoamingAdviceRows" Margin="0,4,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+                <StackPanel>
+                    <TextBlock x:Name="TuningHeading" Style="{DynamicResource SectionTitleStyle}" TextWrapping="Wrap" />
+                    <WrapPanel Margin="0,6,0,0">
+                        <Button x:Name="InspectTuningButton" Click="InspectTuning_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="RestoreAllTuningButton" Click="RestoreAllTuning_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                    </WrapPanel>
+                    <TextBlock x:Name="TuningStatus" Style="{StaticResource OptimizationCaption}" AutomationProperties.LiveSetting="Polite" />
+                    <Border x:Name="TuningBanner" Margin="0,6,0,0" Padding="8,6" BorderThickness="1" CornerRadius="4"
+                            Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                        <StackPanel>
+                            <TextBlock x:Name="TuningAdapter" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TuningAdminStatus" Style="{StaticResource OptimizationCaption}" />
+                            <TextBlock x:Name="TuningWiredStatus" Style="{StaticResource OptimizationCaption}" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="TuningPropertiesEmpty" Style="{StaticResource OptimizationCaption}" Margin="0,6,0,0" />
+                    <StackPanel x:Name="TuningRows" Margin="0,6,0,0" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

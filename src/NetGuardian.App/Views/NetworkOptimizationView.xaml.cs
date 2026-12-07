@@ -105,12 +105,14 @@ public partial class NetworkOptimizationView : UserControl
         ComparisonHeading.Text = T("Comparison");
         RecommendationsHeading.Text = T("Recommendations");
         DnsHeading.Text = T("Dns");
+        ApplyPhaseTwoLanguage();
+        RenderTuning();
         RenderResults();
     }
 
     private string T(string key) => _localizer.T("Optimization" + key);
-    private bool Busy => _running || _networkAction;
-    private bool HasReport => _assessment is not null || _comparison is not null;
+    private bool Busy => _running || _networkAction || _roamingRunning || _tuningReading;
+    private bool HasReport => _assessment is not null || _comparison is not null || _snapshots.LatestRoaming is not null;
 
     private void RenderResults()
     {
@@ -120,6 +122,7 @@ public partial class NetworkOptimizationView : UserControl
         RenderRecommendations();
         RenderDns();
         RenderLegends();
+        RenderRoaming();
         RedrawCharts();
     }
 
@@ -138,6 +141,7 @@ public partial class NetworkOptimizationView : UserControl
         CopyButton.IsEnabled = !Busy && HasReport;
         ExportButton.IsEnabled = !Busy && HasReport;
         RestoreDnsButton.IsEnabled = !Busy && _canRestoreDns;
+        UpdatePhaseTwoActions();
     }
 
     private void RenderSummary()

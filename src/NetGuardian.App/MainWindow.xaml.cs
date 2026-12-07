@@ -116,7 +116,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         IGatewayBurstPingService? gatewayBurstPing = null,
         IDnsBenchmarkService? dnsBenchmark = null,
         WifiOptimizationAdvisor? optimizationAdvisor = null,
-        OptimizationComparisonStore? optimizationStore = null)
+        OptimizationComparisonStore? optimizationStore = null,
+        IRoamingStabilityMonitor? roamingMonitor = null,
+        AdapterTuningBackupStore? adapterTuningBackupStore = null,
+        IWifiAdapterTuningService? adapterTuningService = null)
     {
         _store = store;
         _fileLog = logSink;
@@ -143,7 +146,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         var dataDirectory = Path.GetDirectoryName(_store.Path)!;
         InitializeOperationsServices(dataDirectory);
-        InitializeOptimization(dataDirectory, bssScanner, spectrumAnalyzer, gatewayBurstPing, dnsBenchmark, optimizationAdvisor, optimizationStore);
+        InitializeOptimization(dataDirectory, bssScanner, spectrumAnalyzer, gatewayBurstPing, dnsBenchmark, optimizationAdvisor,
+            optimizationStore, roamingMonitor, adapterTuningBackupStore, adapterTuningService);
         var isMachineDirectory = string.Equals(
             Path.GetFullPath(dataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             Path.GetFullPath(GuardianPaths.MachineDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -3040,6 +3044,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private Task ExitApplicationAsync(CancellationToken token) => _exitCoordinator.ExitAsync(async exitToken =>
     {
+        _roamingCancellation?.Cancel();
         _networkActionCancellation?.Cancel();
         if (_networkActionCompletion is { } actionCompletion) await actionCompletion.WaitAsync(exitToken);
         exitToken.ThrowIfCancellationRequested();
@@ -3132,6 +3137,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         _resourcesCleaned = true;
         _optimizationCancellation?.Cancel();
+        _roamingCancellation?.Cancel();
         _updateSession?.Dispose();
         _updateHttp.Dispose();
         _currentWifiLifetime.Cancel();

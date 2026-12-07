@@ -87,6 +87,89 @@ public sealed class NetworkOptimizationViewTests
     }
 
     [Fact]
+    public void 漫游结果恢复且网卡参数遵循管理员和有线兜底状态()
+    {
+        DesktopFixture.Run(window =>
+        {
+            Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
+            DesktopFixture.ShowPage(window, "OptimizationPanel");
+            var view = Assert.IsType<NetworkOptimizationView>(window.FindName("OptimizationPanel"));
+            T Element<T>(string name) => Assert.IsType<T>(view.FindName(name));
+            var summary = OptimizationChartTests.RoamingResult(
+                [OptimizationChartTests.RoamingReading(0, -70), OptimizationChartTests.RoamingReading(3, -50)],
+                [OptimizationChartTests.RoamingEvent(3, RoamingTransitionKind.BssidSwitch)]);
+            view.SetResults(null, new(LatestRoaming: summary));
+            var property = new WifiAdapterTuningProperty(WifiAdapterTuningPropertyKind.PreferredBand, "PreferredBand", "Preferred Band",
+                "5 GHz", "2", [new("2.4 GHz", "1"), new("5 GHz", "2")]);
+            var tuning = new WifiAdapterTuningSnapshot("Wi-Fi", true, false, false,
+                [property, property with { Options = [] }], [new("Wi-Fi", "PreferredBand", "1", "2.4 GHz", "Preferred Band", DateTimeOffset.UnixEpoch)]);
+            view.SetTuningSnapshot(tuning);
+            DesktopFixture.Layout(window, 1040, 660);
+
+            Assert.Equal(120, view.RoamingDurationSeconds);
+            Assert.Contains("不稳定", Element<TextBlock>("RoamingRatingValue").Text);
+            Assert.NotEmpty(Element<Canvas>("RoamingCanvas").Children.OfType<Polyline>());
+            Assert.Equal(2, Element<StackPanel>("RoamingEventRows").Children.Count);
+            Assert.True(Element<Button>("CopyButton").IsEnabled);
+            Assert.Contains("未检测到", Element<TextBlock>("TuningWiredStatus").Text);
+            Assert.Equal(view.FindResource("StatusWarningBrush"), Element<TextBlock>("TuningWiredStatus").Foreground);
+            Assert.Contains("仅可查看", Element<TextBlock>("TuningAdminStatus").Text);
+            var rows = Element<StackPanel>("TuningRows");
+            Assert.Single(rows.Children);
+            Assert.False(rows.IsEnabled);
+            Assert.False(Element<Button>("RestoreAllTuningButton").IsEnabled);
+
+            view.SetTuningSnapshot(tuning with { IsAdministrator = true, HasHealthyWiredFallback = true });
+            var localizer = new Localizer();
+            localizer.SetLanguage("en-US");
+            view.ApplyLanguage(localizer);
+            Assert.Equal("Roaming stability monitor", Element<TextBlock>("RoamingHeading").Text);
+            Assert.Contains("Wired", Element<TextBlock>("TuningWiredStatus").Text);
+            Assert.Equal(view.FindResource("TextFillColorSecondaryBrush"), Element<TextBlock>("TuningWiredStatus").Foreground);
+            Assert.True(Element<Button>("RestoreAllTuningButton").IsEnabled);
+            var row = Assert.IsType<Border>(Assert.Single(rows.Children));
+            var grid = Assert.IsType<Grid>(row.Child);
+            var combo = Assert.Single(grid.Children.OfType<ComboBox>());
+            Assert.Equal(2, combo.Items.Count);
+            var info = Assert.Single(grid.Children.OfType<StackPanel>());
+            Assert.Contains(info.Children.OfType<TextBlock>(), item => item.Text == "Original value: 2.4 GHz");
+            var buttons = Assert.Single(grid.Children.OfType<WrapPanel>());
+            var apply = Assert.Single(buttons.Children.OfType<Button>(), button => Equals(button.Content, "Apply"));
+            Assert.False(apply.IsEnabled);
+            combo.SelectedIndex = 0;
+            Assert.True(apply.IsEnabled);
+            Assert.Contains(buttons.Children.OfType<Button>(), button => Equals(button.Content, "Restore") && button.IsEnabled);
+
+            view.SetRoamingProgress(true, "RoamingProgress", 20, 120, 10, 2, 1, 0);
+            Assert.Contains("20/120", Element<TextBlock>("RoamingStatus").Text);
+            Assert.False(Element<Button>("RunButton").IsEnabled);
+            Assert.False(Element<Button>("InspectTuningButton").IsEnabled);
+            Assert.True(Element<Button>("StopRoamingButton").IsEnabled);
+            Assert.True(Element<Button>("CancelRoamingButton").IsEnabled);
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.Equal(0, Element<ScrollViewer>("OptimizationScrollViewer").ScrollableWidth);
+        });
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "2～5 秒", "远程会话可能短暂中断", "自动保存原值备份")]
+    [InlineData("en-US", "2–5 seconds", "remote session may briefly disconnect", "original value is backed up automatically")]
+    public void 网卡确认按有线兜底显示双语风险(string language, string downtime, string remoteWarning, string backup)
+    {
+        var localizer = new Localizer();
+        localizer.SetLanguage(language);
+        var safe = MainWindow.BuildTuningConfirmation(localizer, "Wi-Fi", "Preferred Band → 5 GHz", true);
+        var warning = MainWindow.BuildTuningConfirmation(localizer, "Wi-Fi", "Preferred Band → 5 GHz", false);
+        Assert.Contains("Wi-Fi", safe);
+        Assert.Contains("Preferred Band → 5 GHz", safe);
+        Assert.Contains(downtime, safe);
+        Assert.DoesNotContain(remoteWarning, safe);
+        Assert.Contains(downtime, warning);
+        Assert.Contains(remoteWarning, warning);
+        Assert.Contains(backup, warning);
+    }
+
+    [Fact]
     public void 网络优化文案键包含两套完整翻译()
     {
         var localizer = new Localizer();
@@ -98,6 +181,9 @@ public sealed class NetworkOptimizationViewTests
         Assert.Contains("OptimizationSpectrumTarget", keys);
         Assert.Contains("OptimizationDnsRestoreFirst", keys);
         Assert.All(Enum.GetValues<OptimizationMetric>(), metric => Assert.Contains("Optimization" + metric, keys));
+        Assert.All(Enum.GetValues<RoamingStabilityRating>(), rating => Assert.Contains("OptimizationRoamingRating" + rating, keys));
+        Assert.All(Enum.GetValues<RoamingTransitionKind>(), kind => Assert.Contains("OptimizationRoamingEvent" + kind, keys));
+        Assert.All(Enum.GetValues<WifiAdapterTuningPropertyKind>(), kind => Assert.Contains("OptimizationTuningKind" + kind, keys));
         foreach (var language in localizer.SupportedLanguages)
         {
             localizer.SetLanguage(language);

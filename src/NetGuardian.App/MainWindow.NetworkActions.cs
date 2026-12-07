@@ -16,9 +16,14 @@ public partial class MainWindow
     private Task<bool> RunExclusiveNetworkActionAsync(Func<Task<bool>> action)
         => RunExclusiveNetworkActionAsync(_ => action());
 
-    private async Task<bool> RunExclusiveNetworkActionAsync(Func<CancellationToken, Task<bool>> action)
+    private async Task<bool> RunExclusiveNetworkActionAsync(Func<CancellationToken, Task<bool>> action, bool fromOptimization = false)
     {
         if (_resourcesCleaned || _isExiting || _isNetworkActionRunning) return false;
+        if (OptimizationReadInProgress || (_optimizationChangingNetwork && !fromOptimization))
+        {
+            ShowOptimizationFeedback("OptimizationNetworkBusy", FeedbackSeverity.Warning);
+            return false;
+        }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _networkActionCompletion = completion.Task;
         using var cancellation = new CancellationTokenSource();

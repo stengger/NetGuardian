@@ -144,6 +144,11 @@ public partial class App : Application
         services.AddSingleton<WifiOptimizationAdvisor>();
         services.AddSingleton(provider => new OptimizationComparisonStore(Path.Combine(
             Path.GetDirectoryName(provider.GetRequiredService<SettingsStore>().Path)!, "optimization-snapshots.json")));
+        services.AddSingleton<IRoamingStabilityMonitor, RoamingStabilityMonitor>();
+        services.AddSingleton(provider => new AdapterTuningBackupStore(Path.Combine(
+            Path.GetDirectoryName(provider.GetRequiredService<SettingsStore>().Path)!, "adapter-tuning-backup.json")));
+        services.AddSingleton<IWifiAdapterTuningService>(provider =>
+            new WifiAdapterTuningService(provider.GetRequiredService<AdapterTuningBackupStore>()));
         services.AddSingleton(provider => new FileLogSink(
             retentionDays: provider.GetRequiredService<SettingsStore>().Load().LogRetentionDays));
         services.AddSingleton<ILogSink>(provider => provider.GetRequiredService<FileLogSink>());

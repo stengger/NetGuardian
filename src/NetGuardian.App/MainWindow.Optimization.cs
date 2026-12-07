@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
 using NetGuardian.App.Presentation;
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Optimization;
 using NetGuardian.Core.Wifi;
@@ -34,12 +35,24 @@ public partial class MainWindow
     private OptimizationDnsBackup? _optimizationDnsBackup;
     private CancellationTokenSource? _optimizationCancellation;
     private bool _optimizationChangingNetwork;
+    private IRoamingStabilityMonitor _roamingMonitor = null!;
+    private CancellationTokenSource? _roamingCancellation;
+    private CancellationTokenSource? _roamingStopEarly;
+    private IWifiAdapterTuningService _adapterTuning = null!;
+    private WifiAdapterTuningSnapshot? _adapterTuningSnapshot;
+    private bool _readingAdapterTuning;
+
+    private bool OptimizationReadInProgress => _optimizationCancellation is not null || _roamingCancellation is not null || _readingAdapterTuning;
+    private bool OptimizationUnavailable => _resourcesCleaned || _isExiting;
+    private bool OptimizationOperationInProgress => OptimizationReadInProgress || _isNetworkActionRunning || _optimizationChangingNetwork;
 
     private sealed record OptimizationAdapter(string Id, string Name, IPAddress? Gateway, IReadOnlyList<IPAddress> DnsServers);
     private sealed record OptimizationDnsBackup(string Id, string Name, string? Primary, string? Secondary);
 
     private void InitializeOptimization(string dataDirectory, IWifiBssScanner? scanner, ChannelSpectrumAnalyzer? spectrum,
-        IGatewayBurstPingService? ping, IDnsBenchmarkService? dns, WifiOptimizationAdvisor? advisor, OptimizationComparisonStore? store)
+        IGatewayBurstPingService? ping, IDnsBenchmarkService? dns, WifiOptimizationAdvisor? advisor, OptimizationComparisonStore? store,
+        IRoamingStabilityMonitor? roamingMonitor = null, AdapterTuningBackupStore? adapterTuningBackupStore = null,
+        IWifiAdapterTuningService? adapterTuningService = null)
     {
         _optimizationScanner = scanner ?? new NativeWifiScanner();
         _optimizationSpectrum = spectrum ?? new();
@@ -47,6 +60,9 @@ public partial class MainWindow
         _optimizationDns = dns ?? new DnsBenchmarkService();
         _optimizationAdvisor = advisor ?? new();
         _optimizationStore = store ?? new(Path.Combine(dataDirectory, "optimization-snapshots.json"));
+        _roamingMonitor = roamingMonitor ?? new RoamingStabilityMonitor(_wifi, _optimizationScanner);
+        _adapterTuning = adapterTuningService ?? new WifiAdapterTuningService(adapterTuningBackupStore
+            ?? new AdapterTuningBackupStore(Path.Combine(dataDirectory, "adapter-tuning-backup.json")));
         _optimizationSnapshots = _optimizationStore.Load();
         OptimizationPanel.SetResults(null, _optimizationSnapshots);
         OptimizationPanel.RunRequested += async (_, _) => await RunOptimizationAsync();
@@ -57,12 +73,18 @@ public partial class MainWindow
         OptimizationPanel.ExportRequested += (_, _) => WriteOptimizationReport(copy: false);
         OptimizationPanel.ActionRequested += async (action, payload) => await RunUiActionAsync(() => RunOptimizationActionAsync(action, payload));
         OptimizationPanel.RestoreDnsRequested += async (_, _) => await RunUiActionAsync(() => ChangeOptimizationDnsAsync(null));
+        OptimizationPanel.StartRoamingRequested += async (_, _) => await RunUiActionAsync(RunRoamingMonitorAsync);
+        OptimizationPanel.StopRoamingRequested += (_, _) => StopRoamingMonitor();
+        OptimizationPanel.CancelRoamingRequested += (_, _) => CancelRoamingMonitor();
+        OptimizationPanel.InspectTuningRequested += async (_, _) => await RunUiActionAsync(InspectAdapterTuningAsync);
+        OptimizationPanel.ApplyTuningRequested += async (property, value) => await RunUiActionAsync(() => ChangeAdapterTuningAsync(property, value));
+        OptimizationPanel.RestoreTuningRequested += async property => await RunUiActionAsync(() => ChangeAdapterTuningAsync(property, null));
+        OptimizationPanel.RestoreAllTuningRequested += async (_, _) => await RunUiActionAsync(() => ChangeAdapterTuningAsync(null, null));
     }
 
     private async Task RunOptimizationAsync()
     {
-        if (_resourcesCleaned || _isExiting || _optimizationCancellation is not null || _isNetworkActionRunning || _optimizationChangingNetwork)
-            return;
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
 
         using var cancellation = new CancellationTokenSource();
         _optimizationCancellation = cancellation;
@@ -136,10 +158,334 @@ public partial class MainWindow
         cancellation.Cancel();
     }
 
+    private async Task RunRoamingMonitorAsync()
+    {
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
+
+        using var cancellation = new CancellationTokenSource();
+        using var stopEarly = new CancellationTokenSource();
+        _roamingCancellation = cancellation;
+        _roamingStopEarly = stopEarly;
+        var token = cancellation.Token;
+        var duration = OptimizationPanel.RoamingDurationSeconds;
+        var status = "RoamingFailed";
+        object[] statusArguments = [];
+        try
+        {
+            OptimizationPanel.SetRoamingProgress(true, "RoamingProgress", 0, duration, 0, 0, 0, 0);
+            var progress = new Progress<RoamingMonitorProgress>(update =>
+            {
+                if (OptimizationUnavailable || !ReferenceEquals(_roamingCancellation, cancellation) ||
+                    token.IsCancellationRequested || stopEarly.IsCancellationRequested) return;
+                OptimizationPanel.SetRoamingProgress(true, "RoamingProgress",
+                    Math.Min(duration, (int)update.Elapsed.TotalSeconds), duration, update.SamplesCollected,
+                    update.BssidSwitchCount, update.BandSwitchCount, update.DisconnectCount);
+            });
+            var result = await _roamingMonitor.MonitorAsync(new(duration), progress, stopEarly.Token, token);
+            token.ThrowIfCancellationRequested();
+            if (OptimizationUnavailable)
+            {
+                status = "RoamingCancelled";
+                return;
+            }
+
+            _optimizationSnapshots = _optimizationSnapshots with { LatestRoaming = result };
+            OptimizationPanel.SetResults(_optimizationAssessment, _optimizationSnapshots);
+            try
+            {
+                _optimizationStore.Save(_optimizationSnapshots);
+                status = "RoamingDone";
+                statusArguments = [result.ObservedDuration.TotalSeconds, result.SampleCount];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                status = "RoamingStoreFailed";
+                ShowOptimizationFeedback("OptimizationStoreFailed", FeedbackSeverity.Warning, ex.Message);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            status = "RoamingCancelled";
+        }
+        catch (Exception ex) when (IsOptimizationReadException(ex))
+        {
+            if (!OptimizationUnavailable)
+            {
+                Log(ex.Message, UiLogLevel.Warning);
+                ShowOptimizationFeedback("OptimizationRoamingFailed", FeedbackSeverity.Warning);
+            }
+        }
+        finally
+        {
+            _roamingCancellation = null;
+            _roamingStopEarly = null;
+            if (!_resourcesCleaned) OptimizationPanel.SetRoamingProgress(false, status, statusArguments);
+        }
+    }
+
+    private void StopRoamingMonitor()
+    {
+        if (OptimizationUnavailable || _roamingCancellation is not { IsCancellationRequested: false } ||
+            _roamingStopEarly is not { IsCancellationRequested: false } stopEarly) return;
+        OptimizationPanel.SetRoamingProgress(true, "RoamingStopping");
+        stopEarly.Cancel();
+    }
+
+    private void CancelRoamingMonitor()
+    {
+        if (OptimizationUnavailable || _roamingCancellation is not { IsCancellationRequested: false } cancellation) return;
+        OptimizationPanel.SetRoamingProgress(true, "RoamingCancelling");
+        cancellation.Cancel();
+    }
+
+    private static bool IsOptimizationReadException(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or NetworkInformationException or SocketException or
+            Win32Exception or InvalidOperationException or SecurityException;
+
+    private async Task InspectAdapterTuningAsync()
+    {
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
+        _readingAdapterTuning = true;
+        var token = _currentWifiLifetime.Token;
+        var status = "TuningInspectFailed";
+        try
+        {
+            OptimizationPanel.SetTuningReadState(true, "TuningReading");
+            var adapterName = await ReadTuningAdapterNameAsync(token);
+            if (OptimizationUnavailable) return;
+            if (adapterName is null)
+            {
+                SetAdapterTuningSnapshot(null);
+                status = "TuningNoAdapter";
+                return;
+            }
+
+            var snapshot = await ReadAdapterTuningSnapshotAsync(adapterName, token);
+            if (OptimizationUnavailable) return;
+            SetAdapterTuningSnapshot(snapshot);
+            status = TuningInspectionStatus(snapshot);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (IsOptimizationReadException(ex))
+        {
+            if (!OptimizationUnavailable)
+            {
+                Log(ex.Message, UiLogLevel.Warning);
+                SetAdapterTuningSnapshot(null);
+            }
+        }
+        finally
+        {
+            _readingAdapterTuning = false;
+            if (!_resourcesCleaned)
+            {
+                OptimizationPanel.SetTuningReadState(false, status);
+                if (status is "TuningInspectFailed" or "TuningBackupUnavailable")
+                    ShowOptimizationFeedback("Optimization" + status, FeedbackSeverity.Warning);
+            }
+        }
+    }
+
+    private async Task<string?> ReadTuningAdapterNameAsync(CancellationToken token)
+    {
+        var connection = await _wifi.GetConnectionInfoAsync(token);
+        if (!connection.ReadSucceeded) return null;
+        if (!string.IsNullOrWhiteSpace(connection.AdapterName)) return connection.AdapterName;
+
+        // 断开连接后，只在 Windows 能唯一识别无线接口时继续。
+        var adapters = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(adapter => adapter.NetworkInterfaceType == NetworkInterfaceType.Wireless80211).Take(2).ToArray();
+        return adapters.Length == 1 ? adapters[0].Name : null;
+    }
+
+    private async Task<WifiAdapterTuningSnapshot?> ReadAdapterTuningSnapshotAsync(string adapterName, CancellationToken token)
+    {
+        try
+        {
+            var snapshot = await _adapterTuning.InspectAsync(adapterName, token);
+            if (!OptimizationUnavailable && snapshot.Error is { } detail) Log(detail, UiLogLevel.Warning);
+            return snapshot;
+        }
+        catch (Exception ex) when (IsOptimizationReadException(ex))
+        {
+            if (!OptimizationUnavailable) Log(ex.Message, UiLogLevel.Warning);
+            return null;
+        }
+    }
+
+    private void SetAdapterTuningSnapshot(WifiAdapterTuningSnapshot? snapshot)
+    {
+        _adapterTuningSnapshot = snapshot;
+        OptimizationPanel.SetTuningSnapshot(snapshot);
+    }
+
+    private static string TuningInspectionStatus(WifiAdapterTuningSnapshot? snapshot) => snapshot switch
+    {
+        { Succeeded: true, Error: null } => "TuningInspected",
+        { Succeeded: true } => "TuningBackupUnavailable",
+        _ => "TuningInspectFailed"
+    };
+
+    internal static string BuildTuningConfirmation(Localizer localizer, string adapterName, string operation, bool hasHealthyWiredFallback) =>
+        string.Format(localizer.T(hasHealthyWiredFallback ? "OptimizationTuningConfirmWired" : "OptimizationTuningConfirmNoWired"),
+            adapterName, operation);
+
+    private async Task ChangeAdapterTuningAsync(string? propertyKeyword, string? targetValue)
+    {
+        if (OptimizationUnavailable || OptimizationOperationInProgress || _adapterTuningSnapshot is not { } displayed) return;
+        if (!displayed.IsAdministrator)
+        {
+            ShowOptimizationFeedback("OptimizationTuningAdminRequired", FeedbackSeverity.Warning);
+            return;
+        }
+        if (!displayed.Succeeded || displayed.Error is not null) return;
+
+        var lifetime = _currentWifiLifetime.Token;
+        var adapterName = displayed.AdapterName;
+        try
+        {
+            await RunOptimizationNetworkChangeAsync(async () =>
+            {
+                if (!MatchesAdapter(await ReadTuningAdapterNameAsync(lifetime), adapterName))
+                {
+                    if (!OptimizationUnavailable) InvalidateTuningTarget();
+                    return;
+                }
+
+                // 每次操作前重新检测权限和有线兜底，确认文案以本次检测为准。
+                var fresh = await ReadAdapterTuningSnapshotAsync(adapterName, lifetime);
+                if (OptimizationUnavailable) return;
+                SetAdapterTuningSnapshot(fresh);
+                var inspectionStatus = TuningInspectionStatus(fresh);
+                OptimizationPanel.SetTuningReadState(false, inspectionStatus);
+                if (fresh is not { Succeeded: true, Error: null })
+                {
+                    ShowOptimizationFeedback("Optimization" + inspectionStatus, FeedbackSeverity.Warning);
+                    return;
+                }
+                if (!fresh.IsAdministrator)
+                {
+                    ShowOptimizationFeedback("OptimizationTuningAdminRequired", FeedbackSeverity.Warning);
+                    return;
+                }
+
+                var operation = DescribeTuningOperation(fresh, propertyKeyword, targetValue);
+                if (operation is null)
+                {
+                    ShowOptimizationFeedback("OptimizationTuningSelectionChanged", FeedbackSeverity.Warning);
+                    return;
+                }
+                if (!await ConfirmActionAsync(_localizer.T("OptimizationTuningHeading"),
+                    BuildTuningConfirmation(_localizer, adapterName, operation, fresh.HasHealthyWiredFallback))) return;
+
+                (bool Succeeded, string Key, object[] Arguments)? feedback = null;
+                await RunExclusiveNetworkActionAsync(async token =>
+                {
+                    if (!MatchesAdapter(await ReadTuningAdapterNameAsync(token), adapterName))
+                    {
+                        if (!OptimizationUnavailable) InvalidateTuningTarget();
+                        return false;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (OptimizationUnavailable) return false;
+                    feedback = await ExecuteTuningChangeAsync(adapterName, propertyKeyword, targetValue, token);
+                    return feedback.Value.Succeeded;
+                }, fromOptimization: true);
+
+                if (OptimizationUnavailable || feedback is not { } result) return;
+                var refreshed = await ReadAdapterTuningSnapshotAsync(adapterName, lifetime);
+                if (OptimizationUnavailable) return;
+                SetAdapterTuningSnapshot(refreshed);
+                var refreshStatus = TuningInspectionStatus(refreshed);
+                OptimizationPanel.SetTuningReadState(false, refreshStatus);
+                ShowOptimizationFeedback(result.Key, result.Succeeded ? FeedbackSeverity.Success : FeedbackSeverity.Warning, result.Arguments);
+            });
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (IsOptimizationReadException(ex))
+        {
+            if (!OptimizationUnavailable)
+            {
+                Log(ex.Message, UiLogLevel.Warning);
+                SetAdapterTuningSnapshot(null);
+                OptimizationPanel.SetTuningReadState(false, "TuningInspectFailed");
+                ShowOptimizationFeedback("OptimizationTuningInspectFailed", FeedbackSeverity.Warning);
+            }
+        }
+    }
+
+    private static bool MatchesAdapter(string? currentName, string expectedName) =>
+        string.Equals(currentName, expectedName, StringComparison.OrdinalIgnoreCase);
+
+    private void InvalidateTuningTarget()
+    {
+        SetAdapterTuningSnapshot(null);
+        OptimizationPanel.SetTuningReadState(false, "TuningNoAdapter");
+        ShowOptimizationFeedback("NetworkTargetChanged", FeedbackSeverity.Warning);
+    }
+
+    private string? DescribeTuningOperation(WifiAdapterTuningSnapshot snapshot, string? keyword, string? targetValue)
+    {
+        if (keyword is null)
+            return snapshot.Backups.Count > 0 ? _localizer.T("OptimizationTuningRestoreAll") : null;
+
+        var property = snapshot.Properties.FirstOrDefault(item =>
+            string.Equals(item.RegistryKeyword, keyword, StringComparison.OrdinalIgnoreCase));
+        if (property is null) return null;
+        if (targetValue is not null)
+        {
+            var option = property.Options.FirstOrDefault(option => option.RegistryValue == targetValue);
+            return option is not null && property.RegistryValue != targetValue
+                ? string.Format(_localizer.T("OptimizationTuningApplyPlan"), property.DisplayName, option.DisplayValue) : null;
+        }
+
+        var backup = snapshot.Backups.FirstOrDefault(item => MatchesAdapter(item.AdapterName, snapshot.AdapterName) &&
+            string.Equals(item.RegistryKeyword, keyword, StringComparison.OrdinalIgnoreCase));
+        return backup is null ? null : string.Format(_localizer.T("OptimizationTuningRestorePlan"),
+            property.DisplayName, backup.OriginalDisplayValue ?? backup.OriginalRegistryValue);
+    }
+
+    private async Task<(bool Succeeded, string Key, object[] Arguments)> ExecuteTuningChangeAsync(
+        string adapterName, string? keyword, string? targetValue, CancellationToken token)
+    {
+        try
+        {
+            if (keyword is null)
+            {
+                var batch = await _adapterTuning.RestoreAllAsync(adapterName, token);
+                if (batch.Succeeded) return (true, "OptimizationTuningRestoredAll", [adapterName, batch.Results.Count]);
+                if (batch.RequiresAdministrator) return (false, "OptimizationTuningAdminRequired", []);
+                if (!OptimizationUnavailable)
+                {
+                    Log(batch.Message, UiLogLevel.Warning);
+                    foreach (var result in batch.Results.Where(item => !item.Succeeded))
+                        Log($"{result.RegistryKeyword}: {result.Message}", UiLogLevel.Warning);
+                }
+                return batch.Results.Count > 0
+                    ? (false, "OptimizationTuningRestorePartial", [batch.Results.Count(item => item.Succeeded), batch.Results.Count])
+                    : (false, "OptimizationTuningChangeFailed", []);
+            }
+
+            var change = targetValue is null
+                ? await _adapterTuning.RestorePropertyAsync(adapterName, keyword, token)
+                : await _adapterTuning.ApplyPropertyAsync(adapterName, keyword, targetValue, token);
+            if (change.Succeeded)
+                return (true, targetValue is null ? "OptimizationTuningRestored" : "OptimizationTuningApplied", [adapterName]);
+            if (change.RequiresAdministrator) return (false, "OptimizationTuningAdminRequired", []);
+            if (!OptimizationUnavailable) Log(change.Message, UiLogLevel.Warning);
+        }
+        catch (Exception ex) when (IsOptimizationReadException(ex))
+        {
+            if (!OptimizationUnavailable) Log(ex.Message, UiLogLevel.Warning);
+        }
+        return (false, "OptimizationTuningChangeFailed", []);
+    }
+
     private void SetOptimizationBaseline()
     {
         var current = _optimizationSnapshots.Current ?? _optimizationAssessment?.CreateSnapshot();
-        if (current is not null) UpdateOptimizationSnapshots(new(current), "OptimizationSaved");
+        if (current is not null)
+            UpdateOptimizationSnapshots(_optimizationSnapshots with { Baseline = current, Current = null }, "OptimizationSaved");
     }
 
     private void UpdateOptimizationSnapshots(OptimizationSnapshots snapshots, string success)
@@ -173,6 +519,8 @@ public partial class MainWindow
             sections.Add(OptimizationReportFormatter.FormatComparison(OptimizationComparisonCalculator.Compare(baseline, current), options));
         if (_optimizationAssessment is { } assessment)
             sections.Add(OptimizationReportFormatter.FormatAssessment(assessment, options));
+        if (_optimizationSnapshots.LatestRoaming is { } roaming)
+            sections.Add(OptimizationReportFormatter.FormatRoamingSummary(roaming, options));
         if (sections.Count == 0) return;
         try
         {
@@ -200,7 +548,7 @@ public partial class MainWindow
 
     private async Task RunOptimizationActionAsync(OptimizationActionKind action, OptimizationActionPayload payload)
     {
-        if (_resourcesCleaned || _isExiting || _optimizationCancellation is not null || _optimizationChangingNetwork) return;
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
         switch (action)
         {
             case OptimizationActionKind.OpenGateway:
@@ -264,13 +612,13 @@ public partial class MainWindow
                 ShowOptimizationFeedback(key, result.Connected && result.Report?.Ok == true
                     ? FeedbackSeverity.Success : FeedbackSeverity.Warning, profile.Ssid);
                 return result.Connected;
-            });
+            }, fromOptimization: true);
         });
     }
 
     private async Task ChangeOptimizationDnsAsync(string? address)
     {
-        if (_resourcesCleaned || _optimizationCancellation is not null || _optimizationChangingNetwork) return;
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
         var restoring = address is null;
         var backup = _optimizationDnsBackup;
         var id = restoring ? backup?.Id : _optimizationAdapter?.Id;
@@ -325,13 +673,13 @@ public partial class MainWindow
                 NetworkLog(message, result.Success ? UiLogLevel.Information : UiLogLevel.Warning);
                 ShowOptimizationFeedback(key, result.Success && refreshed ? FeedbackSeverity.Success : FeedbackSeverity.Warning, arguments);
                 return result.Success;
-            });
+            }, fromOptimization: true);
         });
     }
 
     private async Task RunOptimizationNetworkChangeAsync(Func<Task> action)
     {
-        if (_isNetworkActionRunning || _optimizationChangingNetwork || _resourcesCleaned || _isExiting) return;
+        if (OptimizationUnavailable || OptimizationOperationInProgress) return;
         _optimizationChangingNetwork = true;
         RefreshOptimizationActionState();
         try { await action(); }

@@ -59,5 +59,44 @@ public sealed class OptimizationChartTests
         Assert.Equal("StatusDangerBrush", worse.Brush);
     }
 
+    [Fact]
+    public void 漫游图没有真实信号时不绘制信号百分比()
+    {
+        var empty = OptimizationChartPresenter.BuildRoaming(null);
+        Assert.Empty(empty.Segments);
+        Assert.Empty(empty.Markers);
+        var summary = RoamingResult([RoamingReading(0, null)], []);
+        Assert.Empty(OptimizationChartPresenter.BuildRoaming(summary).Segments);
+    }
+
+    [Fact]
+    public void 漫游图按实际秒数标记切换与断联并保留断点()
+    {
+        var summary = RoamingResult(
+            [RoamingReading(0, -70), RoamingReading(3, -50), RoamingReading(5, null), RoamingReading(7, -65)],
+            [RoamingEvent(3, RoamingTransitionKind.BssidSwitch), RoamingEvent(3, RoamingTransitionKind.BandSwitch),
+                RoamingEvent(5, RoamingTransitionKind.Disconnected), RoamingEvent(7, RoamingTransitionKind.Reconnected)]);
+        var chart = OptimizationChartPresenter.BuildRoaming(summary);
+        Assert.Equal(2, chart.Segments.Count);
+        Assert.Equal(0.3, chart.Segments[0][1].X, 9);
+        Assert.True(chart.Segments[0][1].Y < chart.Segments[0][0].Y);
+        Assert.Equal(0.7, Assert.Single(chart.Segments[1]).X, 9);
+        Assert.Equal(new[] { RoamingTransitionKind.BssidSwitch, RoamingTransitionKind.BandSwitch, RoamingTransitionKind.Disconnected },
+            chart.Markers.Select(marker => marker.Kind));
+        Assert.Equal(0.5, chart.Markers[2].X, 9);
+    }
+
+    internal static RoamingStabilitySummary RoamingResult(RoamingSample[] samples, RoamingTransitionEvent[] events) =>
+        new(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddSeconds(10), TimeSpan.FromSeconds(10), "家庭", samples.Length,
+            1, 1, 0, 1, -70, -50, -60, 20, 6, RoamingStabilityRating.UnstableConnection, events, samples,
+            [new(OptimizationSeverity.Warning, OptimizationCategory.LocalAction, new("检查覆盖。", "Check coverage."))]);
+
+    internal static RoamingSample RoamingReading(int seconds, int? dbm) => new(DateTimeOffset.UnixEpoch.AddSeconds(seconds),
+        TimeSpan.FromSeconds(seconds), true, "家庭", "00:11:22:33:44:55", "5 GHz", 36, dbm, 80);
+
+    internal static RoamingTransitionEvent RoamingEvent(int seconds, RoamingTransitionKind kind) =>
+        new(DateTimeOffset.UnixEpoch.AddSeconds(seconds), TimeSpan.FromSeconds(seconds), kind,
+            "00:11:22:33:44:55", "00:11:22:33:44:66", "2.4 GHz", "5 GHz", 6, 36, -70, -50);
+
     private static BurstPingSample Sample(int sequence, double? value) => new(sequence, TimeSpan.FromMilliseconds(sequence * 100), value);
 }

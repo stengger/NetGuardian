@@ -26,6 +26,9 @@ internal static class OptimizationChartPresenter
     internal sealed record LatencySeries(IReadOnlyList<IReadOnlyList<BurstPingSample>> Segments, IReadOnlyList<BurstPingSample> Losses,
         BurstPingSample? Peak);
     internal sealed record LatencyChart(int SampleCount, double MaximumMs, LatencySeries Baseline, LatencySeries Current);
+    internal sealed record RoamingMarker(double X, RoamingTransitionKind Kind);
+    internal sealed record RoamingChart(IReadOnlyList<IReadOnlyList<Point>> Segments, IReadOnlyList<RoamingMarker> Markers,
+        double DurationSeconds, double MinimumDbm, double MaximumDbm);
     internal sealed record ComparisonChange(string Text, string Brush);
 
     private static (int Start, int End, double Offset)[] BandSegments(string band) => band == "2.4 GHz"
@@ -85,6 +88,77 @@ internal static class OptimizationChartPresenter
             }
         }
         return new(segments, losses, peak);
+    }
+
+    internal static RoamingChart BuildRoaming(RoamingStabilitySummary? summary)
+    {
+        if (summary is null) return new([], [], 0, 0, 0);
+        var samples = summary.Samples.OrderBy(sample => sample.Elapsed).ToArray();
+        var duration = Math.Max(1, Math.Max(summary.ObservedDuration.TotalSeconds,
+            Math.Max(samples.LastOrDefault()?.Elapsed.TotalSeconds ?? 0,
+                summary.Events.Select(item => item.Elapsed.TotalSeconds).DefaultIfEmpty().Max())));
+        double X(TimeSpan elapsed) => Math.Clamp(elapsed.TotalSeconds / duration, 0, 1);
+        var signals = samples.Where(sample => sample is { Connected: true, RssiDbm: not null })
+            .Select(sample => (double)sample.RssiDbm!.Value).ToArray();
+        var markers = summary.Events.Where(item => item.Kind is RoamingTransitionKind.BssidSwitch
+            or RoamingTransitionKind.BandSwitch or RoamingTransitionKind.Disconnected)
+            .OrderBy(item => item.Elapsed).Select(item => new RoamingMarker(X(item.Elapsed), item.Kind)).ToArray();
+        if (signals.Length == 0) return new([], markers, duration, 0, 0);
+
+        var minimum = Math.Floor((signals.Min() - 1) / 5) * 5;
+        var maximum = Math.Ceiling((signals.Max() + 1) / 5) * 5;
+        var segments = new List<IReadOnlyList<Point>>();
+        List<Point>? segment = null;
+        foreach (var sample in samples)
+        {
+            if (!sample.Connected || sample.RssiDbm is not int rssi)
+            {
+                segment = null;
+                continue;
+            }
+            if (segment is null)
+            {
+                segment = [];
+                segments.Add(segment);
+            }
+            segment.Add(new(X(sample.Elapsed), (maximum - rssi) / (maximum - minimum)));
+        }
+        return new(segments, markers, duration, minimum, maximum);
+    }
+
+    internal static void DrawRoaming(Canvas canvas, RoamingChart chart, Localizer localizer)
+    {
+        canvas.Children.Clear();
+        if ((chart.Segments.Count == 0 && chart.Markers.Count == 0) || !TryGetPlot(canvas, out var plot)) return;
+        double X(double fraction) => plot.Left + fraction * plot.Width;
+        if (chart.Segments.Count > 0)
+        {
+            DrawGridLine(canvas, plot, plot.Top, Value(chart.MaximumDbm, " dBm"));
+            DrawGridLine(canvas, plot, plot.Bottom, Value(chart.MinimumDbm, " dBm"));
+        }
+        var seconds = localizer.T("OptimizationRoamingSeconds");
+        DrawLabel(canvas, string.Format(seconds, 0), OtherBrush, plot.Left, plot.Bottom + 6, center: true);
+        DrawLabel(canvas, string.Format(seconds, chart.DurationSeconds), OtherBrush, plot.Right, plot.Bottom + 6, center: true);
+
+        foreach (var marker in chart.Markers)
+        {
+            var (brush, offset) = marker.Kind switch
+            {
+                RoamingTransitionKind.Disconnected => (BaselineBrush, 0),
+                RoamingTransitionKind.BandSwitch => ("StatusWarningBrush", 8),
+                _ => (TargetBrush, 16)
+            };
+            var x = X(marker.X);
+            var hint = localizer.T("OptimizationRoamingEvent" + marker.Kind);
+            DrawPolyline(canvas, [new(x, plot.Top), new(x, plot.Bottom)], brush, 2, 1, hint, [3, 3]);
+            DrawMarker(canvas, x, plot.Top + offset - 5, brush, 7).ToolTip = hint;
+        }
+        foreach (var segment in chart.Segments)
+        {
+            var points = segment.Select(point => new Point(X(point.X), plot.Top + point.Y * plot.Height)).ToArray();
+            if (points.Length == 1) DrawMarker(canvas, points[0].X, points[0].Y, CurrentBrush, 5);
+            else DrawPolyline(canvas, points, CurrentBrush, 2, 1);
+        }
     }
 
     internal static ComparisonChange FormatChange(MetricDelta metric, Localizer localizer)
