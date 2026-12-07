@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Notifications;
@@ -10,6 +11,29 @@ namespace NetGuardian.Tests;
 public sealed class DiagnosticRedactionTests : IDisposable
 {
     private readonly string directory = Directory.CreateTempSubdirectory("NetGuardian-redaction-").FullName;
+
+    [Fact]
+    public void 脱敏配置包含更新偏好和版本基线()
+    {
+        var output = Path.Combine(directory, "update-settings.zip");
+        var settings = new AppSettings
+        {
+            AutoDownloadUpdates = false,
+            ShowReleaseNotesAfterUpdate = true,
+            LastSeenReleaseNotesVersion = "1.3.5",
+            LastAutoUpdateCheckUtc = DateTimeOffset.UtcNow
+        };
+        DiagnosticBundleExporter.Export(output, settings, directory,
+            new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], DateTimeOffset.UtcNow));
+
+        using var archive = ZipFile.OpenRead(output);
+        using var stream = archive.GetEntry("settings.redacted.json")!.Open();
+        using var json = JsonDocument.Parse(stream);
+        Assert.False(json.RootElement.GetProperty("autoDownloadUpdates").GetBoolean());
+        Assert.True(json.RootElement.GetProperty("showReleaseNotesAfterUpdate").GetBoolean());
+        Assert.Equal("1.3.5", json.RootElement.GetProperty("lastSeenReleaseNotesVersion").GetString());
+        Assert.False(json.RootElement.TryGetProperty("lastAutoUpdateCheckUtc", out _));
+    }
 
     [Fact]
     public void 诊断包所有条目脱敏并且原始日志不变()

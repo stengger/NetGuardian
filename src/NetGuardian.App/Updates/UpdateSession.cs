@@ -8,7 +8,8 @@ namespace NetGuardian.App.Updates;
 internal enum UpdatePhase { Idle, Checking, NoUpdate, Available, Downloading, Ready, Cancelled, Failed, Installing, WaitingForExit }
 
 internal sealed class UpdateSession(IUpdateService service, Version currentVersion,
-    Func<UpdateRelease, CancellationToken, Task<UpdateCacheState>>? findCached = null) : IDisposable
+    Func<UpdateRelease, CancellationToken, Task<UpdateCacheState>>? findCached = null,
+    Action<DownloadedUpdate>? protectDownload = null) : IDisposable
 {
     private CancellationTokenSource? _cancellation;
     private int _generation;
@@ -20,26 +21,28 @@ internal sealed class UpdateSession(IUpdateService service, Version currentVersi
     public Exception? Error { get; private set; }
     public bool IsBusy => Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Installing or UpdatePhase.WaitingForExit;
 
-    public async Task CheckAsync()
+    public async Task<UpdatePhase?> CheckAsync()
     {
         var (generation, token) = Begin(UpdatePhase.Checking);
         Release = null;
         try
         {
             var release = await service.CheckAsync(currentVersion, token);
-            if (generation != _generation) return;
+            if (generation != _generation) return null;
             var cached = release is not null && findCached is not null ? await findCached(release, token) : default;
-            if (generation != _generation) return;
+            if (generation != _generation) return null;
             Downloaded = cached.Downloaded;
             Progress = cached.Partial;
             Release = release;
             Phase = release is null ? UpdatePhase.NoUpdate : Downloaded is null ? UpdatePhase.Available : UpdatePhase.Ready;
         }
         catch (Exception ex) { Fail(generation, ex); }
-        if (generation == _generation) Changed?.Invoke();
+        if (generation != _generation) return null;
+        Changed?.Invoke();
+        return generation == _generation ? Phase : null;
     }
 
-    public async Task DownloadAsync(string directory)
+    public async Task<UpdatePhase?> DownloadAsync(string directory)
     {
         if (Release is null) throw new InvalidOperationException("尚未检查到新版本。");
         var previous = Progress;
@@ -54,12 +57,15 @@ internal sealed class UpdateSession(IUpdateService service, Version currentVersi
                 Changed?.Invoke();
             });
             var downloaded = await service.DownloadAsync(Release, directory, progress, token);
-            if (generation != _generation) return;
+            if (generation != _generation) return null;
+            protectDownload?.Invoke(downloaded);
             Downloaded = downloaded;
             Phase = UpdatePhase.Ready;
         }
         catch (Exception ex) { Fail(generation, ex, previous); }
-        if (generation == _generation) Changed?.Invoke();
+        if (generation != _generation) return null;
+        Changed?.Invoke();
+        return generation == _generation ? Phase : null;
     }
 
     public void BeginInstall()

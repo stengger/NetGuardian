@@ -2326,6 +2326,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SetTooltip(StartOnUserLogonCheckBox, "StartOnUserLogonTip");
         SetTooltip(StartMinimizedToTrayCheckBox, "StartMinimizedToTrayTip");
         SetTooltip(ScheduledStartupCheckBox, "ScheduledStartupTip");
+        _updateSettingsControls?.ApplyLanguage(_localizer);
         ApplyUpdateText();
     }
 
@@ -3138,6 +3139,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _resourcesCleaned = true;
         _optimizationCancellation?.Cancel();
         _roamingCancellation?.Cancel();
+        StopAutomaticUpdate();
         _updateSession?.Dispose();
         _updateHttp.Dispose();
         _currentWifiLifetime.Cancel();

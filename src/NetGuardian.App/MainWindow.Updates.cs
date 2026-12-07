@@ -3,7 +3,9 @@ using System.IO;
 using System.Windows.Controls;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using NetGuardian.App.Presentation;
 using NetGuardian.App.Updates;
 using NetGuardian.Core.Updates;
@@ -16,7 +18,11 @@ public partial class MainWindow
     private SignedUpdateControls? _signedControls;
     private UpdateRouteStatus? _previousRoute;
     private readonly UpdateStorage _updateStorage = new();
+    private readonly CancellationTokenSource _autoUpdateLifetime = new();
+    private PendingReleaseNotesStore _pendingReleaseNotes = null!;
+    private UpdateSettingsControls? _updateSettingsControls;
     private UpdateSession? _updateSession;
+    private bool _releaseNotesEvaluated;
     private bool _isUpdatePreparing;
     private bool? _previousUpdateSucceeded;
     private string? _previousUpdateLog;
@@ -33,6 +39,9 @@ public partial class MainWindow
 
     private void InitializeUpdates()
     {
+        _pendingReleaseNotes = new(_updateStorage);
+        _updateSettingsControls = new(AutoDownloadUpdatesCheckBox, ShowReleaseNotesAfterUpdateCheckBox,
+            AutoDownloadUpdatesDescription, _settings, SaveSettings);
         _updateHttp = UpdateClient.CreateOfficial(_updateStorage.PrepareRoot, UpdateStorage.AssertProtected,
             UpdateStorage.CreatePartial, UpdateProxyPolicy.AllowMirrorDirect);
         _updateSession = new UpdateSession(_updateHttp.Service, CurrentAppVersion, async (release, token) =>
@@ -40,7 +49,7 @@ public partial class MainWindow
             var directory = Path.Combine(_updateStorage.Root, "downloads");
             if (!Directory.Exists(directory)) return default;
             return await _updateHttp.InspectCacheAsync(release, _updateStorage.PrepareDownloads(), token);
-        });
+        }, downloaded => UpdateStorage.ProtectFile(downloaded.InstallerPath));
         if (_updateHttp.Signed is { } signed)
         {
             _signedControls = new SignedUpdateControls((TextBlock)FindName("UpdateStatusText"), mode =>
@@ -56,7 +65,90 @@ public partial class MainWindow
         _updateSession.Changed += ApplyUpdateText;
         LoadPreviousUpdateResult();
         ApplyUpdateText();
+
+        Loaded += (_, _) => QueueReleaseNotes();
+        IsVisibleChanged += (_, _) => { if (IsVisible) QueueReleaseNotes(); };
+        StateChanged += (_, _) => { if (WindowState != WindowState.Minimized) QueueReleaseNotes(); };
+        QueueReleaseNotes();
+        var lifetime = _autoUpdateLifetime.Token;
+        if (_updateHttp.Signed is not null)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => _ = RunAutomaticUpdateAsync(lifetime)));
     }
+
+    private async Task RunAutomaticUpdateAsync(CancellationToken lifetime)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(5), lifetime); }
+        catch (OperationCanceledException) { return; }
+        if (lifetime.IsCancellationRequested || _updateSession is not { } session) return;
+
+        var coordinator = new AutoUpdateCoordinator(_settings,
+            () => UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory),
+            () => !lifetime.IsCancellationRequested && !_isExiting && !_resourcesCleaned,
+            () => session.Phase, () => session.IsBusy || _isUpdatePreparing,
+            SaveSettings, session.CheckAsync, DownloadUpdateAsync, () => session.Error, LogAutomaticUpdateError);
+        if (await coordinator.TryRunAsync() && IsUpdateWindowVisible && session.Downloaded is { } downloaded)
+            ShowFeedback(_localizer.T("UpdateTitle"),
+                string.Format(_localizer.T("UpdateAutoDownloadReady"), downloaded.Version), FeedbackSeverity.Success);
+    }
+
+    private void StopAutomaticUpdate()
+    {
+        _autoUpdateLifetime.Cancel();
+        _autoUpdateLifetime.Dispose();
+    }
+
+    private bool IsUpdateWindowVisible => IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+
+    private void LogAutomaticUpdateError(Exception error)
+    {
+        if (error is OperationCanceledException)
+            Log(_localizer.T("UpdateAutoOperationCancelledLog"));
+        else
+            Log(string.Format(_localizer.T("UpdateAutoOperationFailedLog"), error.Message), UiLogLevel.Warning);
+    }
+
+    private void QueueReleaseNotes()
+    {
+        if (_releaseNotesEvaluated || _resourcesCleaned || _isExiting) return;
+        // 更新重启时先让 App 发出 ApplicationIdle 的就绪信号。
+        Dispatcher.BeginInvoke(DispatcherPriority.SystemIdle, new Action(TryShowReleaseNotes));
+    }
+
+    private void TryShowReleaseNotes()
+    {
+        if (_releaseNotesEvaluated || _resourcesCleaned || _isExiting) return;
+
+        PendingReleaseNotes? pending = null;
+        try { pending = _pendingReleaseNotes.TryLoad(); }
+        catch (Exception ex) { LogReleaseNotesError(ex); }
+        var version = CurrentAppVersion;
+        var decision = UpdateReleaseNotesPolicy.Evaluate(version, _settings.ShowReleaseNotesAfterUpdate,
+            _settings.LastSeenReleaseNotesVersion, pending);
+        if (decision.ShouldShow && !IsUpdateWindowVisible) return;
+
+        _releaseNotesEvaluated = true;
+        try
+        {
+            if (decision.ShouldPersistLastSeen)
+            {
+                var previous = _settings.LastSeenReleaseNotesVersion;
+                _settings.LastSeenReleaseNotesVersion = version.ToString();
+                try { SaveSettings(); }
+                catch
+                {
+                    _settings.LastSeenReleaseNotesVersion = previous;
+                    throw;
+                }
+            }
+            if (decision.ShouldClearPending) _pendingReleaseNotes.Clear();
+            if (decision.ShouldShow)
+                new ReleaseNotesDialog(_localizer, version, decision.NotesBody) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex) { LogReleaseNotesError(ex); }
+    }
+
+    private void LogReleaseNotesError(Exception error) =>
+        Log(string.Format(_localizer.T("UpdateReleaseNotesRecordFailedLog"), error.Message), UiLogLevel.Warning);
 
     private void ApplyUpdateText()
     {
@@ -97,14 +189,20 @@ public partial class MainWindow
     private async void UpdateDownload_Click(object sender, RoutedEventArgs e)
     {
         if (_updateSession is null || _isUpdatePreparing || _updateSession.IsBusy || _updateSession.Release is null) return;
+        await DownloadUpdateAsync();
+    }
+
+    private async Task<UpdatePhase?> DownloadUpdateAsync()
+    {
+        if (_updateSession is not { } session) return null;
         try
         {
-            await _updateSession.DownloadAsync(_updateStorage.PrepareDownloads());
-            if (_updateSession.Downloaded is { } downloaded) UpdateStorage.ProtectFile(downloaded.InstallerPath);
+            return await session.DownloadAsync(_updateStorage.PrepareDownloads());
         }
         catch (Exception ex)
         {
-            _updateSession.DownloadPreparationFailed(ex);
+            session.DownloadPreparationFailed(ex);
+            return UpdatePhase.Failed;
         }
     }
 
@@ -120,6 +218,15 @@ public partial class MainWindow
             if (!await ConfirmActionAsync(_localizer.T("UpdateConfirmTitle"),
                 string.Format(_localizer.T("UpdateConfirmMessage"), downloaded.Version))) return;
             _updateSession.BeginInstall();
+            if (_updateHttp.Signed is not null)
+            {
+                try
+                {
+                    _pendingReleaseNotes.Save(new(downloaded.Version.ToString(),
+                        _updateSession.Release?.Notes ?? string.Empty, DateTimeOffset.UtcNow));
+                }
+                catch (Exception ex) { LogReleaseNotesError(ex); }
+            }
             IsEnabled = false;
             await new UpdateInstallLauncher(_updateStorage).PrepareAndExitAsync(downloaded,
                 ExitApplicationAsync, _updateSession.WaitForExit, CancellationToken.None);

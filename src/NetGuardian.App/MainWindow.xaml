@@ -1098,6 +1098,13 @@
                                         </Expander.Header>
                                         <TextBox x:Name="UpdateLogPathText" IsReadOnly="True" TextWrapping="Wrap" />
                                     </Expander>
+                                    <ui:ToggleSwitch x:Name="AutoDownloadUpdatesCheckBox" MinHeight="{DynamicResource ToolbarControlHeight}"
+                                                     Margin="{DynamicResource SpacingBlockStart}" ContentTemplate="{StaticResource FormToggleLabelTemplate}"
+                                                     AutomationProperties.HelpText="{Binding Text, ElementName=AutoDownloadUpdatesDescription}" />
+                                    <TextBlock x:Name="AutoDownloadUpdatesDescription" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                                    <ui:ToggleSwitch x:Name="ShowReleaseNotesAfterUpdateCheckBox" MinHeight="{DynamicResource ToolbarControlHeight}"
+                                                     Margin="{DynamicResource SpacingBlockStart}" ContentTemplate="{StaticResource FormToggleLabelTemplate}" />
                                 </StackPanel>
                             </Border>
 

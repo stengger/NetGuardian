@@ -10,6 +10,10 @@ public sealed class AppSettings
     public string CloseBehavior { get; set; } = "ask";
     public bool StartMonitoringOnLaunch { get; set; }
     public bool StartMinimizedToTray { get; set; }
+    public bool AutoDownloadUpdates { get; set; } = true;
+    public bool ShowReleaseNotesAfterUpdate { get; set; } = true;
+    public string? LastSeenReleaseNotesVersion { get; set; }
+    public DateTimeOffset? LastAutoUpdateCheckUtc { get; set; }
     public int LogRetentionDays { get; set; } = 14;
     // 整机重启只能作为设备故障的最后兜底，默认关闭。
     public bool EnableComputerRestart { get; set; }

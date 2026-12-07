@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.App.Updates;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Settings;
 using NetGuardian.Core.Updates;
 using Xunit;
 
@@ -12,6 +13,43 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class UpdateLayoutTests
 {
+    [Fact]
+    public void 更新设置开关读取配置切换时保存并跟随语言更新()
+    {
+        var directory = Directory.CreateTempSubdirectory("NetGuardian-update-layout-");
+        try
+        {
+            var store = new SettingsStore(Path.Combine(directory.FullName, "settings.json"));
+            store.Save(new AppSettings { AutoDownloadUpdates = false, ShowReleaseNotesAfterUpdate = true });
+            DesktopFixture.Run(window =>
+            {
+                DesktopFixture.ShowPage(window, "SettingsPanel");
+                var auto = Assert.IsType<Wpf.Ui.Controls.ToggleSwitch>(window.FindName("AutoDownloadUpdatesCheckBox"));
+                var releaseNotes = Assert.IsType<Wpf.Ui.Controls.ToggleSwitch>(window.FindName("ShowReleaseNotesAfterUpdateCheckBox"));
+                var description = Assert.IsType<TextBlock>(window.FindName("AutoDownloadUpdatesDescription"));
+                var settings = store.Load();
+                var controls = new UpdateSettingsControls(auto, releaseNotes, description, settings, () => store.Save(settings));
+                Assert.False(auto.IsChecked);
+                Assert.True(releaseNotes.IsChecked);
+                var localizer = new Localizer();
+                controls.ApplyLanguage(localizer);
+                Assert.Equal("发现新版本时尝试自动下载更新", auto.Content);
+                Assert.Equal("更新版本后的首次启动时显示更新日志", releaseNotes.Content);
+                Assert.Contains("自动后台下载并校验安装包", description.Text);
+                auto.IsChecked = true;
+                releaseNotes.IsChecked = false;
+                Assert.True(store.Load().AutoDownloadUpdates);
+                Assert.False(store.Load().ShowReleaseNotesAfterUpdate);
+                localizer.SetLanguage("en-US");
+                controls.ApplyLanguage(localizer);
+                Assert.Equal("Automatically download updates when available", auto.Content);
+                Assert.Equal("Show release notes on first launch after updating", releaseNotes.Content);
+                Assert.Contains("Downloads and verifies installers", description.Text);
+            });
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "zh-CN")]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "en-US")]
