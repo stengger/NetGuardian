@@ -57,21 +57,57 @@ function ConvertTo-NetGuardianUpdateVersion([string]$Version) { (($Version -spli
 function Get-NetGuardianUpdateVersion([string]$Path) { ConvertTo-NetGuardianUpdateVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($Path).ProductVersion) }
 function Get-NetGuardianUpdateParent([int]$ProcessId) {
     $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if ($null -ne $process) { [pscustomobject]@{ Id = $process.Id; Path = $process.Path; StartedAt = $process.StartTime.ToUniversalTime() } }
+    if ($null -eq $process) { return }
+    $parent = [pscustomobject]@{ Id = $ProcessId; Path = $null; StartedAt = $null; HasExited = $false; Handle = $null }
+    try {
+        # 先打开并保留内核句柄，再读取用于核验身份的进程信息。
+        try { $null = $process.SafeHandle } catch {
+            try { $parent.HasExited = $process.HasExited } catch { }
+            return $parent
+        }
+        try { $parent.Path = $process.Path } catch { }
+        try { $parent.StartedAt = $process.StartTime.ToUniversalTime() } catch { }
+        try { $parent.HasExited = $process.HasExited } catch { return $parent }
+        $parent.Handle = $process
+        return $parent
+    } finally {
+        if ($null -eq $parent.Handle) { $process.Dispose() }
+    }
+}
+function Test-NetGuardianUpdateParentMatches($Request, $Process, [switch]$AllowMissingIdentity) {
+    if ($null -eq $Process -or $Process.Id -ne $Request.ParentProcessId) { return $false }
+    if (-not $AllowMissingIdentity -and (-not $Process.Path -or $null -eq $Process.StartedAt)) { return $false }
+    if ($Process.Path -and $Process.Path -ine (Join-Path $Request.InstallDirectory 'NetGuardian.exe')) { return $false }
+    # Windows PowerShell JSON 日期可能截断亚毫秒。
+    if ($null -ne $Process.StartedAt -and [Math]::Abs((([datetime]$Process.StartedAt).ToUniversalTime() - ([datetime]$Request.ParentStartedAt).ToUniversalTime()).TotalMilliseconds) -ge 1) { return $false }
+    return $true
 }
 function Assert-NetGuardianUpdateParent($Request, $Process) {
-    # Windows PowerShell JSON 日期可能截断亚毫秒；PID、路径仍严格核对。
-    if ($null -eq $Process -or $Process.Id -ne $Request.ParentProcessId -or $Process.Path -ine (Join-Path $Request.InstallDirectory 'NetGuardian.exe') -or [Math]::Abs((([datetime]$Process.StartedAt).ToUniversalTime() - ([datetime]$Request.ParentStartedAt).ToUniversalTime()).TotalMilliseconds) -ge 1) { throw '原界面的 PID、路径或启动时间不匹配。' }
+    if ($Process.HasExited -or -not (Test-NetGuardianUpdateParentMatches $Request $Process)) { throw '原界面的 PID、路径或启动时间不匹配。' }
 }
-function Wait-NetGuardianUpdateParent($Request) {
-    $deadline = [datetime]::UtcNow.AddSeconds(120)
+function Test-NetGuardianUpdateParentExited($Request, $ParentProcess) {
+    if ($ParentProcess.Handle -is [Diagnostics.Process]) {
+        try { return $ParentProcess.Handle.HasExited } catch { }
+    }
+    $process = Get-NetGuardianUpdateParent $Request.ParentProcessId
+    try {
+        # 路径暂不可读时，仅凭已知字段的明确不匹配来识别 PID 复用。
+        return ($null -eq $process -or $process.HasExited -or -not (Test-NetGuardianUpdateParentMatches $Request $process -AllowMissingIdentity))
+    } finally {
+        if ($process.Handle -is [IDisposable]) { $process.Handle.Dispose() }
+    }
+}
+function Wait-NetGuardianUpdateParent($Request, $ParentProcess) {
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         Assert-NetGuardianUpdateNotCancelled $Request
-        $process = Get-NetGuardianUpdateParent $Request.ParentProcessId
-        if ($null -eq $process) { return }
-        Assert-NetGuardianUpdateParent $Request $process
-        if ([datetime]::UtcNow -ge $deadline) { throw '等待原界面正常退出超时，未强制终止。' }
-        Start-Sleep -Milliseconds 250
+        if ($elapsed.Elapsed.TotalSeconds -ge 120) { throw '等待原界面正常退出超时，未强制终止。' }
+        if ($ParentProcess.Handle -is [Diagnostics.Process]) {
+            if ($ParentProcess.Handle.WaitForExit(250)) { return }
+        } else {
+            if (Test-NetGuardianUpdateParentExited $Request $ParentProcess) { return }
+            Start-Sleep -Milliseconds 250
+        }
     }
 }
 function Assert-NetGuardianUpdateNotCancelled($Request) {
@@ -551,6 +587,7 @@ function Invoke-NetGuardianUpdateTransactionCore {
     if ([string]$request.JobDirectory -ine $job) { throw '请求 JobDirectory 必须与受保护 jobs 请求目录一致。' }
     $result = [ordered]@{ Success = $false; Stage = 'Preparing'; Message = ''; RollbackSucceeded = $false; Version = [string]$request.Version; JobDirectory = $job; InstallerRemoved = $false; CleanupWarning = '' }
     $installationStarted = $false; $tasksChanged = $false; $parentExited = $false; $tasks = @(); $manifest = @()
+    $parentProcess = $null
     $backup = Join-Path $job 'backup'; $registry = Join-Path $job 'uninstall.clixml'
     try {
         Assert-NetGuardianUpdateNotCancelled $request
@@ -567,7 +604,8 @@ function Invoke-NetGuardianUpdateTransactionCore {
         $utcStart = if ($request.ParentStartedAt -is [datetime]) { $request.ParentStartedAt.Kind -eq [DateTimeKind]::Utc } else { $request.ParentStartedAt -match '(Z|\+00:00)$' }
         if ($request.Version -notmatch '^\d+\.\d+\.\d+$' -or $request.Sha256 -notmatch '^[a-fA-F0-9]{64}$' -or [int]$request.ParentProcessId -le 0 -or -not $utcStart) { throw '更新版本、SHA256 或界面身份格式无效。' }
         if ((Get-FileHash -LiteralPath $request.InstallerPath -Algorithm SHA256).Hash -ine $request.Sha256 -or (Get-NetGuardianUpdateVersion $request.InstallerPath) -ne $request.Version) { throw '安装包 SHA256 或 ProductVersion 不匹配。' }
-        Assert-NetGuardianUpdateParent $request (Get-NetGuardianUpdateParent $request.ParentProcessId)
+        $parentProcess = Get-NetGuardianUpdateParent $request.ParentProcessId
+        Assert-NetGuardianUpdateParent $request $parentProcess
         $currentTasks = @(Get-NetGuardianUpdateTasks)
         Assert-NetGuardianUpdateTaskOwnership $currentTasks $request.InstallDirectory
         $guardians = @(Get-NetGuardianUpdateProcesses $request.InstallDirectory | Where-Object { [IO.Path]::GetFileName($_.Path) -ieq 'NetGuardian.Guardian.exe' })
@@ -596,7 +634,7 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Assert-NetGuardianUpdateNotCancelled $request
         Write-NetGuardianUpdateJson (Join-Path $job 'ready.json') @{ Ready = $true; Version = $request.Version }
         $result.Stage = 'WaitingForExit'
-        Wait-NetGuardianUpdateParent $request
+        Wait-NetGuardianUpdateParent $request $parentProcess
         $parentExited = $true
         Assert-NetGuardianUpdateNotCancelled $request
         $result.Stage = 'CheckingFiles'
@@ -624,6 +662,10 @@ function Invoke-NetGuardianUpdateTransactionCore {
         $result.Success = $true; $result.Stage = 'Installed'; $result.Message = '安装已完成并通过核验，等待重新打开界面。'
     } catch {
         $result.Message = $_.Exception.Message
+        if ($result.Stage -eq 'WaitingForExit' -and -not $parentExited) {
+            try { $parentExited = Test-NetGuardianUpdateParentExited $request $parentProcess }
+            catch { $result.Message += '；重新核对原界面退出状态失败：' + $_.Exception.Message }
+        }
         if ($parentExited -and -not $tasksChanged -and -not $installationStarted) { $RestartContext.Directory = $request.InstallDirectory }
         if ($installationStarted -or $tasksChanged) {
             try {
@@ -632,6 +674,8 @@ function Invoke-NetGuardianUpdateTransactionCore {
                 if ($parentExited) { $RestartContext.Directory = $request.InstallDirectory }
             } catch { $result.Message += '；恢复失败，未启动程序：' + $_.Exception.Message; $result.RollbackSucceeded = $false }
         }
+    } finally {
+        if ($parentProcess.Handle -is [IDisposable]) { $parentProcess.Handle.Dispose() }
     }
     Save-NetGuardianUpdateResult $result $UpdatesDirectory
     return [pscustomobject]$result

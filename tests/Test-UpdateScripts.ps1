@@ -5,6 +5,7 @@ if (-not (Test-Path -LiteralPath $scriptPath)) { throw '缺少独立更新协调
 . $scriptPath
 $script:ProtectedDirectoryImplementation = ${function:Assert-NetGuardianUpdateProtectedDirectory}
 $script:RestoreTasksImplementation = ${function:Restore-NetGuardianUpdateTasks}
+$script:GetParentImplementation = ${function:Get-NetGuardianUpdateParent}
 $script:WaitParentImplementation = ${function:Wait-NetGuardianUpdateParent}
 $script:StopBackgroundImplementation = ${function:Stop-NetGuardianUpdateBackground}
 
@@ -51,12 +52,47 @@ function Get-NetGuardianUpdateProcesses {
     if ($script:TestMode -eq 'UnmanagedGuardian') { [pscustomobject]@{ Path = (Join-Path $script:TestInstall 'guardian\NetGuardian.Guardian.exe') } }
 }
 function Get-NetGuardianUpdateParent([int]$ProcessId) {
-    if ($script:TestParentPresent) { [pscustomobject]@{ Id = 123; Path = (Join-Path $script:TestInstall 'NetGuardian.exe'); StartedAt = ([datetime]'2026-11-10T01:00:00Z').AddTicks(2660) } }
+    if (-not $script:TestParentPresent) { return }
+    $script:ParentLookups++
+    $process = [pscustomobject]@{
+        Id = 123; Path = (Join-Path $script:TestInstall 'NetGuardian.exe')
+        StartedAt = ([datetime]'2026-11-10T01:00:00Z').AddTicks(2660)
+        HasExited = $false; Handle = $null
+    }
+    if ($script:TestMode -eq 'RealParentHandle') {
+        if ($script:ParentLookups -gt 1) { throw '持有进程句柄时不得重新按 PID 查询。' }
+        $process.Handle = $script:RealParent.Handle
+    }
+    if ($script:ParentLookups -gt 1) {
+        switch ($script:TestMode) {
+            'ParentPathUnavailable' {
+                if ($script:ParentLookups -gt 2) { return }
+                $process.Path = $null
+            }
+            'ParentHasExited' {
+                $process.Path = $null
+                $process.StartedAt = $null
+                $process.HasExited = $true
+            }
+            'ParentPidReused' {
+                $process.Path = Join-Path $script:TestInstall 'Other.exe'
+                $process.StartedAt = $process.StartedAt.AddSeconds(1)
+            }
+        }
+    }
+    return $process
 }
-function Wait-NetGuardianUpdateParent($Request) {
-    if ($script:TestMode -eq 'CancelWhileWaiting') {
+function Wait-NetGuardianUpdateParent($Request, $ParentProcess) {
+    if ($script:TestMode -in @('CancelWhileWaiting', 'CancelWhileWaitingAfterExit')) {
+        if ($script:TestMode -eq 'CancelWhileWaitingAfterExit') { $script:TestParentPresent = $false }
         [IO.File]::WriteAllText((Join-Path $Request.JobDirectory 'cancel.request'), '')
-        & $script:WaitParentImplementation $Request
+        & $script:WaitParentImplementation $Request $ParentProcess
+        return
+    }
+    if ($script:TestMode -in @('ParentPathUnavailable', 'ParentHasExited', 'ParentPidReused', 'RealParentHandle')) {
+        if ($script:TestMode -eq 'RealParentHandle') { $script:RealParentChild.StandardInput.Close() }
+        & $script:WaitParentImplementation $Request $ParentProcess
+        return
     }
     $script:TestParentPresent = $false
     if ($script:TestMode -eq 'TransientFileLock') {
@@ -145,6 +181,7 @@ function Start-Process {
 
 function New-TestUpdateRequest([string]$Mode) {
     $script:TestMode = $Mode; $script:InstallCalls = 0; $script:LaunchCalls = 0; $script:RestoreCalls = 0; $script:TestParentPresent = $true
+    $script:ParentLookups = 0
     $script:StopCalls = 0; $script:GuardianChecks = 0; $script:InstallerPresentAtLaunch = $null
     $script:RetrySleeps = 0
     $script:UninstallVersion = '1.0.1'
@@ -204,6 +241,7 @@ try {
         $result = Invoke-TestUpdate $path
         Assert-Update (-not $result.Success -and $result.Message -like '*取消*' -and $script:InstallCalls -eq 0 -and $script:RestoreCalls -eq 0) ("$mode 必须在安装和任务变更之前退出。")
         if ($mode -eq 'CancelAfterExit') { Assert-Update ($script:LaunchCalls -eq 1) '取消时原进程已经退出，必须恢复界面。' }
+        if ($mode -eq 'CancelWhileWaiting') { Assert-Update ($script:LaunchCalls -eq 0) '取消时原界面还在运行，不得重复打开。' }
         if ($mode -eq 'CancelBeforeReady') { Assert-Update (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $path) 'ready.json'))) '准备前取消不得生成就绪信号。' }
     }
     Assert-Update ($script:MutexReleases -eq 3 -and $script:MutexDisposals -eq 4) '取消作业必须释放并销毁其拥有的互斥锁。'
@@ -413,7 +451,46 @@ try {
     Assert-UpdateThrows { Assert-NetGuardianUpdateSafePath $link } '重解析'
     # Windows PowerShell 5.1 的 Remove-Item 对目录联接有已知异常；仅删除联接本身。
     [IO.Directory]::Delete($link)
-    Write-Output '文件锁退避、运行时缺失与空文件、临时文件、挂起替换、启动失败回滚及回滚失败阻断等更新事务检查全部通过。'
+
+    foreach ($case in @(
+        @{ Mode = 'ParentPathUnavailable'; Lookups = 3; Description = '原进程退出时路径暂不可读' },
+        @{ Mode = 'ParentHasExited'; Lookups = 2; Description = '进程已退出但路径和启动时间不可读' },
+        @{ Mode = 'ParentPidReused'; Lookups = 2; Description = '原进程退出后 PID 被复用' }
+    )) {
+        $path = New-TestUpdateRequest $case.Mode
+        $result = Invoke-TestUpdate $path
+        Assert-Update ($result.Success -and $result.Stage -eq 'Completed' -and $script:InstallCalls -eq 1 -and $script:LaunchCalls -eq 1) ("$($case.Description)时应完成更新：" + ($result | ConvertTo-Json -Compress))
+        Assert-Update ($script:ParentLookups -eq $case.Lookups) "$($case.Description)时退出判定的轮询次数有误。"
+    }
+
+    $path = New-TestUpdateRequest 'CancelWhileWaitingAfterExit'
+    $result = Invoke-TestUpdate $path
+    Assert-Update (-not $result.Success -and $result.Stage -eq 'WaitingForExit' -and $result.Message -like '*取消*已重新打开原界面*') '等待期间取消且原进程已退出时，必须以 --show-window 打开原界面。'
+    Assert-Update ($script:InstallCalls -eq 0 -and $script:StopCalls -eq 0 -and $script:RestoreCalls -eq 0 -and $script:LaunchCalls -eq 1) '等待期间取消应仅重开已退出的旧界面。'
+
+    $path = New-TestUpdateRequest 'RealParentHandle'
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = (Get-Command powershell.exe -CommandType Application).Source
+    $startInfo.Arguments = '-NoProfile -NonInteractive -Command "[void][Console]::ReadLine(); Start-Sleep -Milliseconds 300"'
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.CreateNoWindow = $true
+    $script:RealParent = $null
+    $script:RealParentChild = [Diagnostics.Process]::Start($startInfo)
+    try {
+        $script:RealParent = & $script:GetParentImplementation $script:RealParentChild.Id
+        Assert-Update ($script:RealParent.Handle -is [Diagnostics.Process] -and -not $script:RealParent.HasExited) '应为仍在运行的子进程保留真实句柄。'
+        $safeHandle = $script:RealParent.Handle.SafeHandle
+        Assert-Update (-not $safeHandle.IsClosed -and -not $safeHandle.IsInvalid) '准备阶段必须持有有效的 Windows 进程句柄。'
+        $result = Invoke-TestUpdate $path
+        Assert-Update ($result.Success -and $script:RealParentChild.HasExited -and $script:InstallCalls -eq 1) ("应使用真实句柄等待原进程退出后安装：" + ($result | ConvertTo-Json -Compress))
+        Assert-Update $safeHandle.IsClosed '更新事务结束后必须释放真实进程句柄。'
+    } finally {
+        if ($null -ne $script:RealParent.Handle) { $script:RealParent.Handle.Dispose() }
+        if (-not $script:RealParentChild.HasExited) { $script:RealParentChild.Kill() }
+        $script:RealParentChild.Dispose()
+    }
+    Write-Output '进程退出与重启、文件锁退避、安装核验、启动失败回滚及回滚失败阻断等更新事务检查全部通过。'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($fixture)
