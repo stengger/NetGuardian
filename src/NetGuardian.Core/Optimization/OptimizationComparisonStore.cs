@@ -5,6 +5,7 @@ namespace NetGuardian.Core.Optimization;
 
 public sealed class OptimizationComparisonStore
 {
+    internal const string FileName = "optimization-snapshots.json";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -13,7 +14,7 @@ public sealed class OptimizationComparisonStore
 
     public OptimizationComparisonStore(string? path = null)
     {
-        Path = System.IO.Path.GetFullPath(path ?? System.IO.Path.Combine(GuardianPaths.DefaultDirectory, "optimization-snapshots.json"));
+        Path = System.IO.Path.GetFullPath(path ?? System.IO.Path.Combine(GuardianPaths.DefaultDirectory, FileName));
     }
 
     public string Path { get; }

@@ -6,7 +6,13 @@ namespace NetGuardian.Core.Logging;
 public static class DiagnosticTextRedactor
 {
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
+    private static readonly Regex MacPattern = new(
+        @"(?<![0-9a-f])([0-9a-f]{2}(?<separator>[:-])[0-9a-f]{2}\k<separator>[0-9a-f]{2})(?:\k<separator>[0-9a-f]{2}){3}(?![0-9a-f])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout);
     private const string SensitiveKey = @"(?:password|passwd|pwd|token|access[_-]?token|refresh[_-]?token|api[_-]?key|secret|client[_-]?secret|key|signature|authorization|cookie|credential)";
+
+    internal static string MaskMacSuffixes(string text, string octetMask) =>
+        MacPattern.Replace(text, "${1}${separator}" + octetMask + "${separator}" + octetMask + "${separator}" + octetMask);
 
     public static string Redact(string text, IReadOnlyCollection<string> knownSecrets)
     {

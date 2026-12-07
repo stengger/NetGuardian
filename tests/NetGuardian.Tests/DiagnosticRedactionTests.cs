@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Network;
+using NetGuardian.Core.Notifications;
 using NetGuardian.Core.Settings;
 using Xunit;
 
@@ -69,6 +70,51 @@ public sealed class DiagnosticRedactionTests : IDisposable
         Assert.DoesNotContain("aaaa", text);
         Assert.DoesNotContain("\uFFFD", text);
         Assert.Null(archive.GetEntry("runtime/guardian-status.json"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 优化文件存在时脱敏并写入诊断包(bool includeOptimization)
+    {
+        const string secret = "FAKE_OPTIMIZATION_SECRET";
+        const string snapshots = """{"latestRoaming":{"samples":[{"bssid":"aa:BB:cc:DD:EE:ff"}],"events":[{"fromBssid":"11:22:33:44:55:66","toBssid":"77:88:99:aa:bb:cc"}]},"ssid":"FAKE_OPTIMIZATION_SECRET"}""";
+        const string backup = """[{"displayName":"FAKE_OPTIMIZATION_SECRET","originalRegistryValue":"1"}]""";
+        var snapshotsPath = Path.Combine(directory, "optimization-snapshots.json");
+        var backupPath = Path.Combine(directory, "adapter-tuning-backup.json");
+        if (includeOptimization)
+        {
+            File.WriteAllText(snapshotsPath, snapshots);
+            File.WriteAllText(backupPath, backup);
+        }
+        var settings = new AppSettings
+        {
+            Notifications = new NotificationSettings { WebhookUrl = $"https://example.invalid/?token={secret}" }
+        };
+        var output = Path.Combine(directory, "bundle.zip");
+        DiagnosticBundleExporter.Export(output, settings, directory,
+            new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], DateTimeOffset.UtcNow));
+        using var archive = ZipFile.OpenRead(output);
+        var snapshotEntry = archive.GetEntry("optimization/optimization-snapshots.json");
+        var backupEntry = archive.GetEntry("optimization/adapter-tuning-backup.json");
+        if (!includeOptimization)
+        {
+            Assert.Null(snapshotEntry);
+            Assert.Null(backupEntry);
+            Assert.Equal(3, archive.Entries.Count);
+            return;
+        }
+
+        using var snapshotReader = new StreamReader(snapshotEntry!.Open());
+        using var backupReader = new StreamReader(backupEntry!.Open());
+        var redacted = snapshotReader.ReadToEnd();
+        Assert.Contains("aa:BB:cc:**:**:**", redacted);
+        Assert.Contains("11:22:33:**:**:**", redacted);
+        Assert.Contains("77:88:99:**:**:**", redacted);
+        Assert.DoesNotContain(secret, redacted);
+        Assert.DoesNotContain(secret, backupReader.ReadToEnd());
+        Assert.Equal(snapshots, File.ReadAllText(snapshotsPath));
+        Assert.Equal(backup, File.ReadAllText(backupPath));
     }
 
     public void Dispose() => Directory.Delete(directory, true);

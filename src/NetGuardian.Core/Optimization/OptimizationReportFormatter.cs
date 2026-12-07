@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using NetGuardian.Core.Logging;
 
 namespace NetGuardian.Core.Optimization;
@@ -10,9 +9,61 @@ public sealed record OptimizationReportOptions(bool English = false, bool HideBs
 
 public static class OptimizationReportFormatter
 {
-    private static readonly Regex BssidPattern = new(
-        @"(?<![0-9a-f])([0-9a-f]{2}(?<separator>[:-])[0-9a-f]{2}\k<separator>[0-9a-f]{2})(?:\k<separator>[0-9a-f]{2}){3}(?![0-9a-f])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    public static string FormatRoamingSummary(RoamingStabilitySummary summary, OptimizationReportOptions? options = null)
+    {
+        options ??= new();
+        var rating = summary.Rating switch
+        {
+            RoamingStabilityRating.Stable => Text(options, "稳定", "Stable"),
+            RoamingStabilityRating.ModerateFluctuation => Text(options, "轻度波动", "Moderate fluctuation"),
+            RoamingStabilityRating.FrequentRoaming => Text(options, "频繁漫游", "Frequent roaming"),
+            _ => Text(options, "连接不稳定", "Unstable connection")
+        };
+        var report = new StringBuilder()
+            .AppendLine(Text(options, "# Wi-Fi 漫游稳定性", "# Wi-Fi Roaming stability")).AppendLine()
+            .AppendLine($"- {Text(options, "评级", "Rating")} · {rating}")
+            .AppendLine($"- SSID · {Safe(summary.PrimarySsid, options)}")
+            .AppendLine($"- {Text(options, "观测时长 / 样本数", "Observed duration / Samples")} · {Number(summary.ObservedDuration.TotalSeconds, " s")} / {summary.SampleCount}")
+            .AppendLine($"- {Text(options, "BSSID 切换 / 频段切换 / 信道变化 / 断联", "BSSID switches / Band switches / Channel changes / Disconnects")} · " +
+                $"{summary.BssidSwitchCount} / {summary.BandSwitchCount} / {summary.ChannelChangeCount} / {summary.DisconnectCount}")
+            .AppendLine($"- {Text(options, "每分钟切换次数", "Switches per minute")} · {Number(summary.SwitchesPerMinute)}")
+            .AppendLine($"- {Text(options, "RSSI 最低 / 平均 / 最高 / 振幅", "RSSI min / mean / max / swing")} · " +
+                $"{Number(summary.MinRssiDbm, " dBm")} / {Number(summary.AvgRssiDbm, " dBm")} / " +
+                $"{Number(summary.MaxRssiDbm, " dBm")} / {Number(summary.RssiSwingDb, " dB")}");
+
+        if (summary.Events.Count > 0)
+        {
+            report.AppendLine().AppendLine(Text(options, "## 连接事件", "## Connection events")).AppendLine()
+                .AppendLine(Text(options, "| 已用时间 | 事件 | BSSID | 频段 | 信道 | RSSI |",
+                    "| Elapsed | Event | BSSID | Band | Channel | RSSI |"))
+                .AppendLine("| ---: | --- | --- | --- | --- | --- |");
+            foreach (var item in summary.Events)
+            {
+                var label = item.Kind switch
+                {
+                    RoamingTransitionKind.BssidSwitch => Text(options, "BSSID 切换", "BSSID switch"),
+                    RoamingTransitionKind.BandSwitch => Text(options, "频段切换", "Band switch"),
+                    RoamingTransitionKind.ChannelChange => Text(options, "信道变化", "Channel change"),
+                    RoamingTransitionKind.Disconnected => Text(options, "断联", "Disconnected"),
+                    _ => Text(options, "重连", "Reconnected")
+                };
+                report.AppendLine($"| {Number(item.Elapsed.TotalSeconds, " s")} | {label} | " +
+                    $"{Safe(item.FromBssid, options)} → {Safe(item.ToBssid, options)} | " +
+                    $"{Safe(item.FromBand, options)} → {Safe(item.ToBand, options)} | " +
+                    $"{Number(item.FromChannel)} → {Number(item.ToChannel)} | " +
+                    $"{Number(item.FromRssiDbm, " dBm")} → {Number(item.ToRssiDbm, " dBm")} |");
+            }
+        }
+
+        if (summary.Recommendations.Count > 0)
+        {
+            report.AppendLine().AppendLine(Text(options, "## 建议", "## Recommendations")).AppendLine();
+            foreach (var item in summary.Recommendations)
+                report.AppendLine($"- {CategoryLabel(item.Category).InLanguage(options.English)} · {Safe(item.Message.InLanguage(options.English), options)}");
+        }
+
+        return report.ToString();
+    }
 
     public static string FormatComparison(OptimizationComparison comparison, OptimizationReportOptions? options = null)
     {
@@ -112,7 +163,7 @@ public static class OptimizationReportFormatter
         if (string.IsNullOrWhiteSpace(value)) return "—";
         var redacted = DiagnosticTextRedactor.Redact(value, options.KnownSecrets ?? []);
         if (options.HideBssidSuffix)
-            redacted = BssidPattern.Replace(redacted, "${1}${separator}XX${separator}XX${separator}XX");
+            redacted = DiagnosticTextRedactor.MaskMacSuffixes(redacted, "XX");
         var result = new StringBuilder(redacted.Length);
         foreach (var character in redacted)
         {

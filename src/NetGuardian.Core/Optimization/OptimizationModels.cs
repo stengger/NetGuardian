@@ -40,7 +40,8 @@ public sealed record OptimizationSnapshot(DateTimeOffset SampledAt, string? Ssid
     double? ReceiveRateMbps = null, double? TransmitRateMbps = null, int? StrongInterfererCount = null,
     IReadOnlyList<BurstPingSample>? GatewaySamples = null);
 
-public sealed record OptimizationSnapshots(OptimizationSnapshot? Baseline = null, OptimizationSnapshot? Current = null);
+public sealed record OptimizationSnapshots(OptimizationSnapshot? Baseline = null, OptimizationSnapshot? Current = null,
+    RoamingStabilitySummary? LatestRoaming = null);
 
 public enum OptimizationMetric
 {

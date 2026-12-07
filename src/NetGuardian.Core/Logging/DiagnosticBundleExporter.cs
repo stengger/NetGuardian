@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Notifications;
+using NetGuardian.Core.Optimization;
 using NetGuardian.Core.Runtime;
 using NetGuardian.Core.Settings;
 
@@ -81,6 +82,8 @@ public static class DiagnosticBundleExporter
                 CopyOptionalFile(archive, Path.Combine(baseDir, "guardian-status.json"), "runtime/guardian-status.json", includedEntries, secrets);
                 CopyOptionalFile(archive, Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json", includedEntries, secrets);
                 CopyOptionalFile(archive, Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json", includedEntries, secrets);
+                CopyOptionalOptimizationFile(archive, baseDir, OptimizationComparisonStore.FileName, includedEntries, secrets, maskMac: true);
+                CopyOptionalOptimizationFile(archive, baseDir, AdapterTuningBackupStore.FileName, includedEntries, secrets);
 
                 var logsDir = Path.Combine(baseDir, "logs");
                 if (Directory.Exists(logsDir))
@@ -237,10 +240,32 @@ public static class DiagnosticBundleExporter
         WriteTextEntry(archive, entryName, content, secrets);
     }
 
-    private static void WriteTextEntry(ZipArchive archive, string entryName, string content, IReadOnlyCollection<string> secrets)
+    private static void CopyOptionalOptimizationFile(ZipArchive archive, string baseDir, string fileName,
+        List<string> included, IReadOnlyCollection<string> secrets, bool maskMac = false)
     {
+        try
+        {
+            var path = Path.Combine(baseDir, fileName);
+            if (!File.Exists(path)) return;
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var entryName = $"optimization/{fileName}";
+            WriteTextEntry(archive, entryName, reader.ReadToEnd(), secrets, maskMac);
+            included.Add(entryName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 文件被并发替换或锁定时，仍可导出其他诊断内容。
+        }
+    }
+
+    private static void WriteTextEntry(ZipArchive archive, string entryName, string content, IReadOnlyCollection<string> secrets,
+        bool maskMac = false)
+    {
+        content = DiagnosticTextRedactor.Redact(content, secrets);
+        if (maskMac) content = DiagnosticTextRedactor.MaskMacSuffixes(content, "**");
         var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-        writer.Write(DiagnosticTextRedactor.Redact(content, secrets));
+        writer.Write(content);
     }
 }
