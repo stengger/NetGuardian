@@ -11,6 +11,34 @@ function Assert-Throws([scriptblock]$Action, [string]$Expected) {
     throw "预期拒绝操作：$Expected"
 }
 
+$installerScript = Get-Content -LiteralPath (Join-Path $root 'installer\NetGuardian.iss') -Raw -Encoding UTF8
+$runSection = [regex]::Match($installerScript, '(?ims)^[ \t]*\[Run\][ \t]*\r?\n(.*?)(?=^[ \t]*\[|\z)')
+$launchEntries = @($runSection.Groups[1].Value -split '\r?\n' | Where-Object {
+    $_ -notmatch '^\s*;' -and $_ -match '(?:^|;)\s*Filename\s*:\s*"\{app\}\\NetGuardian\.exe"\s*(?:;|$)'
+})
+if ($launchEntries.Count -ne 1) { throw '安装脚本的 [Run] 段应包含一条 NetGuardian.exe 启动项。' }
+
+$launchFields = @{}
+foreach ($field in $launchEntries[0] -split ';') {
+    $name, $value = $field.Trim() -split '\s*:\s*', 2
+    $launchFields[$name] = $value
+}
+$expectedLaunchFields = @{
+    Parameters = '"--show-window"'
+    WorkingDir = '"{app}"'
+    Description = '"{cm:LaunchProgram,NetGuardian}"'
+}
+foreach ($name in $expectedLaunchFields.Keys) {
+    if ($launchFields[$name] -cne $expectedLaunchFields[$name]) {
+        throw "安装脚本的启动项字段 $name 应为 $($expectedLaunchFields[$name])。"
+    }
+}
+$launchFlags = $launchFields['Flags'] -split '\s+'
+foreach ($flag in 'nowait', 'postinstall', 'skipifsilent') {
+    if ($launchFlags -notcontains $flag) { throw "安装脚本的启动项缺少 $flag 标志。" }
+}
+if ($launchFlags -contains 'unchecked') { throw '安装完成页的运行选项应默认勾选。' }
+
 $fixture = Join-Path $root ('.dotnet-home\installer-test-' + [guid]::NewGuid().ToString('N'))
 $install = Join-Path $fixture '中文 安装目录'
 $global:InstallerTestProcesses = @()

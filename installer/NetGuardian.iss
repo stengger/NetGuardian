@@ -49,6 +49,9 @@ Name: "{group}\NetGuardian"; Filename: "{app}\NetGuardian.exe"; WorkingDir: "{ap
 Name: "{group}\卸载 NetGuardian"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\NetGuardian"; Filename: "{app}\NetGuardian.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
+[Run]
+Filename: "{app}\NetGuardian.exe"; Parameters: "--show-window"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,NetGuardian}"; Flags: nowait postinstall skipifsilent
+
 [Code]
 function RunMaintenance(const Mode, ScriptPath, Directory: String): String;
 var
