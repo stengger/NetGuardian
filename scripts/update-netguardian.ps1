@@ -173,12 +173,15 @@ function Get-NetGuardianUpdateFreeBytes([string]$Path) {
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)))
     $drive.AvailableFreeSpace
 }
-function Get-NetGuardianUpdateFiles([string]$Directory) {
+function Get-NetGuardianUpdateFiles([string]$Directory, [switch]$IncludeDirectories) {
     Assert-NetGuardianUpdateSafePath $Directory
     foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
         Assert-NetGuardianUpdateSafePath $item.FullName
         if ($item.PSIsContainer) {
-            if ($item.Name -notin @('logs', 'config', 'configuration')) { Get-NetGuardianUpdateFiles $item.FullName }
+            if ($item.Name -notin @('logs', 'config', 'configuration')) {
+                Get-NetGuardianUpdateFiles $item.FullName -IncludeDirectories:$IncludeDirectories
+                if ($IncludeDirectories) { $item }
+            }
         } elseif ($item.Name -notin @('settings.json', 'config.json', 'stop.request')) { $item }
     }
 }
@@ -196,17 +199,28 @@ function Backup-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirect
     }
     return $manifest
 }
-function Assert-NetGuardianUpdateFilesWritable($Files) {
+function Assert-NetGuardianUpdateFilesWritable($Files, [int]$TimeoutMilliseconds = 5000, [int]$IntervalMilliseconds = 250) {
+    $retry = [Diagnostics.Stopwatch]::new()
     foreach ($file in $Files) {
         Assert-NetGuardianUpdateSafePath $file.FullName
-        try {
-            # 仅探测写入权限和共享冲突，不截断或修改现有内容。
-            $handle = [IO.File]::Open($file.FullName, 'Open', 'Write', 'ReadWrite')
-            $handle.Dispose()
-        } catch { throw "安装文件无法替换，请关闭占用程序后重试：$($file.FullName)。$($_.Exception.Message)" }
+        while ($true) {
+            try {
+                # 独占探测共享冲突，不截断或修改现有内容。
+                $handle = [IO.File]::Open($file.FullName, 'Open', 'ReadWrite', 'None')
+                $handle.Dispose()
+                break
+            } catch {
+                $win32Code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($win32Code -notin @(32, 33, 1224)) { throw "无法独占打开安装文件：$($file.FullName)。$($_.Exception.Message)" }
+                $retry.Start()
+                $remaining = $TimeoutMilliseconds - $retry.ElapsedMilliseconds
+                if ($remaining -le 0) { throw "在 $TimeoutMilliseconds 毫秒重试时限内无法独占安装文件：$($file.FullName)。请关闭占用程序后重试。$($_.Exception.Message)" }
+                Start-Sleep -Milliseconds ([Math]::Min($IntervalMilliseconds, $remaining))
+            }
+        }
     }
 }
-function Restore-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirectory, $Manifest) {
+function Restore-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirectory, $Manifest, [string[]]$OriginalDirectories) {
     # 删除范围仅为已核对安装目录内的新增程序文件，配置与日志不参与事务。
     foreach ($file in @(Get-NetGuardianUpdateFiles $Directory)) {
         $relative = $file.FullName.Substring($Directory.TrimEnd('\').Length + 1)
@@ -214,6 +228,18 @@ function Restore-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirec
             $null = Assert-NetGuardianUpdateChildPath $file.FullName $Directory
             Assert-NetGuardianUpdateSafePath $file.FullName
             Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+    if ($PSBoundParameters.ContainsKey('OriginalDirectories')) {
+        # 遍历先返回子目录，逐层清理本次安装新增并已清空的目录。
+        foreach ($item in @(Get-NetGuardianUpdateFiles $Directory -IncludeDirectories | Where-Object PSIsContainer)) {
+            if ($item.FullName -notin $OriginalDirectories -and -not (Get-ChildItem -LiteralPath $item.FullName -Force | Select-Object -First 1)) {
+                [IO.Directory]::Delete($item.FullName)
+            }
+        }
+        foreach ($path in $OriginalDirectories) {
+            Assert-NetGuardianUpdateSafePath $path
+            [IO.Directory]::CreateDirectory($path) | Out-Null
         }
     }
     foreach ($entry in @($Manifest)) {
@@ -279,6 +305,77 @@ function Invoke-NetGuardianUpdateInstaller($Request) {
     $process = Start-Process -FilePath $Request.InstallerPath -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
     return $process.ExitCode
 }
+function Get-NetGuardianPendingFileRenames {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager')
+    if ($null -eq $key) { throw '无法读取会话管理器的挂起重启替换项。' }
+    try { $key.GetValue('PendingFileRenameOperations') } finally { $key.Dispose() }
+}
+function Set-NetGuardianPendingFileRenames([string[]]$Paths, [string[]]$Expected) {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager', $true)
+    if ($null -eq $key) { throw '无法更新会话管理器的挂起重启替换项。' }
+    try {
+        $name = 'PendingFileRenameOperations'
+        $current = [string[]]$key.GetValue($name)
+        if ($null -eq $current -or -not [Linq.Enumerable]::SequenceEqual($current, $Expected)) { throw '挂起重启替换项已被系统修改。' }
+        if ($Paths.Count) { $key.SetValue($name, $Paths, [Microsoft.Win32.RegistryValueKind]::MultiString) }
+        else { $key.DeleteValue($name) }
+    } finally { $key.Dispose() }
+}
+function Test-NetGuardianPendingPath([string]$Path, [string]$Directory) {
+    # 会话管理器在覆盖目标前加感叹号，并在 DOS 路径前加 NT 命名空间前缀。
+    $pathWithoutPrefix = $Path -replace '^!', '' -replace '^(?:\\\?\?\\|\\\\\?\\)', ''
+    if ($pathWithoutPrefix -notmatch '^[A-Z]:[\\/]') { return $false }
+    $full = [IO.Path]::GetFullPath($pathWithoutPrefix).TrimEnd('\')
+    return $full -ieq $Directory -or $full.StartsWith($Directory + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+function Assert-NetGuardianNoPendingFileRenames([string]$Directory) {
+    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+    foreach ($path in @(Get-NetGuardianPendingFileRenames)) {
+        if (Test-NetGuardianPendingPath $path $root) { throw "安装目录存在挂起的重启文件替换或删除项：$path" }
+    }
+}
+function Remove-NetGuardianPendingFileRenames([string]$Directory) {
+    # 安装前已确认本目录没有挂起项。回滚时只移除涉及本目录的完整操作对。
+    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+    $paths = @(Get-NetGuardianPendingFileRenames)
+    $remaining = [Collections.Generic.List[string]]::new()
+    $changed = $false
+    for ($index = 0; $index -lt $paths.Count; $index += 2) {
+        $source = $paths[$index]
+        $hasDestination = $index + 1 -lt $paths.Count
+        $destination = if ($hasDestination) { $paths[$index + 1] } else { '' }
+        if ((Test-NetGuardianPendingPath $source $root) -or (Test-NetGuardianPendingPath $destination $root)) {
+            $changed = $true
+            continue
+        }
+        $remaining.Add($source)
+        if ($hasDestination) { $remaining.Add($destination) }
+    }
+    if ($changed) {
+        Set-NetGuardianPendingFileRenames $remaining.ToArray() $paths
+        Assert-NetGuardianNoPendingFileRenames $Directory
+    }
+}
+function Assert-NetGuardianInstalledPayloadComplete($Request) {
+    $versionedFiles = @('NetGuardian.dll', 'NetGuardian.Core.dll', 'guardian\NetGuardian.Guardian.dll', 'guardian\NetGuardian.Core.dll')
+    $runtimeFiles = @('NetGuardian.exe', 'coreclr.dll', 'PresentationCore.dll', 'PresentationFramework.dll', 'WindowsBase.dll', 'wpfgfx_cor3.dll', 'guardian\NetGuardian.Guardian.exe', 'guardian\coreclr.dll')
+    foreach ($component in ($versionedFiles + $runtimeFiles)) {
+        $path = Join-Path $Request.InstallDirectory $component
+        Assert-NetGuardianUpdateSafePath $path
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path -Force).Length -le 0) {
+            throw "安装后的 $component 缺失或为空。"
+        }
+    }
+    foreach ($component in $versionedFiles) {
+        if ((Get-NetGuardianUpdateVersion (Join-Path $Request.InstallDirectory $component)) -ne $Request.Version) { throw "安装后的 $component 版本不匹配。" }
+    }
+    $temporary = Get-NetGuardianSetupTemporaryFiles $Request.InstallDirectory | Select-Object -First 1
+    if ($temporary) { throw "安装目录存在安装器遗留临时文件：$($temporary.FullName)" }
+    Assert-NetGuardianNoPendingFileRenames $Request.InstallDirectory
+}
+function Get-NetGuardianSetupTemporaryFiles([string]$Directory) {
+    Get-ChildItem -LiteralPath $Directory -File -Recurse -Force -Filter 'is-*.tmp' | Where-Object { $_.Name -ilike 'is-*.tmp' }
+}
 function Remove-NetGuardianUpdateInstaller($Request, [string]$UpdatesDirectory) {
     $downloads = Join-Path $UpdatesDirectory 'downloads'
     $installer = Assert-NetGuardianUpdateChildPath ([string]$Request.InstallerPath) $downloads
@@ -295,7 +392,7 @@ function Start-NetGuardianUpdateInterface([string]$Directory, [bool]$RequireRead
             $id = [guid]::NewGuid().ToString('N')
             $ready = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, ('Local\NetGuardian.UpdateReady.' + $id))
             $start.ArgumentList = @('--update-ready', $id)
-        }
+        } else { $start.ArgumentList = @('--show-window') }
         $process = Start-Process @start
         if ($RequireReady) {
             $elapsed = [Diagnostics.Stopwatch]::StartNew()
@@ -305,6 +402,18 @@ function Start-NetGuardianUpdateInterface([string]$Directory, [bool]$RequireRead
             }
         }
         if ($process.WaitForExit(1000)) { throw "界面在启动后退出，退出码 $($process.ExitCode)。" }
+    } catch {
+        $failure = $_
+        if ($RequireReady -and $process -and -not $process.HasExited) {
+            try {
+                # 回收本次启动但未通过就绪检查的进程，释放其安装文件句柄。
+                $process.Kill()
+                if (-not $process.WaitForExit(5000)) { throw '新版界面进程未退出。' }
+            } catch {
+                if (-not $process.HasExited) { throw "$($failure.Exception.Message) 结束本次启动的新版界面失败：$($_.Exception.Message)" }
+            }
+        }
+        throw $failure
     } finally {
         if ($process) { $process.Dispose() }
         if ($ready) { $ready.Dispose() }
@@ -313,6 +422,18 @@ function Start-NetGuardianUpdateInterface([string]$Directory, [bool]$RequireRead
 
 function New-NetGuardianUpdateMutex {
     return [Threading.Mutex]::new($false, 'Global\NetGuardian.Update')
+}
+function Enter-NetGuardianUpdateMutex {
+    $mutex = New-NetGuardianUpdateMutex
+    try {
+        try { $acquired = $mutex.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) { throw '另一个更新作业正在执行，请等待完成后重试。' }
+        return $mutex
+    } catch {
+        $mutex.Dispose()
+        throw
+    }
 }
 
 function Save-NetGuardianUpdateResult($Result, [string]$UpdatesDirectory) {
@@ -324,38 +445,99 @@ function Save-NetGuardianUpdateResult($Result, [string]$UpdatesDirectory) {
 }
 
 function Invoke-NetGuardianUpdateTransaction {
-    param([Parameter(Mandatory)][string]$RequestFile, [string]$ProgramFilesDirectory = $env:ProgramFiles, [string]$UpdatesDirectory = (Join-Path $env:ProgramData 'NetGuardian\updates'))
-    $mutex = New-NetGuardianUpdateMutex
-    $acquired = $false
-    $restartContext = [pscustomobject]@{ Directory = '' }
+    param(
+        [Parameter(Mandatory)][string]$RequestFile,
+        [string]$ProgramFilesDirectory = $env:ProgramFiles,
+        [string]$UpdatesDirectory = (Join-Path $env:ProgramData 'NetGuardian\updates'),
+        [ValidateRange(0, 60000)][int]$FileRetryTimeoutMilliseconds = 5000,
+        [ValidateRange(1, 5000)][int]$FileRetryIntervalMilliseconds = 250
+    )
+    $restartContext = [pscustomobject]@{ Directory = ''; Recovery = $null }
+    $mutex = Enter-NetGuardianUpdateMutex
     try {
-        try { $acquired = $mutex.WaitOne(0) }
-        catch [Threading.AbandonedMutexException] { $acquired = $true }
-        if (-not $acquired) { throw '另一个更新作业正在执行，请等待完成后重试。' }
-        $result = Invoke-NetGuardianUpdateTransactionCore -RequestFile $RequestFile -ProgramFilesDirectory $ProgramFilesDirectory -UpdatesDirectory $UpdatesDirectory -RestartContext $restartContext
+        $result = Invoke-NetGuardianUpdateTransactionCore -RequestFile $RequestFile -ProgramFilesDirectory $ProgramFilesDirectory -UpdatesDirectory $UpdatesDirectory -RestartContext $restartContext -FileRetryTimeoutMilliseconds $FileRetryTimeoutMilliseconds -FileRetryIntervalMilliseconds $FileRetryIntervalMilliseconds
     } finally {
-        if ($acquired) { $mutex.ReleaseMutex() }
+        $mutex.ReleaseMutex()
         $mutex.Dispose()
     }
-    # 应用启动也检查同一维护锁；必须释放后再重开，启动失败不回滚已核验安装。
-    if ($restartContext.Directory) {
-        $installed = $result.Success
+    if (-not $restartContext.Directory) { return $result }
+    if ($result.Success) {
+        # 应用启动也检查同一维护锁，须等更新进程释放后启动。
         try {
-            Start-NetGuardianUpdateInterface $restartContext.Directory $installed
-            if ($installed) { $result.Stage = 'Completed'; $result.Message = '更新成功并已重新打开界面。' }
-            else { $result.Message += '；已恢复并重新打开原界面。' }
+            Start-NetGuardianUpdateInterface $restartContext.Directory $true
         } catch {
-            $result.Success = $false; $result.Stage = 'RestartFailed'
-            $detail = if ($installed) { '新版本已安装且核验完成，但界面启动失败：' } else { '原版本已恢复且核验完成，但界面启动失败：' }
-            $result.Message += '；' + $detail + $_.Exception.Message
+            $result.Success = $false
+            $result.Stage = 'RollbackFailedAfterLaunchFailure'
+            $result.Message = '新版界面启动失败：' + $_.Exception.Message
+            $mutex = $null
+            try {
+                $mutex = Enter-NetGuardianUpdateMutex
+                $lastResultPath = Join-Path $UpdatesDirectory 'last-result.json'
+                Assert-NetGuardianUpdateSafePath $lastResultPath
+                $lastResult = Get-Content -Raw -LiteralPath $lastResultPath | ConvertFrom-Json
+                if ($lastResult.JobDirectory -ine $result.JobDirectory -or $lastResult.Stage -ne 'Installed') { throw '更新作业已变化，无法安全恢复原安装。' }
+                Restore-NetGuardianUpdate -Recovery $restartContext.Recovery -RestoreFiles
+                $result.Stage = 'RolledBackAfterLaunchFailure'
+                $result.RollbackSucceeded = $true
+            } catch {
+                $result.Message += '；恢复失败，未启动程序：' + $_.Exception.Message
+            } finally {
+                if ($mutex) {
+                    $mutex.ReleaseMutex()
+                    $mutex.Dispose()
+                }
+            }
+            Save-NetGuardianUpdateResult $result $UpdatesDirectory
+            if (-not $result.RollbackSucceeded) { return $result }
         }
-        Save-NetGuardianUpdateResult $result $UpdatesDirectory
+        if ($result.Success) {
+            $result.Stage = 'Completed'
+            $result.Message = '更新成功并已重新打开界面。'
+            try {
+                Remove-NetGuardianUpdateInstaller $restartContext.Recovery.Request $UpdatesDirectory
+                $result.InstallerRemoved = $true
+            } catch { $result.CleanupWarning = '安装包清理失败，文件已保留：' + $_.Exception.Message }
+        }
     }
+    if (-not $result.Success) {
+        try {
+            Start-NetGuardianUpdateInterface $restartContext.Directory $false
+            $result.Message += '；已重新打开原界面。'
+        } catch {
+            if ($result.Stage -ne 'RolledBackAfterLaunchFailure') { $result.Stage = 'RestartFailed' }
+            $result.Message += '；原版界面启动失败：' + $_.Exception.Message
+        }
+    }
+    Save-NetGuardianUpdateResult $result $UpdatesDirectory
     return $result
 }
 
+function Restore-NetGuardianUpdate($Recovery, [switch]$RestoreFiles) {
+    $directory = $Recovery.Request.InstallDirectory
+    if ($RestoreFiles) {
+        # 再次安全停止后台，避免恢复时覆盖正在使用的程序。
+        Stop-NetGuardianUpdateBackground -Directory $directory -StopScriptPath $Recovery.StopSnapshot -ExpectedSha256 $Recovery.StopScriptSha256 -ProgramFilesDirectory $Recovery.ProgramFilesDirectory -ScriptProtectionRoot $Recovery.DataDirectory
+        Remove-NetGuardianPendingFileRenames $directory
+        foreach ($file in @(Get-NetGuardianSetupTemporaryFiles $directory)) {
+            if ($file.FullName -notin $Recovery.OriginalSetupTemporaryPaths) {
+                $null = Assert-NetGuardianUpdateChildPath $file.FullName $directory
+                Assert-NetGuardianUpdateSafePath $file.FullName
+                Remove-Item -LiteralPath $file.FullName -Force
+            }
+        }
+        Restore-NetGuardianUpdateFiles $directory $Recovery.Backup $Recovery.Manifest -OriginalDirectories $Recovery.OriginalDirectories
+        Restore-NetGuardianUpdateUninstall $Recovery.Registry
+        if (-not (Test-NetGuardianUpdateUninstall $Recovery.Registry)) { throw '卸载项恢复核验失败。' }
+    }
+    Restore-NetGuardianUpdateTasks $Recovery.Tasks $directory
+    if (-not (Test-NetGuardianUpdateTasks $Recovery.Tasks)) { throw '任务恢复核验失败。' }
+    if ($RestoreFiles -and @($Recovery.Tasks | Where-Object { $_.TaskName -eq 'NetGuardian' -and $_.Running }).Count) {
+        Wait-NetGuardianUpdateGuardian $directory $Recovery.DataDirectory
+    }
+}
+
 function Invoke-NetGuardianUpdateTransactionCore {
-    param([Parameter(Mandatory)][string]$RequestFile, [string]$ProgramFilesDirectory = $env:ProgramFiles, [string]$UpdatesDirectory = (Join-Path $env:ProgramData 'NetGuardian\updates'), [Parameter(Mandatory)]$RestartContext)
+    param([Parameter(Mandatory)][string]$RequestFile, [string]$ProgramFilesDirectory, [string]$UpdatesDirectory, [Parameter(Mandatory)]$RestartContext, [int]$FileRetryTimeoutMilliseconds = 5000, [int]$FileRetryIntervalMilliseconds = 250)
     # 在信任请求之前不写结果，避免把特权输出写入任意用户指定路径。
     $requestPath = Assert-NetGuardianUpdateChildPath $RequestFile (Join-Path $UpdatesDirectory 'jobs')
     Assert-NetGuardianUpdateSafePath $requestPath
@@ -390,7 +572,8 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Assert-NetGuardianUpdateTaskOwnership $currentTasks $request.InstallDirectory
         $guardians = @(Get-NetGuardianUpdateProcesses $request.InstallDirectory | Where-Object { [IO.Path]::GetFileName($_.Path) -ieq 'NetGuardian.Guardian.exe' })
         if ($guardians.Count -gt 1 -or ($guardians.Count -and -not @($currentTasks | Where-Object { $_.TaskName -eq 'NetGuardian' -and $_.State -eq 'Running' }).Count)) { throw '守护未由本安装任务托管，无法可靠恢复原命令，请先正常停止后台。' }
-        $files = @(Get-NetGuardianUpdateFiles $request.InstallDirectory)
+        $items = @(Get-NetGuardianUpdateFiles $request.InstallDirectory -IncludeDirectories)
+        $files = @($items | Where-Object { -not $_.PSIsContainer })
         $bytes = [long](($files | Measure-Object Length -Sum).Sum) + [long](Get-Item -LiteralPath $request.InstallerPath).Length
         foreach ($directory in @($job, $request.InstallDirectory)) { if ((Get-NetGuardianUpdateFreeBytes $directory) -lt ($bytes * 3 + 268435456)) { throw '磁盘可用空间不足，无法保证备份和恢复。' } }
         # 原停止脚本没有相对脚本依赖；保留已核验快照，供安装失败后安全停止使用。
@@ -403,6 +586,13 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Export-NetGuardianUpdateUninstall $registry
         $manifest = @(Backup-NetGuardianUpdateFiles $request.InstallDirectory $backup)
         Write-NetGuardianUpdateJson (Join-Path $job 'manifest.json') @($manifest)
+        $RestartContext.Recovery = [pscustomobject]@{
+            Request = $request; ProgramFilesDirectory = $ProgramFilesDirectory; DataDirectory = Split-Path -Parent $UpdatesDirectory
+            StopSnapshot = $stopSnapshot; StopScriptSha256 = $stopScriptSha256
+            Backup = $backup; Manifest = $manifest; Registry = $registry; Tasks = $tasks
+            OriginalDirectories = @($items | Where-Object PSIsContainer | ForEach-Object FullName)
+            OriginalSetupTemporaryPaths = @(Get-NetGuardianSetupTemporaryFiles $request.InstallDirectory | ForEach-Object FullName)
+        }
         Assert-NetGuardianUpdateNotCancelled $request
         Write-NetGuardianUpdateJson (Join-Path $job 'ready.json') @{ Ready = $true; Version = $request.Version }
         $result.Stage = 'WaitingForExit'
@@ -411,19 +601,18 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Assert-NetGuardianUpdateNotCancelled $request
         $result.Stage = 'CheckingFiles'
         $guardianPrefix = (Join-Path $request.InstallDirectory 'guardian') + '\'
-        Assert-NetGuardianUpdateFilesWritable @($files | Where-Object { -not $_.FullName.StartsWith($guardianPrefix, [StringComparison]::OrdinalIgnoreCase) })
+        Assert-NetGuardianUpdateFilesWritable @($files | Where-Object { -not $_.FullName.StartsWith($guardianPrefix, [StringComparison]::OrdinalIgnoreCase) }) $FileRetryTimeoutMilliseconds $FileRetryIntervalMilliseconds
         $result.Stage = 'StoppingBackground'; $tasksChanged = $true
         Stop-NetGuardianUpdateBackground -Directory $request.InstallDirectory -StopScriptPath $stopScript -ExpectedSha256 $stopScriptSha256 -ProgramFilesDirectory $ProgramFilesDirectory -ScriptProtectionRoot $ProgramFilesDirectory
-        Assert-NetGuardianUpdateFilesWritable $files
+        Assert-NetGuardianUpdateFilesWritable $files $FileRetryTimeoutMilliseconds $FileRetryIntervalMilliseconds
         # 等待界面退出后再次核对安装包与目录，避免准备期间发生文件替换。
         Assert-NetGuardianUpdateSafePath $request.InstallDirectory; Assert-NetGuardianUpdateSafePath $request.InstallerPath
         if ((Get-FileHash -LiteralPath $request.InstallerPath -Algorithm SHA256).Hash -ine $request.Sha256) { throw '准备期间安装包发生变化。' }
+        Assert-NetGuardianNoPendingFileRenames $request.InstallDirectory
         $result.Stage = 'Installing'; $installationStarted = $true
         $exitCode = Invoke-NetGuardianUpdateInstaller $request
         if ($exitCode -ne 0) { throw "安装器退出码：$exitCode" }
-        foreach ($component in @('NetGuardian.dll', 'NetGuardian.Core.dll', 'guardian\NetGuardian.Guardian.dll', 'guardian\NetGuardian.Core.dll')) {
-            if ((Get-NetGuardianUpdateVersion (Join-Path $request.InstallDirectory $component)) -ne $request.Version) { throw "安装后的 $component 版本不匹配。" }
-        }
+        Assert-NetGuardianInstalledPayloadComplete $request
         $result.Stage = 'RestoringTasks'
         Restore-NetGuardianUpdateTasks $tasks $request.InstallDirectory
         if (-not (Test-NetGuardianUpdateTasks $tasks)) { throw '任务定义或启用、运行状态恢复核验失败。' }
@@ -433,25 +622,12 @@ function Invoke-NetGuardianUpdateTransactionCore {
         $tasksChanged = $false
         $RestartContext.Directory = $request.InstallDirectory
         $result.Success = $true; $result.Stage = 'Installed'; $result.Message = '安装已完成并通过核验，等待重新打开界面。'
-        # 只有安装、版本和后台任务均核验通过后才删除本次安装包；清理失败不回滚安装。
-        try {
-            Remove-NetGuardianUpdateInstaller $request $UpdatesDirectory
-            $result.InstallerRemoved = $true
-        } catch { $result.CleanupWarning = '安装包清理失败，文件已保留：' + $_.Exception.Message }
     } catch {
         $result.Message = $_.Exception.Message
         if ($parentExited -and -not $tasksChanged -and -not $installationStarted) { $RestartContext.Directory = $request.InstallDirectory }
         if ($installationStarted -or $tasksChanged) {
             try {
-                if ($installationStarted) {
-                    # 恢复前再次安全停止，避免覆盖仍被后台使用的程序。
-                    Stop-NetGuardianUpdateBackground -Directory $request.InstallDirectory -StopScriptPath $stopSnapshot -ExpectedSha256 $stopScriptSha256 -ProgramFilesDirectory $ProgramFilesDirectory -ScriptProtectionRoot (Split-Path -Parent $UpdatesDirectory)
-                    Restore-NetGuardianUpdateFiles $request.InstallDirectory $backup $manifest
-                    Restore-NetGuardianUpdateUninstall $registry
-                    if (-not (Test-NetGuardianUpdateUninstall $registry)) { throw '卸载项恢复核验失败。' }
-                }
-                Restore-NetGuardianUpdateTasks $tasks $request.InstallDirectory
-                if (-not (Test-NetGuardianUpdateTasks $tasks)) { throw '任务恢复核验失败。' }
+                Restore-NetGuardianUpdate -Recovery $RestartContext.Recovery -RestoreFiles:$installationStarted
                 $result.RollbackSucceeded = $true
                 if ($parentExited) { $RestartContext.Directory = $request.InstallDirectory }
             } catch { $result.Message += '；恢复失败，未启动程序：' + $_.Exception.Message; $result.RollbackSucceeded = $false }

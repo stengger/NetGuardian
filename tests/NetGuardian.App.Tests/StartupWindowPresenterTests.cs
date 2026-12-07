@@ -18,7 +18,7 @@ public sealed class StartupWindowPresenterTests
             var window = NewWindow();
             try
             {
-                Assert.False(StartupWindowPresenter.Present(window, startMinimizedToTray: true, updateReady: false, () => { }));
+                Assert.False(StartupWindowPresenter.Present(window, startMinimizedToTray: true, forceShow: false, () => { }));
                 Pump(window);
                 Assert.False(window.IsVisible);
                 // 托盘菜单定位与以主窗口为所有者的对话框都需要句柄。
@@ -37,7 +37,7 @@ public sealed class StartupWindowPresenterTests
             var callbacks = 0;
             try
             {
-                StartupWindowPresenter.Present(window, startMinimizedToTray: true, updateReady: false, () => callbacks++);
+                StartupWindowPresenter.Present(window, startMinimizedToTray: true, forceShow: false, () => callbacks++);
                 TestDesktopWindow.Show(window);
                 Pump(window);
                 window.Hide();
@@ -65,6 +65,32 @@ public sealed class StartupWindowPresenterTests
                 Pump(window);
                 // 更新安装脚本以界面加载完成作为就绪信号。
                 Assert.True(window.IsVisible && window.IsLoaded);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Theory]
+    [InlineData("--show-window", "", true, null)]
+    [InlineData("--update-ready", "1234567890abcdef1234567890abcdef", true, "1234567890abcdef1234567890abcdef")]
+    [InlineData("--update-ready", "12345678-90ab-cdef-1234-567890abcdef", true, "1234567890abcdef1234567890abcdef")]
+    [InlineData("--update-ready", "无效令牌", false, null)]
+    [InlineData("--update-ready", null, false, null)]
+    [InlineData(null, null, false, null)]
+    public void 启动参数决定托盘启动时是否显示窗口(string? flag, string? token, bool showWindow, string? readyToken)
+    {
+        string[] args = flag is null ? [] : token is null ? [flag] : ["--other", flag, token];
+        var startup = StartupWindowPresenter.ParseArguments(args);
+        Assert.Equal(readyToken, startup.UpdateJob?.ToString("N"));
+        RunSta(() =>
+        {
+            var window = NewWindow();
+            try
+            {
+                if (showWindow) TestDesktopWindow.Prepare(window);
+                Assert.Equal(showWindow, StartupWindowPresenter.Present(window, true, startup.ForceShow, () => { }));
+                Pump(window);
+                Assert.Equal(showWindow, window.IsVisible);
             }
             finally { window.Close(); }
         });

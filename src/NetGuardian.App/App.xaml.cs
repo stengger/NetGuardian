@@ -57,9 +57,9 @@ public partial class App : Application
         ApplyConfiguredTheme(_services.GetRequiredService<NetGuardian.Core.Settings.SettingsStore>().Load().Theme);
         var mainWindow = _services.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
-        Guid? updateJob = e.Args is ["--update-ready", var token] && Guid.TryParseExact(token, "N", out var parsed) ? parsed : null;
+        var (forceShow, updateJob) = StartupWindowPresenter.ParseArguments(e.Args);
         // 主窗口加载后，自动主题才能绑定系统消息监听；留在托盘时推迟到首次打开窗口。
-        if (StartupWindowPresenter.Present(mainWindow, mainWindow.StartMinimizedToTray, updateJob is not null,
+        if (StartupWindowPresenter.Present(mainWindow, mainWindow.StartMinimizedToTray, forceShow,
                 () => ApplyConfiguredTheme(_configuredTheme)))
             ApplyConfiguredTheme(_services.GetRequiredService<SettingsStore>().Load().Theme);
         if (updateJob is { } job)

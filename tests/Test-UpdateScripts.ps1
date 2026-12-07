@@ -22,6 +22,8 @@ $script:TestInstall = Join-Path $fixture 'Program Files\NetGuardian'
 $script:TestUpdates = Join-Path $fixture 'ProgramData\NetGuardian\updates'
 $script:TestProgramFiles = Join-Path $fixture 'Program Files'
 $script:TestMode = 'Success'
+$script:RuntimeFiles = @('NetGuardian.exe', 'coreclr.dll', 'PresentationCore.dll', 'PresentationFramework.dll', 'WindowsBase.dll', 'wpfgfx_cor3.dll', 'guardian\NetGuardian.Guardian.exe', 'guardian\coreclr.dll')
+$script:VersionedFiles = @('NetGuardian.dll', 'NetGuardian.Core.dll', 'guardian\NetGuardian.Guardian.dll', 'guardian\NetGuardian.Core.dll')
 $script:InstallCalls = 0
 $script:LaunchCalls = 0
 $script:RestoreCalls = 0
@@ -57,26 +59,36 @@ function Wait-NetGuardianUpdateParent($Request) {
         & $script:WaitParentImplementation $Request
     }
     $script:TestParentPresent = $false
+    if ($script:TestMode -eq 'TransientFileLock') {
+        $script:HeldFile = [IO.File]::Open((Join-Path $script:TestInstall 'PresentationCore.dll'), 'Open', 'Read', 'Read')
+    }
     if ($script:TestMode -eq 'CancelAfterExit') { [IO.File]::WriteAllText((Join-Path $Request.JobDirectory 'cancel.request'), '') }
 }
 function Get-NetGuardianUpdateVersion([string]$Path) {
     if ($Path.EndsWith('Setup.exe')) { if ($script:TestMode -eq 'BadVersion') { '1.2.0' } else { '1.1.0' } } else { (Get-Content -Raw -LiteralPath $Path).Trim() }
 }
 function Get-NetGuardianUpdateFreeBytes([string]$Path) { [long]10000000000 }
-function Export-NetGuardianUpdateUninstall([string]$Destination) { [IO.File]::WriteAllText($Destination, '原卸载信息') }
-function Restore-NetGuardianUpdateUninstall([string]$Source) { }
-function Test-NetGuardianUpdateUninstall([string]$Source) { $true }
+function Export-NetGuardianUpdateUninstall([string]$Destination) { [IO.File]::WriteAllText($Destination, $script:UninstallVersion) }
+function Restore-NetGuardianUpdateUninstall([string]$Source) { $script:UninstallVersion = [IO.File]::ReadAllText($Source) }
+function Test-NetGuardianUpdateUninstall([string]$Source) { $script:UninstallVersion -eq [IO.File]::ReadAllText($Source) }
+function Get-NetGuardianPendingFileRenames { $script:PendingFileRenames }
+function Set-NetGuardianPendingFileRenames([string[]]$Paths) { $script:PendingFileRenames = $Paths }
 function Export-NetGuardianUpdateTask($Task) { '<原任务 />' }
 function Restore-NetGuardianUpdateTasks($Tasks) {
     $script:RestoreCalls++
-    if ($script:TestMode -eq 'RollbackFails') { throw '模拟任务恢复失败' }
+    if ($script:TestMode -eq 'RollbackFails' -or ($script:TestMode -eq 'LaunchRollbackFails' -and $script:LaunchCalls -gt 0)) { throw '模拟任务恢复失败' }
     $script:TestTasks = @($Tasks)
 }
-function Wait-NetGuardianUpdateGuardian { if ($script:TestMode -eq 'NoHeartbeat') { throw '未收到当前守护进程的新鲜心跳。' } }
+function Wait-NetGuardianUpdateGuardian {
+    $script:GuardianChecks++
+    if ($script:TestMode -eq 'NoHeartbeat' -and $script:UninstallVersion -eq '1.1.0') { throw '未收到当前守护进程的新鲜心跳。' }
+}
 function Test-NetGuardianUpdateTasks($Tasks) {
     return ($script:TestTasks.Count -eq @($Tasks).Count)
 }
 function Stop-NetGuardianUpdateBackground([string]$Directory) {
+    Assert-Update $script:MutexHeld '停止后台期间必须持有维护锁。'
+    $script:StopCalls++
     if ($script:TestMode -eq 'StopTimeout') { throw '后台未能在90秒内安全停止' }
     $script:TestTasks = @()
 }
@@ -88,30 +100,66 @@ function Invoke-NetGuardianUpdateInstaller($Request) {
         $script:MutexProbesRejected++
     } finally { $startupProbe.Dispose() }
     $script:InstallCalls++
-    [IO.File]::WriteAllText((Join-Path $script:TestInstall 'NetGuardian.dll'), '1.1.0')
-    foreach ($component in @('NetGuardian.Core.dll', 'guardian\NetGuardian.Guardian.dll', 'guardian\NetGuardian.Core.dll')) {
-        $target = Join-Path $script:TestInstall $component
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
-        [IO.File]::WriteAllText($target, '1.1.0')
+    $script:UninstallVersion = '1.1.0'
+    foreach ($component in ($script:VersionedFiles + $script:RuntimeFiles)) {
+        [IO.File]::WriteAllText((Join-Path $script:TestInstall $component), '1.1.0')
+    }
+    if ($script:TestMode -eq 'MissingPresentationCore') { [IO.File]::Delete((Join-Path $script:TestInstall 'PresentationCore.dll')) }
+    if ($script:TestMode -eq 'EmptyRuntime') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'coreclr.dll'), '') }
+    if ($script:TestMode -eq 'SetupTemp') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'config\IS-abc12.TMP'), '安装器残留') }
+    if ($script:TestMode -eq 'PendingRename') {
+        $script:PendingFileRenames += @('\??\C:\Windows\Temp\netguardian.tmp', ('!\??\' + (Join-Path $script:TestInstall 'PresentationCore.dll')))
     }
     if ($script:TestMode -eq 'OldGuardian') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'guardian\NetGuardian.Guardian.dll'), '1.0.1') }
     [IO.File]::WriteAllText((Join-Path $script:TestInstall '新增.dll'), 'new')
+    if ($script:TestMode -eq 'RestartFails') {
+        New-Item -ItemType Directory -Path (Join-Path $script:TestInstall '新增目录\子目录') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $script:TestInstall '新增目录\子目录\新增文件.dll'), 'new')
+    }
     if ($script:TestMode -in @('InstallerFails', 'RollbackFails')) { return 5 }
     return 0
 }
-function Start-NetGuardianUpdateInterface([string]$Directory) {
+# 只替换系统进程入口，保留生产启动参数、就绪判断与退出处理。
+function Start-Process {
+    param([string]$FilePath, [string]$WorkingDirectory, [string[]]$ArgumentList, [switch]$PassThru)
     Assert-Update (-not $script:MutexHeld) '界面必须在释放维护锁后重新启动。'
     $script:LaunchCalls++
-    if ($script:TestMode -eq 'RestartFails') { throw '模拟界面启动失败' }
+    $isNewVersion = $script:UninstallVersion -eq '1.1.0'
+    if ($isNewVersion) {
+        Assert-Update ($ArgumentList.Count -eq 2 -and $ArgumentList[0] -ceq '--update-ready' -and $ArgumentList[1] -match '^[0-9a-f]{32}$') '新版必须带就绪令牌启动。'
+        $script:InstallerPresentAtLaunch = Test-Path -LiteralPath $script:TestInstaller
+        $crashed = $script:TestMode -in @('RestartFails', 'LaunchRollbackFails')
+        if (-not $crashed) {
+            $signal = [Threading.EventWaitHandle]::OpenExisting('Local\NetGuardian.UpdateReady.' + $ArgumentList[1])
+            try { $null = $signal.Set() } finally { $signal.Dispose() }
+        }
+    } else {
+        Assert-Update ($ArgumentList.Count -eq 1 -and $ArgumentList[0] -ceq '--show-window') '恢复旧版时必须传入 --show-window。'
+        $crashed = $false
+    }
+    $process = [pscustomobject]@{ HasExited = $crashed; ExitCode = -532462766 }
+    $process | Add-Member ScriptMethod WaitForExit { param($Milliseconds) $this.HasExited }
+    $process | Add-Member ScriptMethod Dispose { }
+    return $process
 }
 
 function New-TestUpdateRequest([string]$Mode) {
     $script:TestMode = $Mode; $script:InstallCalls = 0; $script:LaunchCalls = 0; $script:RestoreCalls = 0; $script:TestParentPresent = $true
+    $script:StopCalls = 0; $script:GuardianChecks = 0; $script:InstallerPresentAtLaunch = $null
+    $script:RetrySleeps = 0
+    $script:UninstallVersion = '1.0.1'
+    # 模拟兄弟目录和与本更新无关的重启删除。
+    $script:OtherPendingFileRenames = @(('\??\' + $script:TestInstall + '-other\file.dll'), '')
+    $script:PendingFileRenames = $script:OtherPendingFileRenames.Clone()
     New-Item -ItemType Directory -Path $script:TestInstall -Force | Out-Null
     $addedFile = Join-Path $script:TestInstall '新增.dll'
     if (Test-Path -LiteralPath $addedFile) { Remove-Item -LiteralPath $addedFile -Force }
-    [IO.File]::WriteAllText((Join-Path $script:TestInstall 'NetGuardian.exe'), '原界面')
-    [IO.File]::WriteAllText((Join-Path $script:TestInstall 'NetGuardian.dll'), '1.0.1')
+    foreach ($folder in @('guardian', 'config', '原空目录')) {
+        New-Item -ItemType Directory -Path (Join-Path $script:TestInstall $folder) -Force | Out-Null
+    }
+    foreach ($component in ($script:VersionedFiles + $script:RuntimeFiles)) {
+        [IO.File]::WriteAllText((Join-Path $script:TestInstall $component), '1.0.1')
+    }
     New-Item -ItemType Directory -Path (Join-Path $script:TestInstall 'scripts') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $script:TestInstall 'scripts\unregister-netguardian-task.ps1'), '# 隔离测试占位，不调用系统任务。')
     $script:TestTasks = @([pscustomobject]@{ TaskName = 'NetGuardian'; TaskPath = '\'; State = 'Running'; Settings = [pscustomobject]@{ Enabled = $true }; Actions = @([pscustomobject]@{ Execute = (Join-Path $script:TestInstall 'guardian\NetGuardian.Guardian.exe'); Arguments = '' }) })
@@ -120,6 +168,7 @@ function New-TestUpdateRequest([string]$Mode) {
     $downloads = Join-Path $script:TestUpdates 'downloads'
     New-Item -ItemType Directory -Path $downloads -Force | Out-Null
     $installer = Join-Path $downloads 'NetGuardian-1.1.0-win-x64-Setup.exe'
+    $script:TestInstaller = $installer
     [IO.File]::WriteAllText($installer, '安装包')
     $request = [ordered]@{ InstallDirectory = $script:TestInstall; InstallerPath = $installer; Sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash; Version = '1.1.0'; ParentProcessId = 123; ParentStartedAt = '2026-11-10T01:00:00Z'; JobDirectory = $job }
     $path = Join-Path $job 'request.json'
@@ -127,7 +176,23 @@ function New-TestUpdateRequest([string]$Mode) {
     return $path
 }
 function Invoke-TestUpdate([string]$Path) {
-    Invoke-NetGuardianUpdateTransaction -RequestFile $Path -ProgramFilesDirectory $script:TestProgramFiles -UpdatesDirectory $script:TestUpdates
+    Invoke-NetGuardianUpdateTransaction -RequestFile $Path -ProgramFilesDirectory $script:TestProgramFiles -UpdatesDirectory $script:TestUpdates -FileRetryTimeoutMilliseconds 200 -FileRetryIntervalMilliseconds 10
+}
+function Start-Sleep {
+    param([int]$Milliseconds)
+    # 用真实只读句柄造成共享冲突，在生产代码第一次退避时释放，避免依赖线程调度。
+    if ($script:TestMode -eq 'TransientFileLock' -and $script:HeldFile) {
+        $script:HeldFile.Dispose()
+        $script:HeldFile = $null
+        $script:RetrySleeps++
+    }
+    Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+}
+function Get-TestInstalledFiles {
+    Get-ChildItem -LiteralPath $script:TestInstall -Recurse -Force | Sort-Object FullName | ForEach-Object {
+        if ($_.PSIsContainer) { $_.FullName }
+        else { $_.FullName + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+    }
 }
 try {
     $path = New-TestUpdateRequest 'MutexBusy'
@@ -145,6 +210,7 @@ try {
     $path = New-TestUpdateRequest 'Success'
     $result = Invoke-TestUpdate $path
     Assert-Update $result.Success ('成功安装没有返回成功：' + ($result | ConvertTo-Json -Compress))
+    Assert-Update $script:InstallerPresentAtLaunch '等待新版界面就绪前必须保留安装包。'
     Assert-Update ($script:InstallCalls -eq 1 -and $script:LaunchCalls -eq 1) '成功安装必须调用一次安装器并启动界面。'
     Assert-Update ($script:MutexProbesRejected -eq 1) '必须实际探测安装期间的模拟界面启动被拒绝。'
     Assert-Update ($script:MutexReleases -eq 4 -and $script:MutexDisposals -eq 5) '成功作业必须释放并销毁互斥锁。'
@@ -183,27 +249,58 @@ try {
     $path = New-TestUpdateRequest 'NoHeartbeat'
     $result = Invoke-TestUpdate $path
     Assert-Update (-not $result.Success -and $result.RollbackSucceeded -and $result.Message -like '*心跳*') '后台任务运行但守护未就绪不能算更新成功。'
+    $path = New-TestUpdateRequest 'TransientFileLock'
+    try {
+        $result = Invoke-TestUpdate $path
+        Assert-Update ($result.Success -and $script:RetrySleeps -eq 1 -and $script:InstallCalls -eq 1) '只读共享锁释放后必须退避成功并完成安装。'
+    } finally { if ($script:HeldFile) { $script:HeldFile.Dispose(); $script:HeldFile = $null } }
     $path = New-TestUpdateRequest 'LockedDesktop'
     $target = Join-Path $script:TestInstall 'NetGuardian.dll'
+    $before = @(Get-TestInstalledFiles)
     $locked = [IO.File]::Open($target, 'Open', 'Read', 'Read')
     try {
         $result = Invoke-TestUpdate $path
         Assert-Update ($result.Stage -eq 'CheckingFiles' -and $script:InstallCalls -eq 0 -and $script:RestoreCalls -eq 0 -and $script:LaunchCalls -eq 1) '桌面 DLL 被占用时应在停止后台前返回并重新打开界面。'
-        $job = Split-Path -Parent $path
-        $saved = Get-Content -Raw (Join-Path $job 'manifest.json') | ConvertFrom-Json
-        Restore-NetGuardianUpdateFiles $script:TestInstall (Join-Path $job 'backup') $saved
+        Assert-Update ($result.Message -like '*200*NetGuardian.dll*' -and $script:StopCalls -eq 0) '持续占用时应报告重试时限和文件，且不得停止后台。'
     } finally { $locked.Dispose() }
+    Assert-Update (-not (Compare-Object $before @(Get-TestInstalledFiles))) '持续占用不得修改安装目录。'
+    foreach ($case in @(
+        @{ Mode = 'MissingPresentationCore'; Reason = '*PresentationCore.dll*' },
+        @{ Mode = 'EmptyRuntime'; Reason = '*coreclr.dll*' },
+        @{ Mode = 'SetupTemp'; Reason = '*IS-abc12.TMP*' },
+        @{ Mode = 'PendingRename'; Reason = '*挂起*PresentationCore.dll*' }
+    )) {
+        $path = New-TestUpdateRequest $case.Mode
+        $before = @(Get-TestInstalledFiles)
+        $result = Invoke-TestUpdate $path
+        Assert-Update (-not $result.Success -and $result.RollbackSucceeded -and $result.Message -like $case.Reason) ("安装核验未回滚 $($case.Mode)：" + ($result | ConvertTo-Json -Compress))
+        Assert-Update (-not (Compare-Object $before @(Get-TestInstalledFiles)) -and $script:UninstallVersion -eq '1.0.1') '必须恢复原目录所有文件及卸载项。'
+        Assert-Update ($script:LaunchCalls -eq 1 -and $script:StopCalls -eq 2) '核验失败后必须安全停止并重新打开旧界面。'
+        Assert-Update ([Linq.Enumerable]::SequenceEqual([string[]]$script:OtherPendingFileRenames, [string[]]$script:PendingFileRenames)) '回滚后只应保留无关的挂起项。'
+    }
     $path = New-TestUpdateRequest 'OldGuardian'
     $result = Invoke-TestUpdate $path
     Assert-Update (-not $result.Success -and $result.RollbackSucceeded -and $result.Message -like '*Guardian.dll*版本不匹配*') '旧版守护必须触发恢复。'
     $path = New-TestUpdateRequest 'RestartFails'
+    $before = @(Get-TestInstalledFiles)
+    $releasesBefore = $script:MutexReleases
     $result = Invoke-TestUpdate $path
-    Assert-Update (-not $result.Success -and $result.Stage -eq 'RestartFailed' -and -not $result.RollbackSucceeded) '界面启动失败应单独报告，不能回滚已完成安装。'
-    Assert-Update ((Get-Content -Raw (Join-Path $script:TestInstall 'NetGuardian.dll')) -eq '1.1.0') '界面启动失败不能恢复旧程序。'
+    Assert-Update (-not $result.Success -and $result.Stage -eq 'RolledBackAfterLaunchFailure' -and $result.RollbackSucceeded -and $result.Message -like '*就绪前退出*') '新版界面就绪前退出必须记录原因并回滚。'
+    Assert-Update (-not (Compare-Object $before @(Get-TestInstalledFiles)) -and $script:UninstallVersion -eq '1.0.1') '启动故障回滚必须恢复原目录所有文件及卸载项。'
+    Assert-Update ($script:MutexReleases -eq ($releasesBefore + 2) -and $script:StopCalls -eq 2 -and $script:GuardianChecks -eq 2) '启动故障必须重新持锁安全停止新后台，并等待旧守护恢复。'
+    Assert-Update ($script:InstallerPresentAtLaunch -and (Test-Path -LiteralPath $script:TestInstaller) -and -not $result.InstallerRemoved) '启动故障后必须保留已验证安装包。'
     $persisted = Get-Content -Raw (Join-Path (Split-Path -Parent $path) 'result.json') | ConvertFrom-Json
-    Assert-Update ($persisted.Stage -eq 'RestartFailed' -and $script:LaunchCalls -eq 1) '启动失败结果必须落盘且不得重复启动。'
+    Assert-Update ($persisted.Stage -eq 'RolledBackAfterLaunchFailure' -and $script:LaunchCalls -eq 2) '回滚结果必须落盘并再次打开旧版界面。'
     $latest = Get-Content -Raw (Join-Path $script:TestUpdates 'last-result.json') | ConvertFrom-Json
-    Assert-Update ($latest.Stage -eq 'RestartFailed') '启动失败必须同步写入全局更新结果。'
+    Assert-Update ($latest.Stage -eq 'RolledBackAfterLaunchFailure' -and $latest.RollbackSucceeded) '启动失败必须同步写入全局回滚结果。'
+
+    $path = New-TestUpdateRequest 'LaunchRollbackFails'
+    $result = Invoke-TestUpdate $path
+    Assert-Update (-not $result.Success -and -not $result.RollbackSucceeded -and $result.Message -like '*就绪前退出*模拟任务恢复失败*' -and $script:LaunchCalls -eq 1) '启动故障后的回滚失败必须保留原始原因并阻止再次启动。'
+    foreach ($resultPath in @((Join-Path (Split-Path -Parent $path) 'result.json'), (Join-Path $script:TestUpdates 'last-result.json'))) {
+        $saved = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
+        Assert-Update ($saved.Stage -eq 'RollbackFailedAfterLaunchFailure' -and -not $saved.RollbackSucceeded) '二次回滚失败必须落盘。'
+    }
 
     foreach ($mode in @('UnsafeStopScript', 'UnsafeStopParent')) {
         $path = New-TestUpdateRequest $mode
@@ -316,7 +413,7 @@ try {
     Assert-UpdateThrows { Assert-NetGuardianUpdateSafePath $link } '重解析'
     # Windows PowerShell 5.1 的 Remove-Item 对目录联接有已知异常；仅删除联接本身。
     [IO.Directory]::Delete($link)
-    Write-Output '更新互斥、取消、成功安装与安装包清理、清理失败不回滚、摘要/清理范围保护、任务归属、安全停止、失败恢复及安装包保留、恢复失败阻断、哈希/版本/进程身份/未托管后台拒绝、ACL/路径/重解析点隔离检查全部通过。'
+    Write-Output '文件锁退避、运行时缺失与空文件、临时文件、挂起替换、启动失败回滚及回滚失败阻断等更新事务检查全部通过。'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($fixture)
