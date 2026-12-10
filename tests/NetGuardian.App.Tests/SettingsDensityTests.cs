@@ -73,11 +73,11 @@ public sealed class SettingsDensityTests
                 if (i > 0) Assert.InRange(fields[i].Left - fields[i - 1].Right, 8, 24);
             }
             var logon = Bounds("StartOnUserLogonCheckBox");
-            var guardian = Bounds("ScheduledStartupCheckBox");
-            Assert.InRange(Math.Abs(logon.Top - guardian.Top), 0, 1);
-            Assert.True(guardian.Left >= logon.Right + 8);
-            foreach (var (toggle, status) in new[] { (logon, Bounds("UserLogonStartupStatusText")), (guardian, Bounds("ScheduledStartupStatusText")) })
-                Assert.InRange(status.Top - toggle.Bottom, 0, 8);
+            var status = Bounds("UserLogonStartupStatusText");
+            Assert.InRange(status.Top - logon.Bottom, 0, 8);
+            Assert.False(Find("ScheduledStartupCheckBox").IsVisible);
+            Assert.False(Find("ConfigureAlertsButton").IsVisible);
+            Assert.False(Find("ExportDiagnosticBundleButton").IsVisible);
             Assert.InRange(Math.Abs(Bounds("UpdateCheckButton").Right - fields[^1].Right), 0, 2);
             var scroll = (ScrollViewer)Find("SettingsScrollViewer");
             Assert.InRange(scroll.ScrollableWidth, 0, 1);

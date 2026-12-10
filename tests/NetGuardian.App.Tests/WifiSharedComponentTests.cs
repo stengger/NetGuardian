@@ -49,7 +49,7 @@ public sealed class WifiSharedComponentTests
             }
             Assert.Equal(width, button.ActualWidth);
             Assert.NotNull(button.FocusVisualStyle);
-            var existing = (Button)window.FindName("StartMonitorButton");
+            var existing = (Button)window.FindName("MonitorToggleButton");
             Assert.True(existing.ActualHeight > 32, "新增工具样式不得连带修改其他页与全局按钮。");
         });
     }

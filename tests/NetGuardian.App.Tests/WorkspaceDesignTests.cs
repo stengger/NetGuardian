@@ -37,14 +37,14 @@ public sealed class WorkspaceDesignTests
         DesktopFixture.Run(window =>
         {
             var nav = (PanelNavigationView)window.FindName("RootNavigation");
-            Assert.Equal(new[] { "StatusPanel", "WifiPanel", "ToolsPanel", "OptimizationPanel", "ConfigurationWorkspace", "PolicyPanel" },
+            Assert.Equal(new[] { "StatusPanel", "WifiPanel", "ToolsPanel", "OptimizationPanel", "ConfigurationWorkspace", "PolicyPanel", "ReportsWorkspace" },
                 nav.MenuItems.OfType<PanelNavigationItem>().Select(item => item.Tag));
             Assert.Equal("SettingsPanel", Assert.Single(nav.FooterMenuItems.OfType<PanelNavigationItem>()).Tag);
         });
     }
 
     [Fact]
-    public void 首页和恢复页可打开故障且故障页可返回或查看日志()
+    public void 首页和恢复页可打开报告工作区且故障标签可查看日志()
     {
         DesktopFixture.Run(window =>
         {
@@ -54,7 +54,8 @@ public sealed class WorkspaceDesignTests
             DesktopFixture.Layout(window, 1180, 760);
             Assert.True(((Button)window.FindName("RecoveryLogsButton")).IsVisible);
             DesktopFixture.ShowPage(window, "IncidentPanel");
-            Assert.True(((Button)window.FindName("IncidentBackButton")).IsVisible);
+            Assert.Null(window.FindName("IncidentBackButton"));
+            Assert.True(((TabItem)window.FindName("IncidentsReportTab")).IsSelected);
             Assert.True(((Button)window.FindName("IncidentRawLogButton")).IsVisible);
         });
     }

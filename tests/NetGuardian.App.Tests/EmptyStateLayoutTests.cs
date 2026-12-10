@@ -98,13 +98,13 @@ public sealed class EmptyStateLayoutTests
     [InlineData("Quality", "QualityPanel", "")]
     [InlineData("Website", "ToolsPanel", "WebsiteToolsTab")]
     [InlineData("IpInfo", "ToolsPanel", "IpInfoToolsTab")]
-    [InlineData("Report", "ToolsPanel", "ReportToolsTab")]
+    [InlineData("Report", "ReportsWorkspace", "DiagnosticReportTab")]
     public void 空结果有可聚焦引导且跟随原操作禁用状态(string prefix, string page, string tab)
     {
         DesktopFixture.Run(window =>
         {
             DesktopFixture.ShowPage(window, page);
-            if (tab.Length > 0) ((TabControl)window.FindName("ToolsTabControl")).SelectedItem = window.FindName(tab);
+            if (tab.Length > 0) ((TabControl)window.FindName(page == "ReportsWorkspace" ? "ReportsTabs" : "ToolsTabControl")).SelectedItem = window.FindName(tab);
             var message = (TextBlock)window.FindName(prefix + "EmptyText");
             message.Text = "尚未检测。开始检查后显示结果。";
             message.Visibility = Visibility.Visible;

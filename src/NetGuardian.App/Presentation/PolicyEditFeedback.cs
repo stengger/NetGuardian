@@ -11,16 +11,18 @@ internal sealed class PolicyEditFeedback
     private readonly TextBlock _status;
     private readonly Localizer _localizer;
     private readonly Func<string> _readState;
+    private readonly Button? _revert;
     private string _baseline;
     private int _suppression;
     private bool _saved;
     public bool IsDirty { get; private set; }
 
-    public PolicyEditFeedback(FrameworkElement editor, TextBlock status, Localizer localizer, Func<string> readState)
+    public PolicyEditFeedback(FrameworkElement editor, TextBlock status, Localizer localizer, Func<string> readState, Button? revert = null)
     {
         _status = status;
         _localizer = localizer;
         _readState = readState;
+        _revert = revert;
         _baseline = readState();
         editor.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => Changed()));
         editor.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => Changed()));
@@ -50,8 +52,21 @@ internal sealed class PolicyEditFeedback
         UpdateColor();
     }
 
-    private void UpdateColor() => _status.SetResourceReference(TextBlock.ForegroundProperty,
-        IsDirty ? "StatusWarningBrush" : _saved ? "StatusHealthyBrush" : "TextFillColorSecondaryBrush");
+    public void Revert(Action restore)
+    {
+        using (SuppressChanges()) restore();
+        _baseline = _readState();
+        IsDirty = false;
+        _saved = false;
+        RefreshLanguage();
+    }
+
+    private void UpdateColor()
+    {
+        _status.SetResourceReference(TextBlock.ForegroundProperty,
+            IsDirty ? "StatusWarningBrush" : _saved ? "StatusHealthyBrush" : "TextFillColorSecondaryBrush");
+        if (_revert is not null) _revert.IsEnabled = IsDirty;
+    }
 
     private void Changed()
     {

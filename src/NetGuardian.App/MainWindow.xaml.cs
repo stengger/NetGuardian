@@ -212,7 +212,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ApplySettingsToUi();
         InitializeUpdates();
         ApplyLanguage();
-        _policyFeedback = new PolicyEditFeedback(PolicyPanel, PolicyStatusText, _localizer, CapturePolicyInputs);
+        _policyFeedback = new PolicyEditFeedback(PolicyPanel, PolicyStatusText, _localizer, CapturePolicyInputs, RevertPolicyButton);
         InitializeDnsControls();
         ResetQualityUi();
         InitializeSpeedTest();
@@ -241,12 +241,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     internal bool StartMinimizedToTray => _settings.StartMinimizedToTray;
 
     private async void CheckNow_Click(object sender, RoutedEventArgs e) => await RunCheckAsync();
-    private async void StartMonitor_Click(object sender, RoutedEventArgs e) => await StartMonitoringAsync();
-
-    private void StopMonitor_Click(object sender, RoutedEventArgs e)
+    private async void MonitorToggle_Click(object sender, RoutedEventArgs e)
     {
-        StopMonitoring();
+        if (!MonitorToggleButton.IsEnabled) return;
+        if (_engine.IsMonitoring) StopMonitoring();
+        else await StartMonitoringAsync();
     }
+
+    private void RevertPolicy_Click(object sender, RoutedEventArgs e)
+        => _policyFeedback?.Revert(ApplyPolicyToUi);
 
     private async void Scan_Click(object sender, RoutedEventArgs e)
     {
@@ -764,8 +767,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (sender.SelectedItem is Wpf.Ui.Controls.NavigationViewItem item)
         {
-            _logParent = null;
-            _incidentParent = null;
             ShowPanelByTag(item.Tag?.ToString());
         }
     }
@@ -773,7 +774,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void WorkspaceTab_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (sender != e.OriginalSource || sender is not TabControl { IsVisible: true }) return;
-        PanelNavigationPresenter.Show(this, sender == ToolsTabControl ? "ToolsPanel" : "ConfigurationWorkspace", _localizer);
+        PanelNavigationPresenter.Show(this, sender == ToolsTabControl ? "ToolsPanel" : sender == ReportsTabs ? "ReportsWorkspace" : "ConfigurationWorkspace", _localizer);
         if (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible) RefreshProxyAndVpnBanners();
     }
 
@@ -827,8 +828,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             _metricReturnTarget = null;
             MetricReturnButton.Visibility = Visibility.Collapsed;
         }
-        if (tag == "IncidentPanel") IncidentBackButton.Content = _localizer.T(_incidentParent == "PolicyPanel" ? "BackToRecovery" : "BackToHome");
-        if (tag == "LogPanel") RenderLogContext();
+        if (tag == "LogPanel") UpdateLogViewInfo();
         RenderCurrentWifi();
         if (tag == "SettingsPanel" && _updateSession is not null)
         {
@@ -1693,6 +1693,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AddSelectedButton.IsEnabled = actions.CanAdd;
         SetPasswordButton.IsEnabled = ImportPasswordButton.IsEnabled = actions.CanEdit;
         ConfigurePortalAuthButton.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
+        SelectedPortalStatusText.Text = SelectedPortalPresentation.Status(actions.ConnectTarget, _localizer);
+        EditSelectedPortalButton.Content = _localizer.T(actions.ConnectTarget?.PortalAuth is null ? "SetPortalAuth" : "EditPortalAuth");
         RemoveButton.IsEnabled = !_isNetworkActionRunning && hasProfile;
         ConnectButton.IsEnabled = actions.CanConnect;
         ConnectButton.ToolTip = _localizer.T(_isNetworkActionRunning ? "ManualNetworkRunning"
@@ -1818,11 +1820,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ReportContextText.Text = ConnectivityReportPresentation.Context(report, origin, _localizer);
         ReportContextText.Visibility = Visibility.Visible;
         CurrentSsidText.Text = _reportSelection.KnownSsid ?? "—";
-        ProbeGrid.ItemsSource = report.Probes.Select(probe => new ProbeRow(
-            LocalizeProbeName(probe.Name),
-            probe.Ok ? _localizer.T("Pass") : _localizer.T("Fail"),
-            probe.LatencyMs.HasValue ? $"{probe.LatencyMs.Value:F0} ms" : "-",
-            LocalizeProbeDetail(probe.Detail)));
     }
 
     private string StateText(NetworkState state)
@@ -1910,7 +1907,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         };
     }
 
-    private void ApplySettingsToUi()
+    private void ApplyPolicyToUi()
     {
         using var policyLoading = _policyFeedback?.SuppressChanges();
         SetTimeFields(_settings.Policy.CheckIntervalSeconds, IntervalTextBox, IntervalUnitComboBox);
@@ -1926,6 +1923,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         DnsProbeHostsTextBox.Text = string.Join(", ", _settings.Policy.DnsProbeHosts);
         HttpsProbeHostsTextBox.Text = string.Join(", ", _settings.Policy.HttpsProbeHosts);
         ApplyOperationsPolicyToUi();
+    }
+
+    private void ApplySettingsToUi()
+    {
+        ApplyPolicyToUi();
         StartMonitoringOnLaunchCheckBox.IsChecked = _settings.StartMonitoringOnLaunch;
         StartMinimizedToTrayCheckBox.IsChecked = _settings.StartMinimizedToTray;
         SelectComboByTag(LanguageComboBox, _settings.Language);
@@ -2043,8 +2045,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         RefreshLogLanguage();
         SettingsNavButton.Content = _localizer.T("Settings");
         CheckNowButton.Content = _localizer.T("CheckNow");
-        StartMonitorButton.Content = _engine.IsMonitoring ? _localizer.T("Monitoring") : _localizer.T("StartMonitor");
-        StopButton.Content = _localizer.T("Stop");
         HealthStateLabel.Text = _localizer.T("HealthState");
         WeeklyPeriodText.Text = _localizer.T("UiLastSevenDays");
         WeeklyOutagesLabel.Text = _localizer.T("UiOutages");
@@ -2054,8 +2054,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         NextCheckLabel.Text = _localizer.T("NextCheck");
         CurrentNetworkLabel.Text = _localizer.T("CurrentNetwork");
         FailureStreakLabel.Text = _localizer.T("FailureStreak");
-        ProbeTitleText.Text = _localizer.T("ProbeDetails");
-        HomeDiagnosticsButton.Content = _localizer.T("OpenDiagnostics");
         HomeLogsButton.Content = _localizer.T("AllIncidents");
         RecoveryLogsButton.Content = _localizer.T("ViewRecoveryHistory");
         RecentRecoveryTitle.Text = _localizer.T("RecentRecovery");
@@ -2065,10 +2063,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         DnsConfigTab.Header = _localizer.T("DnsTools");
         RecentEventsTitle.Text = _localizer.T("RecentEvents");
         UpdateWeeklySummary();
-        ProbeNameColumn.Header = _localizer.T("Probe");
-        ProbeOkColumn.Header = _localizer.T("Result");
-        ProbeLatencyColumn.Header = _localizer.T("Latency");
-        ProbeDetailColumn.Header = _localizer.T("Detail");
         ScanButton.Content = _localizer.T("Scan");
         AddSelectedButton.Content = _localizer.T("AddSelected");
         AddManualButton.Content = _localizer.T("AddManual");
@@ -2132,17 +2126,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         FirstRunGuideText.Text = _localizer.T("FirstRunGuide");
         SavePolicyButton.Content = _localizer.T("Save");
         _policyFeedback?.RefreshLanguage();
-        ToolsTitle.Text = _localizer.T("SystemNetworkTools");
-        ToolsCheckButton.Content = _localizer.T("CheckNow");
-        ToolsScanButton.Content = _localizer.T("Scan");
-        ToolsNetworkSettingsButton.Content = _localizer.T("OpenNetworkSettings");
-        HighRiskText.Text = _localizer.T("HighRiskReserved");
-        QuickToolsHintText.Text = _localizer.T("QuickToolsHint");
-        QuickToolsTab.Header = _localizer.T("QuickTools");
         SpeedToolsTab.Header = _localizer.T("SpeedTools");
         WebsiteToolsTab.Header = _localizer.T("WebsiteTools");
         IpInfoToolsTab.Header = _localizer.T("IpInfoTools");
-        ReportToolsTab.Header = _localizer.T("ReportTools");
+        ReportsNavButton.Content = _localizer.T("ReportsWorkspace");
+        IncidentsReportTab.Header = _localizer.T("IncidentsReportTab");
+        LogsReportTab.Header = _localizer.T("Log");
+        DiagnosticReportTab.Header = _localizer.T("DiagnosticReportTab");
+        GuardStatusTitle.Text = _localizer.T("GuardStatusTitle");
+        RevertPolicyButton.Content = _localizer.T("RevertPolicy");
         DnsToolsTitle.Text = _localizer.T("DnsTools");
         DnsRefreshButton.Content = _localizer.T("RefreshStatus");
         DnsFlushButton.Content = _localizer.T("FlushDns");
@@ -2174,7 +2166,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         QualityScopeText.Text = _localizer.T("QualityCheckScope");
         QualityRunButton.Content = _localizer.T("RunQualityCheck");
         QualityCancelButton.Content = _localizer.T("Cancel");
-        QualityOpenSettingsButton.Content = _localizer.T("OpenNetworkSettings");
         QualityGatewayLabel.Text = _localizer.T("QualityGatewayTiming");
         QualityDnsLabel.Text = _localizer.T("QualityDnsTiming");
         QualityHttpsLabel.Text = _localizer.T("QualityHttpsTiming");
@@ -2263,7 +2254,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         UpdateMonitorStatus();
         UpdateTrayText();
         var selected = (RootNavigation.SelectedItem as Wpf.Ui.Controls.NavigationViewItem)?.Tag?.ToString();
-        ShowPanelByTag(_logParent is not null ? "LogPanel" : _incidentParent is not null ? "IncidentPanel" : selected);
+        ShowPanelByTag(selected);
     }
 
     private void UpdateEmptyStates()
@@ -2289,8 +2280,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void ApplyTooltips()
     {
         SetTooltip(CheckNowButton, "CheckNowTip");
-        SetTooltip(StartMonitorButton, "StartMonitorTip");
-        SetTooltip(StopButton, "StopMonitorTip");
         SetTooltip(ScanButton, "ScanTip");
         SetTooltip(AddSelectedButton, "AddSelectedTip");
         SetTooltip(SetPasswordButton, "SetPasswordTip");
@@ -2303,14 +2292,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SetTooltip(ConnectButton, "ConnectWifiTip");
         SetTooltip(SavePolicyButton, "SavePolicyTip");
         SetTooltip(IntervalTextBox, "AdaptiveIntervalTip");
-        SetTooltip(ToolsCheckButton, "CheckNowTip");
-        SetTooltip(ToolsScanButton, "ScanTip");
-        SetTooltip(ToolsNetworkSettingsButton, "OpenNetworkSettingsTip");
         SetTooltip(DnsRefreshButton, "DnsRefreshTip");
         SetTooltip(DnsFlushButton, "DnsFlushTip");
         SetTooltip(DnsApplyButton, "DnsApplyTip");
         SetTooltip(QualityRunButton, "QualityRunTip");
-        SetTooltip(QualityOpenSettingsButton, "OpenNetworkSettingsTip");
         SetTooltip(WebsiteRunButton, "WebsiteRunTip");
         SetTooltip(IpInfoRefreshButton, "IpInfoRefreshTip");
         SetTooltip(ReportRunButton, "ReportRunTip");
@@ -2347,13 +2332,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AppThemePolicy.BindBrush(StatusDot, System.Windows.Shapes.Shape.FillProperty, presentation.BrushKey);
         HeaderStateText.ToolTip = presentation.Hint;
         CheckNowButton.ToolTip = presentation.CanCheck ? _localizer.T("CheckNowTip") : presentation.Hint;
-        StartMonitorButton.ToolTip = presentation.Hint;
-        StopButton.ToolTip = presentation.Hint;
-        System.Windows.Controls.ToolTipService.SetShowOnDisabled(StartMonitorButton, true);
-        System.Windows.Controls.ToolTipService.SetShowOnDisabled(StopButton, true);
-        StartMonitorButton.Content = _localizer.T(_engine.IsMonitoring ? "Monitoring" : "StartMonitor");
-        StartMonitorButton.IsEnabled = presentation.CanStart;
-        StopButton.IsEnabled = presentation.CanStop;
+        presentation.ApplyToggle(MonitorToggleButton, _engine.IsMonitoring, _localizer);
         CheckNowButton.IsEnabled = presentation.CanCheck;
         CheckNowButton.Content = _localizer.T(_isImmediateCheckRunning ? "Checking" : "CheckNow");
         UpdateTrayText(presentation);
@@ -2697,11 +2676,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void SetToolOutput(string text)
     {
-        if (ToolsPanel.IsVisible)
-        {
-            ToolsOutputText.Text = text;
-        }
-
         if (DnsPanel.IsVisible)
         {
             DnsStatusText.Text = text;
@@ -3182,7 +3156,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
     }
 
-    private sealed record ProbeRow(string Name, string ResultText, string LatencyText, string Detail);
     private sealed record QualityProbeRow(string Name, string ResultText, string LatencyText, string Detail);
     private sealed record WebsiteTestRow(string Name, string Status, string HttpStatus, string DnsLatency, string HttpLatency, string Address, string Detail, string TimeText);
     private sealed record IpInfoRow(string Name, string Value);

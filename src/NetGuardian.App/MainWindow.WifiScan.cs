@@ -47,13 +47,10 @@ public partial class MainWindow
     private void RefreshWifiScanUi()
     {
         ScanButton.Content = _localizer.T(_wifiScan.IsBusy ? "Scanning" : "Scan");
-        ScanButton.IsEnabled = ToolsScanButton.IsEnabled = !_wifiScan.IsBusy;
+        ScanButton.IsEnabled = !_wifiScan.IsBusy;
         WifiScanCancelButton.Content = _localizer.T("Cancel");
-        ToolsScanCancelButton.Content = _localizer.T("Cancel");
         WifiScanCancelButton.Visibility = _wifiScan.IsBusy ? Visibility.Visible : Visibility.Collapsed;
-        ToolsScanCancelButton.Visibility = WifiScanCancelButton.Visibility;
         WifiScanCancelButton.IsEnabled = _wifiScan.Phase == WifiScanPhase.Running;
-        ToolsScanCancelButton.IsEnabled = WifiScanCancelButton.IsEnabled;
         WifiScanActivity.Visibility = _wifiScan.IsBusy ? Visibility.Visible : Visibility.Collapsed;
         WifiScanStatusText.Text = _wifiScan.Phase switch
         {

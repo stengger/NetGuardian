@@ -342,7 +342,7 @@ public partial class MainWindow
 
     private void UpdateOperationsSupportUi()
     {
-        OperationsSupportTitle.Text = _localizer.T("OperationsSupportTitle");
+        OperationsSupportTitle.Text = _localizer.T("RemoteAlertsTitle");
         ConfigureAlertsButton.Content = _localizer.T("ConfigureAlertsButton");
         ExportDiagnosticBundleButton.Content = _localizer.T("ExportDiagnosticBundleButton");
 

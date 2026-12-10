@@ -35,7 +35,7 @@ public sealed class DesktopLayoutTests
                 ((ContentControl)window.FindName(name)).Content = localizer.T(key);
             var logonToggle = Assert.IsType<Wpf.Ui.Controls.ToggleSwitch>(window.FindName("StartOnUserLogonCheckBox"));
             logonToggle.Content = localizer.T("StartOnUserLogon");
-            var status = (TextBlock)window.FindName("ScheduledStartupStatusText");
+            var status = (TextBlock)window.FindName("UserLogonStartupStatusText");
             status.Text = string.Join("\n", Enumerable.Repeat(localizer.T("DiagnosticFailed") + " 计划任务权限错误原文。", 40));
             DesktopFixture.Layout(window, 1040, 660);
             var scroll = (ScrollViewer)window.FindName("SettingsScrollViewer");
@@ -84,8 +84,8 @@ public sealed class DesktopLayoutTests
     {
         DesktopFixture.Run(window =>
         {
-            DesktopFixture.ShowPage(window, "ToolsPanel");
-            ((TabControl)window.FindName("ToolsTabControl")).SelectedItem = window.FindName(tool + "ToolsTab");
+            DesktopFixture.ShowPage(window, tool == "Report" ? "ReportToolsTab" : "ToolsPanel");
+            if (tool != "Report") ((TabControl)window.FindName("ToolsTabControl")).SelectedItem = window.FindName(tool + "ToolsTab");
             var localizer = new Localizer();
             localizer.SetLanguage(language);
             ((TextBlock)window.FindName(tool + "StatusText")).Text = localizer.T("DiagnosticFailed") + "\n" + string.Join("\n", Enumerable.Repeat("保留完整错误原文以便排查。", 20));
@@ -222,21 +222,21 @@ public sealed class DesktopLayoutTests
     }
 
     [Fact]
-    public void 首页显示检查来源与时间后保留探针区域()
+    public void 首页显示检查来源与时间并以指标入口取代重复探针表()
     {
         DesktopFixture.Run(window =>
         {
             DesktopFixture.ShowPage(window, "StatusPanel");
             var localizer = new Localizer();
-            foreach (var (name, key) in new[] { ("HealthStateLabel", "HealthState"), ("HealthStateText", "InternetIssue"), ("MonitorStateLabel", "MonitorStatus"), ("MonitorStateText", "BackgroundMonitoring"), ("NextCheckLabel", "NextCheck"), ("CurrentNetworkLabel", "CurrentNetwork"), ("ProbeTitleText", "ProbeDetails"), ("RecentEventsTitle", "RecentEvents") })
+            foreach (var (name, key) in new[] { ("HealthStateLabel", "HealthState"), ("HealthStateText", "InternetIssue"), ("MonitorStateLabel", "MonitorStatus"), ("MonitorStateText", "BackgroundMonitoring"), ("NextCheckLabel", "NextCheck"), ("CurrentNetworkLabel", "CurrentNetwork"), ("RecentEventsTitle", "RecentEvents") })
                 ((TextBlock)window.FindName(name)).Text = localizer.T(key);
             ((TextBlock)window.FindName("SummaryText")).Text = "公网 HTTPS 探针未达到通过数量，请检查上游网络或代理设置。";
             ((TextBlock)window.FindName("CurrentSsidText")).Text = "实验室_北楼_5GHz_备用网络";
             ((TextBlock)window.FindName("ReportContextText")).Text = "手动检查 · 2026-10-20 01:00:00";
             ((TextBlock)window.FindName("ReportContextText")).Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, 1040, 660);
-            var probe = (DataGrid)window.FindName("ProbeGrid");
-            Assert.True(probe.ActualHeight >= 100);
+            Assert.Null(window.FindName("ProbeGrid"));
+            Assert.True(((Button)window.FindName("HomeGatewayLink")).IsVisible);
             var context = (FrameworkElement)window.FindName("ReportContextText");
             var bounds = context.TransformToAncestor(window).TransformBounds(new Rect(context.RenderSize));
             Assert.True(bounds.Bottom < 640 && bounds.Height > 10);
@@ -266,7 +266,7 @@ public sealed class DesktopLayoutTests
                 ((TextBlock)window.FindName(name)).Text = localizer.T("QualityNotMeasured");
             foreach (var (name, key) in new[] { ("QualityProbeColumn", "Probe"), ("QualityResultColumn", "Result"), ("QualityLatencyColumn", "ProbeElapsed"), ("QualityDetailColumn", "Detail") })
                 ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-            foreach (var (name, key) in new[] { ("QualityRunButton", "RunQualityCheck"), ("QualityCancelButton", "Cancel"), ("QualityOpenSettingsButton", "OpenNetworkSettings") })
+            foreach (var (name, key) in new[] { ("QualityRunButton", "RunQualityCheck"), ("QualityCancelButton", "Cancel") })
                 ((Button)window.FindName(name)).Content = localizer.T(key);
             ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Visible;
             ((ProgressBar)window.FindName("QualityActivityBar")).Visibility = Visibility.Visible;
@@ -502,6 +502,7 @@ internal static class DesktopFixture
     public static void ShowPage(Window window, string name)
     {
         NetGuardian.App.Presentation.PanelNavigationPresenter.Show(window, name, new Localizer());
+        window.UpdateLayout();
     }
 
     public static void Layout(Window window, double width, double height)
@@ -550,7 +551,6 @@ internal static class DesktopFixture
             ["HomeGatewaySamples"] = "QualityNotMeasured", ["HomeDnsSamples"] = "QualityNotMeasured", ["HomeHttpsSamples"] = "QualityNotMeasured",
             ["SidebarSpeedTitle"] = "InterfaceTraffic", ["SidebarSpeedScopeText"] = "InterfaceTrafficSummary",
             ["LogResetFilterButton"] = "UiResetFilters", ["LogEmptyText"] = "LogNoEntries",
-            ["HighRiskText"] = "HighRiskReserved", ["ToolsCheckButton"] = "CheckNow", ["ToolsScanButton"] = "Scan", ["ToolsNetworkSettingsButton"] = "OpenNetworkSettings",
             ["PolicyDetectionTitle"] = "UiPolicyDetection", ["PolicyActionsTitle"] = "UiPolicyActions",
             ["PolicyTargetsTitle"] = "UiPolicyTargets", ["SavePolicyButton"] = "Save", ["PolicyTitle"] = "Policy", ["IntervalLabel"] = "IntervalValue",
             ["FailuresBeforeRecoveryLabel"] = "FailuresBeforeRecovery", ["CooldownLabel"] = "CooldownValue",
@@ -589,7 +589,7 @@ internal static class DesktopFixture
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
         foreach (var (name, key) in new[] { ("NearbySsidColumn", "Ssid"), ("NearbySignalColumn", "Signal"), ("NearbySecurityColumn", "Security"), ("NearbyPriorityColumn", "PriorityState"), ("ProfileSsidColumn", "Ssid"), ("ProfilePriorityColumn", "Priority"), ("ProfileCredentialColumn", "CredentialSaved"), ("ProfileEnabledColumn", "Enabled"), ("ProfileFailuresColumn", "Failures") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-        foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings"), ("CheckNowButton", "CheckNow"), ("StartMonitorButton", "StartMonitor"), ("StopButton", "Stop"), ("QualityToolsTab", "ConnectivityTab"), ("AdapterConfigTab", "AdapterOverview"), ("DnsConfigTab", "DnsTools"), ("HomeLogsButton", "AllIncidents"), ("HomeDiagnosticsButton", "OpenDiagnostics"), ("RecoveryLogsButton", "ViewRecoveryHistory"), ("QuickToolsTab", "QuickTools"), ("SpeedToolsTab", "SpeedTools"), ("WebsiteToolsTab", "WebsiteTools"), ("IpInfoToolsTab", "IpInfoTools"), ("ReportToolsTab", "ReportTools") })
+        foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings"), ("CheckNowButton", "CheckNow"), ("MonitorToggleButton", "StartMonitor"), ("QualityToolsTab", "ConnectivityTab"), ("AdapterConfigTab", "AdapterOverview"), ("DnsConfigTab", "DnsTools"), ("HomeLogsButton", "AllIncidents"), ("RecoveryLogsButton", "ViewRecoveryHistory"), ("SpeedToolsTab", "SpeedTools"), ("WebsiteToolsTab", "WebsiteTools"), ("IpInfoToolsTab", "IpInfoTools"), ("DiagnosticReportTab", "DiagnosticReportTab"), ("ReportsNavButton", "ReportsWorkspace"), ("IncidentsReportTab", "IncidentsReportTab"), ("LogsReportTab", "Log"), ("RevertPolicyButton", "RevertPolicy"), ("EditSelectedPortalButton", "SetPortalAuth") })
         {
             if (window.FindName(name) is HeaderedContentControl header) header.Header = localizer.T(key);
             else if (window.FindName(name) is ContentControl content) content.Content = localizer.T(key);

@@ -11,9 +11,28 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class RemainingResultsLayoutTests
 {
+    [Fact]
+    public void 首页长事件列表随页面自然滚动且没有重复探针表()
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "StatusPanel");
+            var events = (ListBox)window.FindName("RecentEventsList");
+            events.ItemsSource = Enumerable.Range(1, 20).Select(i => new { TimeText = "14:10", Summary = $"最近事件-{i}" }).ToArray();
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.Null(window.FindName("ProbeGrid"));
+            Assert.All(DesktopFixture.Descendants(events).OfType<ScrollViewer>(), viewer => Assert.Equal(0, viewer.ScrollableHeight));
+            Assert.True(events.ActualHeight > 240);
+            var last = (ListBoxItem)events.ItemContainerGenerator.ContainerFromIndex(19);
+            last.BringIntoView(); window.UpdateLayout();
+            var scroll = (ScrollViewer)window.FindName("StatusPanel");
+            var bounds = last.TransformToAncestor(scroll).TransformBounds(new Rect(last.RenderSize));
+            Assert.True(bounds.Top >= 0 && bounds.Bottom <= scroll.ActualHeight);
+        });
+    }
+
     [Theory]
     [InlineData("QualityPanel", "QualityProbeGrid", "QualityBodyScrollViewer")]
-    [InlineData("StatusPanel", "ProbeGrid", "StatusPanel")]
     public void 页面结果按内容测量且长列表没有内部纵向滚动(string page, string name, string scrollName)
     {
         DesktopFixture.Run(window =>
@@ -34,12 +53,6 @@ public sealed class RemainingResultsLayoutTests
             last.BringIntoView(); window.UpdateLayout();
             var bounds = last.TransformToAncestor(outer).TransformBounds(new Rect(last.RenderSize));
             Assert.True(bounds.Top >= 0 && bounds.Bottom <= outer.ActualHeight);
-            if (page == "StatusPanel")
-            {
-                var events = (ListBox)window.FindName("RecentEventsList");
-                Assert.All(DesktopFixture.Descendants(events).OfType<ScrollViewer>(), viewer => Assert.Equal(0, viewer.ScrollableHeight));
-                Assert.True(events.ActualHeight > 240);
-            }
         });
     }
 

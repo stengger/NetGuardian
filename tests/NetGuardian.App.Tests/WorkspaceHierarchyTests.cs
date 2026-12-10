@@ -27,8 +27,7 @@ public sealed class WorkspaceHierarchyTests
             picker.SelectedIndex = 0;
             foreach (var (name, key) in new[] { ("AdapterConfigTab", "AdapterOverview"), ("DnsConfigTab", "DnsTools") })
                 ((TabItem)window.FindName(name)).Header = text.T(key);
-            foreach (var (page, command) in new[] { ("NetworkPanel", "AdapterRefreshButton"), ("DnsPanel", "DnsApplyButton"),
-                ("PolicyPanel", "SavePolicyButton"), ("LogPanel", "LogBackButton") })
+            foreach (var (page, command) in new[] { ("NetworkPanel", "AdapterRefreshButton"), ("DnsPanel", "DnsApplyButton") })
             {
                 PanelNavigationPresenter.Show(window, page, text);
                 DesktopFixture.Layout(window, width, height);
@@ -50,7 +49,7 @@ public sealed class WorkspaceHierarchyTests
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(960, 500, "en-US")]
-    public void 诊断六页切换时主按钮和标签栏位置固定(double width, double height, string language)
+    public void 诊断四页切换时主按钮和标签栏位置固定(double width, double height, string language)
     {
         DesktopFixture.Run(window =>
         {
@@ -64,8 +63,7 @@ public sealed class WorkspaceHierarchyTests
             double? tabTop = null;
             foreach (var (tab, command, cancel) in new[] {
                 ("SpeedToolsTab", "RunButton", "CancelButton"), ("QualityToolsTab", "QualityRunButton", "QualityCancelButton"),
-                ("WebsiteToolsTab", "WebsiteRunButton", "WebsiteCancelButton"), ("IpInfoToolsTab", "IpInfoRefreshButton", "IpInfoCancelButton"),
-                ("ReportToolsTab", "ReportRunButton", "ReportCancelButton"), ("QuickToolsTab", "ToolsCheckButton", "ToolsScanCancelButton") })
+                ("WebsiteToolsTab", "WebsiteRunButton", "WebsiteCancelButton"), ("IpInfoToolsTab", "IpInfoRefreshButton", "IpInfoCancelButton") })
             {
                 tabs.SelectedItem = window.FindName(tab);
                 PanelNavigationPresenter.Show(window, "ToolsPanel", text);
@@ -84,7 +82,7 @@ public sealed class WorkspaceHierarchyTests
                         && Math.Abs(header.Top - tabTop.Value) <= 1,
                         $"{tab}（取消按钮 {visibility}）：主按钮 {position}，预期 {anchor}；页签顶部 {header.Top}，预期 {tabTop}");
                     var buttonTop = primary.TranslatePoint(new Point(), window).Y;
-                    Assert.True(buttonTop >= Bounds(window, "PageSubtitleText").Bottom && buttonTop + primary.ActualHeight <= header.Top);
+                    Assert.True(buttonTop >= header.Bottom && buttonTop + primary.ActualHeight < height);
                 }
             }
         });
@@ -145,7 +143,10 @@ public sealed class WorkspaceHierarchyTests
             Assert.InRange(Math.Abs(interval.Top - cooldown.Top), 0, 1);
             Assert.True(interval.Right < failures.Left && failures.Right < cooldown.Left);
             var risk = Bounds(window, "HighRiskTipText");
-            Assert.True(risk.Bottom < height - 16 && risk.Bottom < Bounds(window, "RecentRecoveryTitle").Top);
+            Assert.True(risk.Bottom < Bounds(window, "RecentRecoveryTitle").Top);
+            var riskText = (FrameworkElement)window.FindName("HighRiskTipText");
+            riskText.BringIntoView(); window.UpdateLayout();
+            Assert.True(Bounds(window, "HighRiskTipText").Bottom <= Bounds(window, "PolicySaveBar").Top);
             Assert.True(Bounds(window, "DnsProbeHostsTextBox").Left < Bounds(window, "HttpsProbeHostsTextBox").Left);
         });
     }

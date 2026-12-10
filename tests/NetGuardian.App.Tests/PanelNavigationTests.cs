@@ -33,29 +33,24 @@ public sealed class PanelNavigationTests
             Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("OptimizationPanel")).Visibility);
             Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("ToolsPanel")).Visibility);
             Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("PageActionBar")).Visibility);
-            Assert.Equal("Optimization", ((System.Windows.Controls.TextBlock)window.FindName("PageTitleText")).Text);
+            Assert.Equal("Wi-Fi Optimization", ((System.Windows.Controls.TextBlock)window.FindName("PageTitleText")).Text);
         });
     }
 
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(960, 500, "en-US")]
-    public void 诊断导航和全部操作始终位于正文表面之外(double width, double height, string language)
+    public void 诊断标签保留在表面外且专属操作紧邻标签正文(double width, double height, string language)
     {
         DesktopFixture.Run(window =>
         {
             window.MinWidth = 960; window.MinHeight = 500;
             var localizer = new Localizer();
             localizer.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, localizer);
             var tabs = (System.Windows.Controls.TabControl)window.FindName("ToolsTabControl");
-            foreach (var (name, key) in new[] { ("ToolsCheckButton", "CheckNow"), ("ToolsScanButton", "Scan"), ("ToolsNetworkSettingsButton", "OpenNetworkSettings"), ("WebsiteRunButton", "Test"), ("IpInfoRefreshButton", "QueryPublicIpInfo"), ("ReportRunButton", "RunDiagnosticReport") })
-                ((System.Windows.Controls.Button)window.FindName(name)).Content = localizer.T(key);
-            foreach (var name in new[] { "Apple", "GitHub", "Google", "YouTube" })
-                ((System.Windows.Controls.Button)window.FindName($"Website{name}Button")).Content = name;
-            ((System.Windows.Controls.TextBlock)window.FindName("HighRiskText")).Text = localizer.T("HighRiskReserved");
-            foreach (var (tab, key) in new[] { ("QuickToolsTab", "QuickTools"), ("SpeedToolsTab", "SpeedTools"), ("WebsiteToolsTab", "WebsiteTools"), ("IpInfoToolsTab", "IpInfoTools"), ("ReportToolsTab", "ReportTools") })
-                ((System.Windows.Controls.TabItem)window.FindName(tab)).Header = localizer.T(key);
-            foreach (var tabName in new[] { "QualityToolsTab", "QuickToolsTab", "SpeedToolsTab", "WebsiteToolsTab", "IpInfoToolsTab", "ReportToolsTab" })
+            foreach (var (tabName, actionName) in new[] { ("QualityToolsTab", "QualityPageActions"), ("SpeedToolsTab", "SpeedPageActions"),
+                ("WebsiteToolsTab", "WebsitePageActions"), ("IpInfoToolsTab", "IpInfoPageActions") })
             {
                 tabs.SelectedItem = window.FindName(tabName);
                 PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
@@ -64,30 +59,27 @@ public sealed class PanelNavigationTests
                 session.Begin();
                 speed.Update(session, localizer, TimeSpan.FromSeconds(1));
                 DesktopFixture.Layout(window, width, height);
-                var surface = DesktopFixture.Descendants(tabs).OfType<System.Windows.Controls.Border>()
-                    .FirstOrDefault(element => element.Name == "ToolsContentSurface")
-                    ?? (System.Windows.Controls.Border)window.FindName("ToolsPanel");
+                var surface = DesktopFixture.Descendants(tabs).OfType<System.Windows.Controls.Border>().Single(e => e.Name == "ToolsContentSurface");
                 var surfaceBounds = surface.TransformToAncestor(window).TransformBounds(new Rect(surface.RenderSize));
                 foreach (var header in tabs.Items.Cast<System.Windows.Controls.TabItem>())
                 {
                     var bounds = header.TransformToAncestor(window).TransformBounds(new Rect(header.RenderSize));
-                    Assert.True(bounds.Height > 0 && bounds.Bottom <= surfaceBounds.Top,
-                        $"{tabName} 标签仍在正文表面内：{bounds}，表面={surfaceBounds}");
+                    Assert.True(bounds.Height > 0 && bounds.Bottom <= surfaceBounds.Top);
                 }
-                var bar = (FrameworkElement)window.FindName("PageActionBar");
+                var bar = (FrameworkElement)window.FindName(actionName);
                 Assert.True(bar.IsVisible && bar.ActualHeight > 0);
+                Assert.Contains(bar, DesktopFixture.Descendants(surface));
+                Assert.False(((FrameworkElement)window.FindName("PageActionBar")).IsVisible);
                 if (tabName == "SpeedToolsTab")
                     foreach (var name in new[] { "RunButton", "CancelButton", "CopyButton" })
                         Assert.Contains((DependencyObject)speed.FindName(name), DesktopFixture.Descendants(bar));
                 foreach (var button in DesktopFixture.Descendants(bar).OfType<System.Windows.Controls.Button>().Where(button => button.IsVisible))
                 {
                     var bounds = button.TransformToAncestor(window).TransformBounds(new Rect(button.RenderSize));
-                    Assert.True(bounds.Top >= 0 && bounds.Bottom <= surfaceBounds.Top && bounds.Right <= width,
-                        $"{tabName} 操作不在表面外或被裁切：{button.Name} {bounds}");
+                    Assert.True(bounds.Top >= surfaceBounds.Top && bounds.Bottom <= surfaceBounds.Bottom && bounds.Right <= width,
+                        $"{tabName}/{button.Name} 超出正文命令栏：{bounds}");
                 }
-                Assert.DoesNotContain(DesktopFixture.Descendants(surface).OfType<System.Windows.Controls.Button>(),
-                    button => button.IsVisible && button.Name is "RunButton" or "CancelButton" or "CopyButton");
-                DesktopFixture.Save(window, $"tools-outside-{tabName}-{width}-{language}.png");
+                DesktopFixture.Save(window, $"tools-inline-{tabName}-{width}-{language}.png");
             }
         });
     }
@@ -212,8 +204,8 @@ public sealed class PanelNavigationTests
             Assert.IsAssignableFrom<ISelectionProvider>(selection.SelectionContainer.GetPatternProvider(10001));
             Assert.Throws<InvalidOperationException>(selection.RemoveFromSelection);
             var actualItems = peer.GetChildren()!.Where(child => child.GetPattern(PatternInterface.SelectionItem) is ISelectionItemProvider).ToArray();
-            Assert.Equal(7, actualItems.Length);
-            Assert.Equal(7, actualItems.Select(child => child.GetName()).Distinct().Count());
+            Assert.Equal(8, actualItems.Length);
+            Assert.Equal(8, actualItems.Select(child => child.GetName()).Distinct().Count());
         });
     }
 
@@ -229,7 +221,7 @@ public sealed class PanelNavigationTests
             var localizer = new Localizer();
             localizer.SetLanguage(language);
             var items = navigation.MenuItems.Cast<object>().Concat(navigation.FooterMenuItems.Cast<object>()).OfType<PanelNavigationItem>().ToArray();
-            Assert.Equal(7, items.Length);
+            Assert.Equal(8, items.Length);
             var changes = 0;
             navigation.SelectionChanged += (_, _) => changes++;
             navigation.SelectionChanged += (_, _) => PanelNavigationPresenter.Show(window, (navigation.SelectedItem as NavigationViewItem)?.Tag?.ToString(), localizer);
@@ -239,12 +231,12 @@ public sealed class PanelNavigationTests
                 ((System.Windows.Controls.ContentControl)window.FindName(name)).Content = localizer.T(key);
             var actionMap = new[]
             {
-                ("StatusPanel", (string?)null), ("IncidentPanel", (string?)null), ("WifiPanel", "WifiPageActions"),
-                ("ToolsPanel", "QualityPageActions"), ("OptimizationPanel", (string?)null), ("ConfigurationWorkspace", "NetworkPageActions"),
-                ("PolicyPanel", "PolicyPageActions"), ("LogPanel", "LogPageActions"),
+                ("StatusPanel", (string?)null), ("WifiPanel", "WifiPageActions"),
+                ("ToolsPanel", (string?)null), ("OptimizationPanel", (string?)null), ("ConfigurationWorkspace", "NetworkPageActions"),
+                ("PolicyPanel", (string?)null), ("ReportsWorkspace", (string?)null),
                 ("SettingsPanel", (string?)null)
             };
-            foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("OptimizationNavButton", "OptimizationWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings") })
+            foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("OptimizationNavButton", "OptimizationWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("ReportsNavButton", "ReportsWorkspace"), ("SettingsNavButton", "Settings") })
             {
                 var item = (PanelNavigationItem)window.FindName(name);
                 item.Content = localizer.T(key);
@@ -264,7 +256,7 @@ public sealed class PanelNavigationTests
                 Assert.Equal(localizer.T(key), ((System.Windows.Controls.TextBlock)window.FindName("PageTitleText")).Text);
                 Assert.True(navigation.SelectPanel((string)item.Tag));
             }
-            Assert.Equal(7, changes);
+            Assert.Equal(8, changes);
             Assert.False(navigation.SelectPanel("Unknown"));
             var disabled = items[0];
             disabled.IsEnabled = false;
@@ -272,7 +264,7 @@ public sealed class PanelNavigationTests
             var disabledPeer = UIElementAutomationPeer.CreatePeerForElement(disabled)!;
             var disabledSelection = (ISelectionItemProvider)disabledPeer.GetPattern(PatternInterface.SelectionItem);
             Assert.Throws<System.Windows.Automation.ElementNotEnabledException>(disabledSelection.Select);
-            Assert.Equal(7, changes);
+            Assert.Equal(8, changes);
             DesktopFixture.Layout(window, 1040, 660);
             navigation.IsPaneOpen = expanded;
             window.UpdateLayout();
@@ -319,61 +311,58 @@ public sealed class PanelNavigationTests
     }
 
     [Fact]
-    public void 诊断标签切换同步标题下操作组()
+    public void 诊断和报告切换时仅当前标签显示专属操作()
     {
         DesktopFixture.Run(window =>
         {
             var localizer = new Localizer();
-            DesktopFixture.ShowPage(window, "ToolsPanel");
             var tabs = (System.Windows.Controls.TabControl)window.FindName("ToolsTabControl");
-            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("QualityPageActions")).Visibility);
-            tabs.SelectedItem = window.FindName("WebsiteToolsTab");
-            PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("WebsitePageActions")).Visibility);
-            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("ToolsPageActions")).Visibility);
-            tabs.SelectedItem = window.FindName("IpInfoToolsTab");
-            PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("IpInfoPageActions")).Visibility);
-            tabs.SelectedItem = window.FindName("ReportToolsTab");
-            PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("ReportPageActions")).Visibility);
-            PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-            Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("ReportPageActions")).Visibility);
+            foreach (var (tab, actions) in new[] { ("QualityToolsTab", "QualityPageActions"), ("WebsiteToolsTab", "WebsitePageActions"), ("IpInfoToolsTab", "IpInfoPageActions") })
+            {
+                tabs.SelectedItem = window.FindName(tab);
+                PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
+                window.UpdateLayout();
+                Assert.True(((FrameworkElement)window.FindName(actions)).IsVisible);
+                Assert.False(((FrameworkElement)window.FindName("ReportPageActions")).IsVisible);
+                Assert.Null(window.FindName("ToolsPageActions"));
+            }
+            PanelNavigationPresenter.Show(window, "ReportToolsTab", localizer);
+            window.UpdateLayout();
+            Assert.True(((FrameworkElement)window.FindName("ReportPageActions")).IsVisible);
+            Assert.False(((FrameworkElement)window.FindName("IpInfoPageActions")).IsVisible);
+            PanelNavigationPresenter.Show(window, "ReportsWorkspace", localizer);
+            window.UpdateLayout();
+            Assert.True(((FrameworkElement)window.FindName("ReportPageActions")).IsVisible);
         });
     }
 
     [Theory]
     [InlineData("WebsiteToolsTab", "WebsitePageActions")]
     [InlineData("IpInfoToolsTab", "IpInfoPageActions")]
-    [InlineData("ReportToolsTab", "ReportPageActions")]
-    public void 离开诊断子标签后其他页面不残留诊断操作组(string tabName, string actionName)
+    [InlineData("DiagnosticReportTab", "ReportPageActions")]
+    public void 离开诊断或报告后页首不残留子标签命令(string tabName, string actionName)
     {
         DesktopFixture.Run(window =>
         {
             var localizer = new Localizer();
-            var tabs = (System.Windows.Controls.TabControl)window.FindName("ToolsTabControl");
+            var report = tabName == "DiagnosticReportTab";
+            var tabs = (System.Windows.Controls.TabControl)window.FindName(report ? "ReportsTabs" : "ToolsTabControl");
             var actionBar = (System.Windows.Controls.Panel)window.FindName("PageActionBar");
-            foreach (var (page, expectedAction) in new[]
+            foreach (var (page, expectedAction) in new[] { ("StatusPanel", (string?)null), ("IncidentPanel", (string?)null),
+                ("WifiPanel", "WifiPageActions"), ("QualityPanel", (string?)null), ("DnsPanel", "DnsPageActions"),
+                ("NetworkPanel", "NetworkPageActions"), ("PolicyPanel", (string?)null), ("LogPanel", (string?)null), ("SettingsPanel", (string?)null) })
             {
-                ("StatusPanel", (string?)null), ("IncidentPanel", (string?)null), ("WifiPanel", "WifiPageActions"),
-                ("QualityPanel", "QualityPageActions"), ("DnsPanel", "DnsPageActions"),
-                ("NetworkPanel", "NetworkPageActions"), ("PolicyPanel", "PolicyPageActions"),
-                ("LogPanel", "LogPageActions"), ("SettingsPanel", (string?)null)
-            })
-            {
-                PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
+                PanelNavigationPresenter.Show(window, report ? "ReportsWorkspace" : "ToolsPanel", localizer);
                 tabs.SelectedItem = window.FindName(tabName);
-                PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-                Assert.Equal(Visibility.Visible, ((UIElement)window.FindName(actionName)).Visibility);
-
+                window.UpdateLayout();
+                Assert.True(((FrameworkElement)window.FindName(actionName)).IsVisible);
                 PanelNavigationPresenter.Show(window, page, localizer);
+                window.UpdateLayout();
                 foreach (FrameworkElement action in actionBar.Children)
                     Assert.Equal(action.Name == expectedAction ? Visibility.Visible : Visibility.Collapsed, action.Visibility);
                 Assert.Equal(expectedAction is null ? Visibility.Collapsed : Visibility.Visible, actionBar.Visibility);
+                Assert.False(((FrameworkElement)window.FindName(actionName)).IsVisible);
             }
-            tabs.SelectedItem = window.FindName(tabName);
-            PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
-            Assert.Equal(Visibility.Visible, ((UIElement)window.FindName(actionName)).Visibility);
         });
     }
 

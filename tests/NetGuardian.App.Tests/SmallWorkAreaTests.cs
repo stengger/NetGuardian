@@ -244,7 +244,7 @@ public sealed class SmallWorkAreaTests
             }
             DesktopFixture.ShowPage(window, "StatusPanel");
             DesktopFixture.Layout(window, 960, 500);
-            foreach (var name in new[] { "CheckNowButton", "StartMonitorButton", "StopButton" }) 检查可达(name);
+            foreach (var name in new[] { "CheckNowButton", "MonitorToggleButton" }) 检查可达(name);
             DesktopFixture.ShowPage(window, page);
             DesktopFixture.Layout(window, 960, 500);
             Assert.False(((FrameworkElement)window.FindName("HomeMonitorActions")).IsVisible);

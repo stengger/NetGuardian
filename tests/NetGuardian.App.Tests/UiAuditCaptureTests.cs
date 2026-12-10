@@ -43,7 +43,6 @@ public sealed class UiAuditCaptureTests
             foreach (var name in new[] { "HealthStateText", "HealthStateIcon" })
                 AppThemePolicy.BindBrush((TextBlock)window.FindName(name), TextBlock.ForegroundProperty, "StatusHealthyBrush");
             ((System.Windows.Shapes.Ellipse)window.FindName("StatusDot")).SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusHealthyBrush");
-            ((DataGrid)window.FindName("ProbeGrid")).ItemsSource = new[] { new { Name = "网关 Ping", ResultText = "通过", LatencyText = "2 ms", Detail = "网关可达" } };
             ((ListBox)window.FindName("RecentEventsList")).ItemsSource = new[] { new { TimeText = "09:41", Summary = "连接正常，后台守护继续监控。" } };
             ((TextBlock)window.FindName("RecentEventsEmptyText")).Visibility = Visibility.Collapsed;
             DesktopFixture.Layout(window, 1180, 760);
@@ -162,21 +161,21 @@ public sealed class UiAuditCaptureTests
             ((Panel)window.Content).Background = (Brush)window.FindResource("ApplicationBackgroundBrush");
             PopulateLabels(window);
             Populate(window, count);
-            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "LogPanel", "SettingsPanel" })
+            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "ReportsWorkspace", "LogPanel", "DiagnosticReportTab", "SettingsPanel" })
             {
                 DesktopFixture.ShowPage(window, page);
                 DesktopFixture.Layout(window, width, height);
                 foreach (var scale in new[] { 1d, 1.25d, 1.5d })
                     Save(window, directory, $"{page}-{theme}-{width}x{height}-n{count}-{scale * 100:0}.png", scale);
-                if (page == "ToolsPanel" && count == 3)
+                if (page is "ToolsPanel" or "ReportsWorkspace" && count == 3)
                 {
-                    var tabs = (TabControl)window.FindName("ToolsTabControl");
+                    var tabs = (TabControl)window.FindName(page == "ReportsWorkspace" ? "ReportsTabs" : "ToolsTabControl");
                     for (var i = 1; i < tabs.Items.Count; i++)
                     {
                         tabs.SelectedIndex = i;
                         DesktopFixture.ShowPage(window, page);
                         DesktopFixture.Layout(window, width, height);
-                        Save(window, directory, $"ToolsTab{i}-{theme}-{width}x{height}.png", 1);
+                        Save(window, directory, $"{page}-Tab{i}-{theme}-{width}x{height}.png", 1);
                     }
                     tabs.SelectedIndex = 0;
                 }

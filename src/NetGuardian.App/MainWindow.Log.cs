@@ -51,27 +51,12 @@ public partial class MainWindow
         RefreshObservabilitySummary();
     }
 
-    private string? _incidentParent;
-    private FrameworkElement? _incidentOrigin;
-
-    private void CloseIncidents_Click(object sender, RoutedEventArgs e)
-    {
-        var parent = _incidentParent ?? "StatusPanel";
-        _incidentParent = null;
-        ShowPanelByTag(parent);
-        _incidentOrigin?.Focus();
-        _incidentOrigin = null;
-    }
-
     private void OpenIncidents_Click(object sender, RoutedEventArgs e)
     {
         var id = IncidentPresentation.LinkedIncident((sender as FrameworkElement)?.DataContext as UiLogEntry);
-        _logParent = null;
-        _incidentParent = PolicyPanel.IsVisible ? "PolicyPanel" : "StatusPanel";
-        _incidentOrigin = sender as FrameworkElement;
         ShowPanelByTag("IncidentPanel");
         _incidentView?.ShowIncidents(IncidentHistory, id ?? IncidentHistory.FirstOrDefault()?.Id);
-        IncidentBackButton.Focus();
+        IncidentsReportTab.Focus();
     }
 
     private void InitializePersistedLogs()
@@ -141,7 +126,7 @@ public partial class MainWindow
             LogScopeText.Text += Environment.NewLine + string.Format(_localizer.T("LogHistoryReadFailed"), _logReadError);
     }
 
-    private string? _logParent;
+    private bool _recoveryLogScope;
 
     private void OpenIncidentAllLogs_Click(object sender, RoutedEventArgs e) => OpenEventLog_Click(IncidentRawLogButton, e);
 
@@ -152,11 +137,11 @@ public partial class MainWindow
             OpenIncidents_Click(sender, e);
             return;
         }
-        _logParent = sender == IncidentRawLogButton ? "IncidentPanel" : PolicyPanel.IsVisible ? "PolicyPanel" : "StatusPanel";
-        var recovery = _logParent == "PolicyPanel";
+        _recoveryLogScope = PolicyPanel.IsVisible;
+        var recovery = _recoveryLogScope;
         var entry = (sender as FrameworkElement)?.DataContext as UiLogEntry;
         EventLogPresentation.ResetFilters(this, recovery);
-        if (_logParent == "IncidentPanel") LogLevelComboBox.SelectedItem = LogLevelComboBox.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, "all"));
+        if (sender == IncidentRawLogButton) LogLevelComboBox.SelectedItem = LogLevelComboBox.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, "all"));
         LogGrid.SelectedItem = null;
         LogDetailsExpander.IsExpanded = false;
         ShowPanelByTag("LogPanel");
@@ -167,30 +152,7 @@ public partial class MainWindow
             LogDetailsExpander.IsExpanded = true;
             LogGrid.ScrollIntoView(entry);
         }
-        LogBackButton.Focus();
-    }
-
-    private void RenderLogContext()
-    {
-        var recovery = _logParent == "PolicyPanel";
-        PageTitleText.Text = _localizer.T(recovery ? "RecoveryHistory" : "Log");
-        LogBackButton.Content = _logParent == "IncidentPanel" ? (IncidentEnglish ? "Back to incidents" : "返回故障记录")
-            : _localizer.T(recovery ? "BackToRecovery" : "BackToHome");
-        UpdateLogViewInfo();
-    }
-
-    private void CloseEventLog_Click(object sender, RoutedEventArgs e)
-    {
-        var parent = _logParent ?? "StatusPanel";
-        _logParent = null;
-        ShowPanelByTag(parent);
-        (parent == "IncidentPanel" ? IncidentRawLogButton : parent == "PolicyPanel" ? RecoveryLogsButton : HomeLogsButton).Focus();
-    }
-
-    private void ParentWorkspace_Click(object sender, RoutedEventArgs e)
-    {
-        if (_logParent != null) CloseEventLog_Click(sender, e);
-        if (_incidentParent != null) CloseIncidents_Click(sender, e);
+        LogsReportTab.Focus();
     }
 
     private void RebuildRecentEvents()
@@ -246,8 +208,8 @@ public partial class MainWindow
 
     private void LogResetFilter_Click(object sender, RoutedEventArgs e)
     {
-        EventLogPresentation.ResetFilters(this, _logParent == "PolicyPanel");
-        if (_logParent != "PolicyPanel") LogLevelComboBox.SelectedItem = LogLevelComboBox.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, "all"));
+        EventLogPresentation.ResetFilters(this, _recoveryLogScope);
+        if (!_recoveryLogScope) LogLevelComboBox.SelectedItem = LogLevelComboBox.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, "all"));
     }
 
     private void LogFollow_Changed(object sender, RoutedEventArgs e)
@@ -261,7 +223,7 @@ public partial class MainWindow
     {
         if (_logView is null) return;
         var count = _logView.Cast<object>().Count();
-        var recovery = _logParent == "PolicyPanel";
+        var recovery = _recoveryLogScope;
         var total = recovery ? _eventLogStore.Entries.Count(entry => entry.IsRecoveryEvent) : _eventLogStore.Entries.Count;
         LogResetFilterButton.Content = _localizer.T(recovery ? "UiResetFilters" : "LogShowAll");
         LogCountText.Text = string.Format(_localizer.T("LogVisibleCount"), count, total);

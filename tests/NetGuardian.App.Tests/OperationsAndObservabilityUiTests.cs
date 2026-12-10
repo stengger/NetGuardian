@@ -48,19 +48,19 @@ public sealed class OperationsAndObservabilityUiTests
     }
 
     [Fact]
-    public void SettingsPanel_PlacesOperationsSupportCardAfterUpdateCard_AndDialogSaves()
+    public void 守护页配置远程告警且报告页导出诊断包并保留弹窗保存逻辑()
     {
         DesktopFixture.Run(window =>
         {
-            DesktopFixture.ShowPage(window, "SettingsPanel");
+            DesktopFixture.ShowPage(window, "PolicyPanel");
             DesktopFixture.Layout(window, 1178, 758);
-
-            var updateCard = (FrameworkElement)window.FindName("UpdateCard");
-            var supportCard = (FrameworkElement)window.FindName("OperationsSupportCard");
-            var updateBounds = updateCard.TransformToAncestor(window).TransformBounds(new Rect(updateCard.RenderSize));
-            var supportBounds = supportCard.TransformToAncestor(window).TransformBounds(new Rect(supportCard.RenderSize));
-            Assert.True(supportBounds.Top >= updateBounds.Bottom,
-                $"OperationsSupportCard 必须在 UpdateCard 之后：Update={updateBounds}, Support={supportBounds}");
+            var supportCard = (FrameworkElement)window.FindName("RemoteAlertsCard");
+            Assert.True(supportCard.IsVisible);
+            Assert.Contains((DependencyObject)window.FindName("ConfigureAlertsButton"), DesktopFixture.Descendants(supportCard));
+            DesktopFixture.ShowPage(window, "ReportToolsTab");
+            window.UpdateLayout();
+            Assert.True(((FrameworkElement)window.FindName("ExportDiagnosticBundleButton")).IsVisible);
+            Assert.False(supportCard.IsVisible);
 
             var localizer = new Localizer();
             var svc = new AlertNotificationService(System.IO.Path.GetTempPath());

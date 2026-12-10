@@ -10,29 +10,40 @@ internal static class PanelNavigationPresenter
 {
     private static readonly (string Name, string Title, string? Subtitle)[] Pages =
     [
-        ("StatusPanel", "Status", "HomeWorkspaceHint"), ("IncidentPanel", "Incidents", null), ("WifiPanel", "Wifi", null),
+        ("StatusPanel", "Status", "HomeWorkspaceHint"), ("WifiPanel", "Wifi", null),
         ("ToolsPanel", "DiagnosticsWorkspace", "DiagnosticsWorkspaceHint"),
         ("OptimizationPanel", "OptimizationWorkspace", "OptimizationWorkspaceHint"),
         ("ConfigurationWorkspace", "ConfigurationWorkspace", "ConfigurationWorkspaceHint"),
         ("PolicyPanel", "RecoveryWorkspace", "RecoveryWorkspaceHint"),
-        ("LogPanel", "Log", null), ("SettingsPanel", "Settings", null)
+        ("ReportsWorkspace", "ReportsWorkspace", null), ("SettingsPanel", "Settings", null)
     ];
 
     private static readonly IReadOnlyDictionary<string, string> Actions = new Dictionary<string, string>
     {
-        ["WifiPanel"] = "WifiPageActions", ["PolicyPanel"] = "PolicyPageActions", ["LogPanel"] = "LogPageActions",
-        ["AdapterConfigTab"] = "NetworkPageActions", ["DnsConfigTab"] = "DnsPageActions",
-        ["QualityToolsTab"] = "QualityPageActions", ["QuickToolsTab"] = "ToolsPageActions",
-        ["SpeedToolsTab"] = "SpeedPageActions", ["WebsiteToolsTab"] = "WebsitePageActions",
-        ["IpInfoToolsTab"] = "IpInfoPageActions", ["ReportToolsTab"] = "ReportPageActions"
+        ["WifiPanel"] = "WifiPageActions",
+        ["AdapterConfigTab"] = "NetworkPageActions", ["DnsConfigTab"] = "DnsPageActions"
     };
 
     public static void Show(Window window, string? tag, Localizer localizer)
     {
         var tools = (TabControl)window.FindName("ToolsTabControl");
         var config = (TabControl)window.FindName("ConfigurationTabs");
+        var reports = (TabControl)window.FindName("ReportsTabs");
+        string? reportTab = null;
         switch (tag)
         {
+            case "IncidentPanel": case "IncidentsReportTab":
+                reportTab = "IncidentsReportTab";
+                tag = "ReportsWorkspace";
+                break;
+            case "LogPanel": case "LogsReportTab":
+                reportTab = "LogsReportTab";
+                tag = "ReportsWorkspace";
+                break;
+            case "ReportToolsTab": case "DiagnosticReportTab":
+                reportTab = "DiagnosticReportTab";
+                tag = "ReportsWorkspace";
+                break;
             case "QualityPanel":
                 tools.SelectedItem = window.FindName("QualityToolsTab");
                 tag = "ToolsPanel";
@@ -44,6 +55,9 @@ internal static class PanelNavigationPresenter
         }
         var target = Pages.FirstOrDefault(page => page.Name == tag);
         if (target.Name is null) target = Pages[0];
+        // 先同步一级导航，再定位旧入口对应的标签，避免导航事件覆盖深层链接。
+        ((PanelNavigationView)window.FindName("RootNavigation")).SelectPanel(target.Name);
+        if (reportTab is not null) reports.SelectedItem = window.FindName(reportTab);
         foreach (var page in Pages)
             ((UIElement)window.FindName(page.Name)).Visibility = page.Name == target.Name ? Visibility.Visible : Visibility.Collapsed;
 
@@ -57,7 +71,7 @@ internal static class PanelNavigationPresenter
         foreach (var action in Actions.Values)
             ((UIElement)window.FindName(action)).Visibility = action == selectedAction ? Visibility.Visible : Visibility.Collapsed;
         var bar = (FrameworkElement)window.FindName("PageActionBar");
-        var inline = selectedAction is "NetworkPageActions" or "DnsPageActions" or "PolicyPageActions" or "LogPageActions";
+        var inline = selectedAction is "NetworkPageActions" or "DnsPageActions";
         Grid.SetRow(bar, inline ? 0 : 1);
         Grid.SetColumn(bar, inline ? 1 : 0);
         Grid.SetColumnSpan(bar, inline ? 1 : 2);

@@ -7,6 +7,14 @@ namespace NetGuardian.App.Presentation;
 internal sealed record MonitorStatusPresentation(string ActivityText, string OwnerText, string Hint, string BrushKey,
     bool CanStart, bool CanStop, bool HasBackground, bool CanCheck)
 {
+    public void ApplyToggle(System.Windows.Controls.Button button, bool monitoring, Localizer localizer)
+    {
+        button.Content = localizer.T(monitoring ? "StopMonitor" : "StartMonitor");
+        button.IsEnabled = monitoring ? CanStop : CanStart;
+        button.ToolTip = Hint;
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(button, true);
+    }
+
     public static MonitorStatusPresentation Create(bool monitoring, bool checking, GuardianStatus? background, DateTimeOffset now,
         Localizer localizer, bool manualOperation = false)
     {

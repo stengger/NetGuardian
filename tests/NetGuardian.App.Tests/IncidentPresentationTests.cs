@@ -61,7 +61,6 @@ public sealed class IncidentPresentationTests
             var view = new IncidentTimelineView();
             ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
             DesktopFixture.ShowPage(window, "IncidentPanel");
-            ((Button)window.FindName("IncidentBackButton")).Content = english ? "Back to home" : "返回首页";
             view.SetLanguage(english);
             view.ShowIncidents([incident]);
             DesktopFixture.Layout(window, 1040, 660);
@@ -91,7 +90,6 @@ public sealed class IncidentPresentationTests
             });
             var view = new IncidentTimelineView();
             ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
-            ((Button)window.FindName("IncidentBackButton")).Content = "返回首页";
             DesktopFixture.ShowPage(window, "IncidentPanel");
             var original = Incident("第一条", "", IncidentOutcome.CauseUnknown);
             var legacy = original with { IsLegacy = true, OriginalNetwork = null,
@@ -120,7 +118,7 @@ public sealed class IncidentPresentationTests
             Assert.Same(window.FindResource("RowSelectedBrush"), ((Border)((ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1)).Template
                 .FindName("IncidentRowSurface", (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1))).Background);
             list.SelectedIndex = 0;
-            ((Button)window.FindName("IncidentBackButton")).Focus();
+            ((TabItem)window.FindName("IncidentsReportTab")).Focus();
             DesktopFixture.Layout(window, 1040, 660);
             var unselected = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1);
             var unselectedSurface = (Border)unselected.Template.FindName("IncidentRowSurface", unselected);
