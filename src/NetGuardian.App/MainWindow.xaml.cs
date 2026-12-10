@@ -143,6 +143,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _isFirstRun = !File.Exists(_store.Path);
         _settings = _store.Load();
         _localizer.SetLanguage(_settings.Language);
+        HomeViewPresentation.Initialize(this, _settings, _localizer, SaveSettings);
 
         var dataDirectory = Path.GetDirectoryName(_store.Path)!;
         InitializeOperationsServices(dataDirectory);
@@ -2241,6 +2242,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             HealthStateText.Text = _localizer.T("NotChecked");
         }
 
+        ApplyHomeViewLanguage();
         ApplyTooltips();
         ApplyOperationsLanguage();
         if (_reportSelection.Report is { } currentReport) ApplyReport(currentReport, _reportSelection.Origin, forceRefresh: true);
@@ -2331,7 +2333,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         System.Windows.Automation.AutomationProperties.SetName(StatusDot, presentation.ActivityText);
         AppThemePolicy.BindBrush(StatusDot, System.Windows.Shapes.Shape.FillProperty, presentation.BrushKey);
         HeaderStateText.ToolTip = presentation.Hint;
-        CheckNowButton.ToolTip = presentation.CanCheck ? _localizer.T("CheckNowTip") : presentation.Hint;
+        CheckNowButton.ToolTip = presentation.CanCheck
+            ? string.Format(_localizer.T("ShortcutCheck"), _localizer.T("CheckNowTip")) : presentation.Hint;
         presentation.ApplyToggle(MonitorToggleButton, _engine.IsMonitoring, _localizer);
         CheckNowButton.IsEnabled = presentation.CanCheck;
         CheckNowButton.Content = _localizer.T(_isImmediateCheckRunning ? "Checking" : "CheckNow");

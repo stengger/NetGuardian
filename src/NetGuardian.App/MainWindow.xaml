@@ -19,9 +19,10 @@
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="Mica"
         Closing="Window_Closing"
-        StateChanged="Window_StateChanged">
+        StateChanged="Window_StateChanged"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <ui:FluentWindow.Resources>
-        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Common.xaml" /></ResourceDictionary.MergedDictionaries></ResourceDictionary>
+        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Common.xaml" /></ResourceDictionary.MergedDictionaries><presentation:NonEmptyContentVisibilityConverter x:Key="NonEmptyContentVisibilityConverter" /></ResourceDictionary>
     </ui:FluentWindow.Resources>
 
     <Grid Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining">
@@ -54,7 +55,7 @@
                             </Border>
                             <StackPanel x:Name="SidebarBrandText" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="NetGuardian" FontWeight="SemiBold" FontFamily="{DynamicResource AppDisplayFontFamily}" />
-                                <TextBlock Text="网络连接守护" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SidebarBrandSubtitle" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Grid>
                     </presentation:PanelNavigationView.PaneHeader>
@@ -192,7 +193,7 @@
                         </Style.Triggers>
                     </Style>
                 </StackPanel.Style>
-                <ScrollViewer x:Name="WifiPageActions" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" Focusable="False" AutomationProperties.Name="Wi-Fi 操作">
+                <ScrollViewer x:Name="WifiPageActions" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" Focusable="False">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <WrapPanel>
@@ -204,14 +205,14 @@
                             <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="{DynamicResource StrokeInlineDivider}" Padding="{DynamicResource SpacingActionDivider}">
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="AddSelectedButton" Click="AddSelected_Click" Style="{StaticResource ToolbarButtonStyle}" />
-                                    <Button x:Name="WifiMoreButton" Content="更多" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" Tag="{Binding ElementName=WifiMoreSources}">
+                                    <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" Tag="{Binding ElementName=WifiMoreSources}">
                                         <Button.ContextMenu><ContextMenu>
                                             <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="SetPassword_Click" />
                                             <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ImportPassword_Click" />
                                             <MenuItem Header="{Binding PlacementTarget.Tag.Children[2].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[2].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="AddManual_Click" />
                                             <MenuItem Header="{Binding PlacementTarget.Tag.Children[3].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[3].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ConfigurePortalAuth_Click" />
                                             <Separator />
-                                            <MenuItem x:Name="ShowAllWifiProfilesMenuItem" Header="查看全部恢复配置" IsCheckable="True" Click="ShowAllWifiProfiles_Click" />
+                                            <MenuItem x:Name="ShowAllWifiProfilesMenuItem" IsCheckable="True" Click="ShowAllWifiProfiles_Click" />
                                         </ContextMenu></Button.ContextMenu>
                                     </Button>
                                     <Button x:Name="WifiSelectionInfoButton" Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" ToolTip="{Binding Text, ElementName=CurrentWifiSelectionText}" AutomationProperties.Name="{Binding Text, ElementName=CurrentWifiSelectionText}" />
@@ -232,12 +233,12 @@
                     </Grid>
                 </ScrollViewer>
 
-                <WrapPanel x:Name="DnsPageActions" Visibility="Collapsed" AutomationProperties.Name="DNS 操作">
+                <WrapPanel x:Name="DnsPageActions" Visibility="Collapsed">
                     <Button x:Name="DnsRefreshButton" Click="DnsRefresh_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                     <Button x:Name="DnsFlushButton" Click="ToolsFlushDns_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                     <Button x:Name="DnsApplyButton" Style="{StaticResource PrimaryButtonStyle}" Click="DnsApply_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                 </WrapPanel>
-                <WrapPanel x:Name="NetworkPageActions" Visibility="Collapsed" AutomationProperties.Name="网络适配器操作">
+                <WrapPanel x:Name="NetworkPageActions" Visibility="Collapsed">
                     <Button x:Name="AdapterRefreshButton" Click="AdapterRefresh_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                     <Button x:Name="AdapterSettingsButton" Click="ToolsNetworkSettings_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                     <Button x:Name="AdapterRenewDhcpButton" Click="ToolsRenewDhcp_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
@@ -269,7 +270,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition/>
                                 </Grid.RowDefinitions>
-                                <Button x:Name="IncidentRawLogButton" Content="全部日志" Click="OpenEventLog_Click" HorizontalAlignment="Right" Margin="{DynamicResource SpacingFieldGap}" />
+                                <Button x:Name="IncidentRawLogButton" Click="OpenEventLog_Click" HorizontalAlignment="Right" Margin="{DynamicResource SpacingFieldGap}" />
                                 <ContentControl Grid.Row="1" x:Name="IncidentViewHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                             </Grid>
                         </TabItem>
@@ -434,6 +435,15 @@
                 </Grid>
 <ScrollViewer x:Name="StatusPanel" presentation:ScrollWheelChaining.IsEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingInlineGap}">
  <StackPanel>
+  <WrapPanel x:Name="HomeViewSwitcher" Margin="0,0,0,12">
+   <Border Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" Padding="3">
+    <StackPanel Orientation="Horizontal">
+     <Button x:Name="HomeViewStandardButton" Tag="standard" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
+     <Button x:Name="HomeViewMinimalButton" Tag="minimal" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
+    </StackPanel>
+   </Border>
+  </WrapPanel>
+  <StackPanel x:Name="StatusStandardView">
   <Border Style="{DynamicResource StatusHeroCardStyle}" BorderBrush="{Binding Foreground, ElementName=HealthStateIcon}" Margin="{DynamicResource SpacingGroupGap}">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="5*" /><ColumnDefinition Width="2*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
@@ -469,7 +479,7 @@
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="DesktopSignal24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeGatewayLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
-              <TextBlock x:Name="HomeGatewayValue" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
+              <TextBlock x:Name="HomeGatewayValue" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
               <TextBlock x:Name="HomeGatewaySamples" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
       </Button>
@@ -478,7 +488,7 @@
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Globe24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeDnsLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
-              <TextBlock x:Name="HomeDnsValue" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
+              <TextBlock x:Name="HomeDnsValue" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
               <TextBlock x:Name="HomeDnsSamples" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
       </Button>
@@ -487,12 +497,12 @@
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Shield24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeHttpsLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
-              <TextBlock x:Name="HomeHttpsValue" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
+              <TextBlock x:Name="HomeHttpsValue" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingMetricValue}" />
               <TextBlock x:Name="HomeHttpsSamples" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
       </Button>
   </presentation:DashboardMetricGrid>
-   <Button x:Name="HomeIncidentButton" HorizontalContentAlignment="Left" Style="{StaticResource MetricLinkStyle}" Click="OpenIncidents_Click" Margin="{DynamicResource SpacingGroupGap}" />
+   <Button x:Name="HomeIncidentButton" Visibility="{Binding Content, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" HorizontalContentAlignment="Left" Style="{StaticResource MetricLinkStyle}" Click="OpenIncidents_Click" Margin="{DynamicResource SpacingGroupGap}" />
   <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}"><TextBlock x:Name="WeeklyPeriodText" Style="{DynamicResource SectionTitleStyle}"/><TextBlock x:Name="WeeklySummaryText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
@@ -518,6 +528,72 @@
     </ListBox>
    </StackPanel></Border>
   </Grid>
+  </StackPanel>
+  <StackPanel x:Name="StatusMinimalView" Visibility="Collapsed">
+   <Grid Margin="12,20,12,32">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="152"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid x:Name="MinimalHealthRing" Width="136" Height="136" VerticalAlignment="Center" AutomationProperties.Name="{Binding Text, ElementName=MinimalRingLabel}">
+     <Ellipse Width="108" Height="108" Stroke="{DynamicResource CardStrokeColorDefaultBrush}" StrokeThickness="9" />
+     <Path x:Name="MinimalGatewayArc" Data="M 72.7,14.2 A 54,54 0 0 1 115.7,93.4" Stroke="{DynamicResource TextFillColorSecondaryBrush}" StrokeThickness="9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="{Binding Text, ElementName=HomeGatewayLabel}" />
+     <Path x:Name="MinimalDnsArc" Data="M 112.2,99 A 54,54 0 0 1 20.3,93.4" Stroke="{DynamicResource TextFillColorSecondaryBrush}" StrokeThickness="9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="{Binding Text, ElementName=HomeDnsLabel}" />
+     <Path x:Name="MinimalHttpsArc" Data="M 16.2,83.9 A 54,54 0 0 1 58.6,14.8" Stroke="{DynamicResource TextFillColorSecondaryBrush}" StrokeThickness="9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="{Binding Text, ElementName=HomeHttpsLabel}" />
+     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+      <ui:SymbolIcon x:Name="MinimalHealthIcon" Symbol="{Binding Symbol, ElementName=HealthStateIcon}" Foreground="{Binding Foreground, ElementName=HealthStateIcon}" FontSize="32" HorizontalAlignment="Center" AutomationProperties.Name="{Binding Text, ElementName=HealthStateText}" />
+      <TextBlock x:Name="MinimalRingLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextAlignment="Center" Margin="0,6,0,0" />
+     </StackPanel>
+    </Grid>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0">
+     <TextBlock x:Name="MinimalHealthText" Text="{Binding Text, ElementName=HealthStateText}" FontFamily="{DynamicResource AppDisplayFontFamily}" FontSize="{DynamicResource FontDisplay}" FontWeight="SemiBold" TextWrapping="Wrap" />
+     <TextBlock Text="{Binding Text, ElementName=SummaryText}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,10,0,12" />
+     <WrapPanel>
+      <Border Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="12" Padding="10,5" Margin="0,0,8,6"><TextBlock Text="{Binding Text, ElementName=CurrentSsidText}" TextWrapping="Wrap" /></Border>
+      <Border Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="12" Padding="10,5" Margin="0,0,0,6"><TextBlock Text="{Binding Text, ElementName=MonitorStateText}" TextWrapping="Wrap" /></Border>
+     </WrapPanel>
+     <TextBlock Text="{Binding Text, ElementName=ReportContextText}" Visibility="{Binding Visibility, ElementName=ReportContextText}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" />
+    </StackPanel>
+   </Grid>
+   <presentation:DashboardMetricGrid Margin="0,0,0,24">
+    <Button x:Name="MinimalGatewayLink" Grid.Column="0" Tag="Gateway" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}" Margin="4,0" AutomationProperties.Name="{Binding Text, ElementName=HomeGatewayLabel}" ToolTip="{Binding ToolTip, ElementName=HomeGatewayValue}">
+     <StackPanel>
+      <TextBlock Text="{Binding Text, ElementName=HomeGatewayLabel}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Text, ElementName=HomeGatewayValue}" Foreground="{Binding Foreground, ElementName=HomeGatewayValue}" FontFamily="{DynamicResource AppDisplayFontFamily}" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="0,8" Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining" />
+      <TextBlock Text="{Binding Text, ElementName=HomeGatewaySamples}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+     </StackPanel>
+    </Button>
+    <Button x:Name="MinimalDnsLink" Grid.Column="1" Tag="Dns" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}" Margin="4,0" AutomationProperties.Name="{Binding Text, ElementName=HomeDnsLabel}" ToolTip="{Binding ToolTip, ElementName=HomeDnsValue}">
+     <StackPanel>
+      <TextBlock Text="{Binding Text, ElementName=HomeDnsLabel}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Text, ElementName=HomeDnsValue}" Foreground="{Binding Foreground, ElementName=HomeDnsValue}" FontFamily="{DynamicResource AppDisplayFontFamily}" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="0,8" Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining" />
+      <TextBlock Text="{Binding Text, ElementName=HomeDnsSamples}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+     </StackPanel>
+    </Button>
+    <Button x:Name="MinimalHttpsLink" Grid.Column="2" Tag="Https" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}" Margin="4,0" AutomationProperties.Name="{Binding Text, ElementName=HomeHttpsLabel}" ToolTip="{Binding ToolTip, ElementName=HomeHttpsValue}">
+     <StackPanel>
+      <TextBlock Text="{Binding Text, ElementName=HomeHttpsLabel}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Text, ElementName=HomeHttpsValue}" Foreground="{Binding Foreground, ElementName=HomeHttpsValue}" FontFamily="{DynamicResource AppDisplayFontFamily}" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="0,8" Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining" />
+      <TextBlock Text="{Binding Text, ElementName=HomeHttpsSamples}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+     </StackPanel>
+    </Button>
+   </presentation:DashboardMetricGrid>
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Button x:Name="MinimalWeeklyLink" Click="OpenIncidents_Click" Style="{StaticResource MetricLinkStyle}" Margin="4,0,8,0" AutomationProperties.Name="{Binding Text, ElementName=WeeklyPeriodText}">
+     <StackPanel>
+      <TextBlock Text="{Binding Text, ElementName=WeeklyPeriodText}" Style="{DynamicResource SectionTitleStyle}" />
+      <TextBlock Text="{Binding Text, ElementName=WeeklySummaryText}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8" />
+      <WrapPanel><TextBlock Text="{Binding Text, ElementName=WeeklyOutagesLabel}" Margin="0,0,6,0"/><TextBlock Text="{Binding Text, ElementName=WeeklyOutagesText}" FontWeight="SemiBold" Margin="0,0,12,0"/><TextBlock Text="{Binding Text, ElementName=WeeklyRateLabel}" Margin="0,0,6,0"/><TextBlock Text="{Binding Text, ElementName=WeeklyRateText}" FontWeight="SemiBold"/></WrapPanel>
+     </StackPanel>
+    </Button>
+    <Border Grid.Column="1" Style="{DynamicResource SectionBorderStyle}" Margin="8,0,4,0">
+     <StackPanel>
+      <TextBlock Text="{Binding Text, ElementName=RecentEventsTitle}" Style="{DynamicResource SectionTitleStyle}" />
+      <TextBlock x:Name="MinimalRecentEventText" Text="{Binding ItemsSource[0].Summary, ElementName=RecentEventsList, FallbackValue='', TargetNullValue=''}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8" />
+      <TextBlock Text="{Binding Text, ElementName=RecentEventsEmptyText}" Visibility="{Binding Visibility, ElementName=RecentEventsEmptyText}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+      <Button x:Name="MinimalStandardLink" Tag="standard" Style="{StaticResource WorkspaceLinkStyle}" HorizontalAlignment="Left" />
+     </StackPanel>
+    </Border>
+   </Grid>
+  </StackPanel>
  </StackPanel>
 </ScrollViewer>
 
@@ -556,7 +632,7 @@
                                         <Border x:Name="NearbyCountBadge" Style="{StaticResource SectionCountBadgeStyle}"><TextBlock Text="{Binding Items.Count, ElementName=NearbyGrid}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></Border>
                                     </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="WifiScanStateButton" Content="{ui:SymbolIcon ErrorCircle24}" Style="{StaticResource ToolbarIconButtonStyle}" Foreground="{DynamicResource WifiDestructiveBrush}" Visibility="Collapsed" />
                                         <ProgressBar x:Name="WifiScanActivity" Width="20" Height="3" IsIndeterminate="True" Visibility="Collapsed" Foreground="{DynamicResource PrimaryButtonBrush}" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
-                                        <TextBlock x:Name="WifiLastScanText" Text="最后扫描：—" Style="{StaticResource WifiLastScanCaptionStyle}" /></StackPanel></views:ListSectionHeader.Auxiliary>
+                                        <TextBlock x:Name="WifiLastScanText" Style="{StaticResource WifiLastScanCaptionStyle}" /></StackPanel></views:ListSectionHeader.Auxiliary>
                                     <views:ListSectionHeader.Tools><Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <ui:TextBox x:Name="NearbySearchTextBox" PlaceholderText="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Style="{StaticResource WifiSearchToolStyle}" TextChanged="NearbyFilter_Changed" />

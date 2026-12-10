@@ -80,8 +80,8 @@ public partial class MainWindow
             var msg = new AlertNotificationMessage(
                 Guid.NewGuid().ToString("N"),
                 AlertEventKind.OfflineDetected,
-                "NetGuardian 断网告警",
-                $"连续 {_engine.FailureStreak} 次探测异常（{report.State}）：{report.Summary}",
+                _localizer.T("AlertOfflineTitle"),
+                string.Format(_localizer.T("AlertOfflineMessage"), _engine.FailureStreak, StateText(report.State), LocalizeSummary(report.Summary)),
                 report.CurrentSsid,
                 DateTimeOffset.UtcNow);
             _ = DispatchNotificationAsync(notifyCfg, msg);
@@ -121,8 +121,8 @@ public partial class MainWindow
                     _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
                         Guid.NewGuid().ToString("N"),
                         AlertEventKind.PrimaryFailbackSucceeded,
-                        "NetGuardian 已回切主 Wi-Fi",
-                        $"已自动切回主网络 {ssid} 并验证公网可达。",
+                        _localizer.T("AlertFailbackTitle"),
+                        string.Format(_localizer.T("AlertFailbackMessage"), ssid),
                         ssid,
                         DateTimeOffset.UtcNow));
                 }
@@ -143,8 +143,8 @@ public partial class MainWindow
                     _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
                         Guid.NewGuid().ToString("N"),
                         AlertEventKind.RecoverySucceeded,
-                        "NetGuardian 网络已恢复",
-                        $"已自动恢复连接并验证公网可达（{ssid ?? "-"}）。",
+                        _localizer.T("AlertRecoveredTitle"),
+                        string.Format(_localizer.T("AlertRecoveredMessage"), ssid ?? "-"),
                         ssid,
                         DateTimeOffset.UtcNow));
                 }
@@ -158,8 +158,8 @@ public partial class MainWindow
                     _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
                         Guid.NewGuid().ToString("N"),
                         AlertEventKind.RecoveryFailed,
-                        "NetGuardian 自动恢复失败",
-                        $"本轮恢复结束但公网尚未恢复（状态：{latest?.State}）。",
+                        _localizer.T("AlertRecoveryFailedTitle"),
+                        string.Format(_localizer.T("AlertRecoveryFailedMessage"), latest is null ? "—" : StateText(latest.State)),
                         latest?.CurrentSsid,
                         DateTimeOffset.UtcNow));
                 }
@@ -175,8 +175,8 @@ public partial class MainWindow
                     _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
                         Guid.NewGuid().ToString("N"),
                         AlertEventKind.HighRiskActionTriggered,
-                        "NetGuardian 已执行高风险设备恢复",
-                        $"动作：{action}，命令执行：{commandOk}，公网恢复：{networkOk}。",
+                        _localizer.T("AlertHighRiskTitle"),
+                        string.Format(_localizer.T("AlertHighRiskMessage"), action, commandOk, networkOk),
                         _reportSelection.Report?.CurrentSsid,
                         DateTimeOffset.UtcNow));
                 }

@@ -86,8 +86,8 @@ public partial class NetworkOptimizationView : UserControl
     {
         _localizer = localizer;
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(localizer.Language);
-        BaselineMenuLabel.Text = localizer.Language == "en-US" ? "Baseline" : "基线";
-        ExportMenuLabel.Text = localizer.Language == "en-US" ? "Export" : "导出";
+        BaselineMenuLabel.Text = localizer.T("OptimizationBaselineMenu");
+        ExportMenuLabel.Text = localizer.T("OptimizationExportMenu");
         AutomationProperties.SetName(BaselineMenuButton, BaselineMenuLabel.Text);
         AutomationProperties.SetName(ExportMenuButton, ExportMenuLabel.Text);
         RunButton.Content = T("Run");

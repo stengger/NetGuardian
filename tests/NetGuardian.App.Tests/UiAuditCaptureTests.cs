@@ -188,18 +188,33 @@ public sealed class UiAuditCaptureTests
     internal static void PopulateLabels(Window window, Localizer? language = null)
     {
         var localizer = language ?? new Localizer();
+        DesktopFixture.SetLabels(window, localizer);
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/NetGuardian.App"));
         // 只读取现有本地化赋值，不执行窗口构造器、事件或业务刷新。
         foreach (var source in Directory.EnumerateFiles(root, "MainWindow*.cs"))
-        foreach (Match match in Regex.Matches(File.ReadAllText(source), "(\\w+)\\.(Text|Content|Header) = _localizer\\.T\\(\"([^\"]+)\"\\);"))
+        foreach (Match match in Regex.Matches(File.ReadAllText(source), "(\\w+)\\.(Text|Content|Header|ToolTip) = _localizer\\.T\\(\"([^\"]+)\"\\);"))
         {
             var target = window.FindName(match.Groups[1].Value);
             var value = localizer.T(match.Groups[3].Value);
-            if (target is TextBlock text && match.Groups[2].Value == "Text") text.Text = value;
+            if (target is FrameworkElement element && match.Groups[2].Value == "ToolTip") element.ToolTip = value;
+            else if (target is HeaderedItemsControl items && match.Groups[2].Value == "Header") items.Header = value;
+            else if (target is TextBlock text && match.Groups[2].Value == "Text") text.Text = value;
             else if (target is HeaderedContentControl header && match.Groups[2].Value == "Header") header.Header = value;
             else if (target is ContentControl content && match.Groups[2].Value == "Content") content.Content = value;
             else if (target is DataGridColumn column && match.Groups[2].Value == "Header") column.Header = value;
         }
+        var sources = string.Join("\n", Directory.EnumerateFiles(root, "MainWindow*.cs").Select(File.ReadAllText));
+        foreach (Match match in Regex.Matches(sources, @"SetTooltip\((\w+), ""([^""]+)""\)"))
+            if (window.FindName(match.Groups[1].Value) is FrameworkElement target) target.ToolTip = localizer.T(match.Groups[2].Value);
+        foreach (Match match in Regex.Matches(sources, @"AutomationProperties.SetName\((\w+), _localizer.T\(""([^""]+)""\)\)"))
+            if (window.FindName(match.Groups[1].Value) is DependencyObject target) System.Windows.Automation.AutomationProperties.SetName(target, localizer.T(match.Groups[2].Value));
+        foreach (Match match in Regex.Matches(sources, @"Resources\[""([^""]+)""\] = _localizer.T\(""([^""]+)""\)"))
+            window.Resources[match.Groups[1].Value] = localizer.T(match.Groups[2].Value);
+        foreach (Match match in Regex.Matches(sources, @"\(\(ComboBoxItem\)(\w+).Items\[(\d+)\]\).Content = _localizer.T\(""([^""]+)""\)"))
+            ((ComboBoxItem)((ComboBox)window.FindName(match.Groups[1].Value)).Items[int.Parse(match.Groups[2].Value)]).Content = localizer.T(match.Groups[3].Value);
+        ((TextBlock)window.FindName("WifiRecoverySummaryText")).Text = string.Format(localizer.T("WifiRecoverySummary"), 0, 0, "—");
+        WifiWorkspacePresentation.ApplyScanStatus(window, string.Format(localizer.T("WifiLastScan"), "—"), "", false);
+        HomeViewPresentation.ApplyLanguage(window, localizer);
         ((NetGuardian.App.Views.SpeedTestView)window.FindName("SpeedView")).Update(new NetGuardian.Core.Network.SpeedTestSession(), localizer, TimeSpan.Zero);
         ((TextBlock)window.FindName("HealthStateText")).Text = localizer.T("NotChecked");
         ((TextBlock)window.FindName("CurrentWifiNameText")).Text = localizer.T("NotChecked");

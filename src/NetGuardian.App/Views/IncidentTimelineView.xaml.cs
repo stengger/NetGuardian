@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Logging;
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Models;
 
 namespace NetGuardian.App.Views;
@@ -20,6 +21,7 @@ public partial class IncidentTimelineView : UserControl
     private NetworkSlaSummary? _sla7;
     private NetworkSlaSummary? _sla30;
     private bool _refreshing;
+    private readonly RoutedUICommand _allLogsCommand;
     public string? SelectedIncidentId => (HistoryList.SelectedItem as Row)?.Incident.Id;
     public event RoutedEventHandler? OpenAllLogsRequested;
 
@@ -27,30 +29,34 @@ public partial class IncidentTimelineView : UserControl
     {
         InitializeComponent();
         // 与页外的“全部日志”按钮共享操作；保留键盘直接打开日志的入口。
-        var command = new RoutedUICommand("全部日志", "AllLogs", typeof(IncidentTimelineView));
-        InputBindings.Add(new KeyBinding(command, Key.L, ModifierKeys.Control));
-        CommandBindings.Add(new CommandBinding(command, (_, e) => OpenAllLogsRequested?.Invoke(this, e)));
+        _allLogsCommand = new RoutedUICommand(_localizer.T("IncidentAllLogs"), "AllLogs", typeof(IncidentTimelineView));
+        InputBindings.Add(new KeyBinding(_allLogsCommand, Key.L, ModifierKeys.Control));
+        CommandBindings.Add(new CommandBinding(_allLogsCommand, (_, e) => OpenAllLogsRequested?.Invoke(this, e)));
+        SetLanguage(false);
     }
 
     private bool _english;
+    private readonly Localizer _localizer = new();
     public void SetLanguage(bool english)
     {
-        if (english == _english) return;
         _english = english;
-        EmptyText.Text = english ? "No incidents recorded" : "暂无故障记录";
-        HistoryHeading.Text = english ? "Incident history" : "历史故障";
-        TimelineHeading.Text = english ? "Incident timeline" : "本次故障经过";
-        RawDetails.Header = english ? "Raw records and probe evidence" : "原始记录与探针证据";
-        ObservabilityHeading.Text = english ? "Availability & quality baseline" : "可用性与质量基线概览";
-        Obs7dLabel.Text = english ? "7-day observed availability" : "近 7 天已观测时段可用率";
-        Obs30dLabel.Text = english ? "30-day observed availability" : "近 30 天已观测时段可用率";
-        ObsMttrLabel.Text = english ? "Mean recovery (MTTR)" : "平均恢复 (MTTR)";
-        ObsLongestLabel.Text = english ? "Longest / recovery rate" : "最长中断 / 恢复率";
-        ObsTrendHeading.Text = english ? "Recent HTTPS latency trend" : "近期网络延迟趋势 (HTTPS)";
-        ObsWifiRankingHeading.Text = english ? "Wi-Fi stability ranking" : "Wi-Fi 稳定性排行";
-        AutomationProperties.SetName(HistoryList, english ? "Incident time and outcome" : "故障时间与恢复结果");
-        AutomationProperties.SetName(StepsList, english ? "Incident steps" : "故障步骤");
-        AutomationProperties.SetName(RawText, english ? "Original records" : "原始故障记录");
+        _localizer.SetLanguage(english ? "en-US" : "zh-CN");
+        _allLogsCommand.Text = _localizer.T("IncidentAllLogs");
+        Language = System.Windows.Markup.XmlLanguage.GetLanguage(_localizer.Language);
+        EmptyText.Text = _localizer.T("IncidentEmpty");
+        HistoryHeading.Text = _localizer.T("IncidentHistory");
+        TimelineHeading.Text = _localizer.T("IncidentTimeline");
+        RawDetails.Header = _localizer.T("IncidentRawDetails");
+        ObservabilityHeading.Text = _localizer.T("ObservabilityHeading");
+        Obs7dLabel.Text = _localizer.T("Obs7dLabel");
+        Obs30dLabel.Text = _localizer.T("Obs30dLabel");
+        ObsMttrLabel.Text = _localizer.T("ObsMttrLabel");
+        ObsLongestLabel.Text = _localizer.T("ObsLongestLabel");
+        ObsTrendHeading.Text = _localizer.T("ObsTrendHeading");
+        ObsWifiRankingHeading.Text = _localizer.T("ObsWifiRankingHeading");
+        AutomationProperties.SetName(HistoryList, _localizer.T("IncidentListAccessible"));
+        AutomationProperties.SetName(StepsList, _localizer.T("IncidentStepsAccessible"));
+        AutomationProperties.SetName(RawText, _localizer.T("IncidentRawAccessible"));
         var history = _history;
         _history = null;
         if (history != null) ShowIncidents(history);
@@ -92,15 +98,13 @@ public partial class IncidentTimelineView : UserControl
     {
         var sla7 = _sla7 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 7);
         var sla30 = _sla30 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 30);
-        var insufficient = _english ? "Insufficient data" : "暂无足够数据";
+        var insufficient = _localizer.T("ObsInsufficient");
         Obs7dValue.Text = sla7.AvailabilityPercent is { } a7 ? $"{a7:F2}%" : insufficient;
         Obs30dValue.Text = sla30.AvailabilityPercent is { } a30 ? $"{a30:F2}%" : insufficient;
-        var coverageLabel = _english ? "Coverage" : "覆盖率";
+        var coverageLabel = _localizer.T("ObsCoverage");
         Obs7dCoverageText.Text = $"{coverageLabel} {sla7.CoveragePercent:F2}%";
         Obs30dCoverageText.Text = $"{coverageLabel} {sla30.CoveragePercent:F2}%";
-        ObsRecoveryOutcomesText.Text = _english
-            ? $"{sla7.RecoveredCount} confirmed recovered · {sla7.UnrecoveredCount} unresolved · {sla7.UnknownRecoveryCount} unknown"
-            : $"已确认恢复 {sla7.RecoveredCount} · 尚未恢复 {sla7.UnrecoveredCount} · 结果未知 {sla7.UnknownRecoveryCount}";
+        ObsRecoveryOutcomesText.Text = string.Format(_localizer.T("ObsRecoveryOutcomes"), sla7.RecoveredCount, sla7.UnrecoveredCount, sla7.UnknownRecoveryCount);
         ObsMttrValue.Text = sla7.MttrMinutes is { } mttr ? $"{mttr:F1} min" : "—";
         var longest = sla7.LongestOutageMinutes is { } lo ? $"{lo:F1} min" : "—";
         var recoveryRate = sla7.RecoveryRatePercent is { } rate ? $"{rate:F0}%" : "—";
@@ -108,13 +112,13 @@ public partial class IncidentTimelineView : UserControl
 
         if (sla7.WifiStabilityRanking.Count == 0)
         {
-            ObsWifiRankingText.Text = _english ? "No Wi-Fi outage records in the last 7 days" : "近 7 天暂无断网 Wi-Fi 统计";
+            ObsWifiRankingText.Text = _localizer.T("ObsNoWifiRecords");
         }
         else
         {
             ObsWifiRankingText.Text = string.Join(Environment.NewLine, sla7.WifiStabilityRanking.Take(3).Select((stat, idx) =>
             {
-                var unit = _english ? "outages" : "次";
+                var unit = _localizer.T("ObsOutageUnit");
                 var avgText = stat.AverageRecoveryMinutes is { } m ? $" · MTTR {m:F1}m" : "";
                 return $"{idx + 1}. {stat.Ssid}: {stat.OutageCount} {unit} ({stat.RecoveredCount}/{stat.OutageCount}){avgText}";
             }));
@@ -122,9 +126,7 @@ public partial class IncidentTimelineView : UserControl
 
         if (_trend is null || _trend.SampleCount == 0)
         {
-            ObsTrendMetricsText.Text = _english
-                ? "No baseline samples yet; checks will populate the 7-day trend automatically"
-                : "暂无质量基线样本，运行检测后将按节流自动记录 7 天趋势";
+            ObsTrendMetricsText.Text = _localizer.T("ObsNoBaseline");
             LatencyTrendLine.Points = new PointCollection();
         }
         else
@@ -132,9 +134,7 @@ public partial class IncidentTimelineView : UserControl
             var p50 = _trend.P50HttpsMs is { } p50v ? $"{p50v:F0} ms" : "—";
             var p95 = _trend.P95HttpsMs is { } p95v ? $"{p95v:F0} ms" : "—";
             var sig = _trend.AverageSignalPercent is { } sv ? $"{sv:F0}%" : "—";
-            ObsTrendMetricsText.Text = _english
-                ? $"P50 {p50} · P95 {p95} · Avg Signal {sig} · {_trend.SampleCount} samples"
-                : $"P50 {p50} · P95 {p95} · 平均信号 {sig} · 样本 {_trend.SampleCount}";
+            ObsTrendMetricsText.Text = string.Format(_localizer.T("ObsTrendMetrics"), p50, p95, sig, _trend.SampleCount);
             PlotLatencyPolyline();
         }
     }

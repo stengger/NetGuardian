@@ -46,7 +46,8 @@ public partial class MainWindow
 
     private void UpdateIncidentViews()
     {
-        HomeIncidentButton.Content = IncidentPresentation.HomeText(IncidentHistory.FirstOrDefault(), IncidentEnglish);
+        HomeIncidentButton.Content = IncidentHistory.FirstOrDefault() is { } latest
+            ? IncidentPresentation.HomeText(latest, IncidentEnglish) : null;
         _incidentView?.ShowIncidents(IncidentHistory);
         RefreshObservabilitySummary();
     }

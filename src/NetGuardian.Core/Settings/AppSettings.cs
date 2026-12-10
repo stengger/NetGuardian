@@ -7,6 +7,12 @@ public sealed class AppSettings
 {
     public int SchemaVersion { get; set; } = 1;
     public string Language { get; set; } = "zh-CN";
+    private string _homeViewMode = "standard";
+    public string HomeViewMode
+    {
+        get => _homeViewMode;
+        set => _homeViewMode = string.Equals(value, "minimal", StringComparison.OrdinalIgnoreCase) ? "minimal" : "standard";
+    }
     public string CloseBehavior { get; set; } = "ask";
     public bool StartMonitoringOnLaunch { get; set; }
     public bool StartMinimizedToTray { get; set; }

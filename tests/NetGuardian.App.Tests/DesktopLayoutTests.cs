@@ -541,9 +541,9 @@ internal static class DesktopFixture
         encoder.Save(file);
     }
 
-    private static void SetLabels(Window window)
+    internal static void SetLabels(Window window, Localizer? language = null)
     {
-        var localizer = new Localizer();
+        var localizer = language ?? new Localizer();
         var labels = new Dictionary<string, string>
         {
             ["WeeklyPeriodText"] = "UiLastSevenDays", ["WeeklyOutagesLabel"] = "UiOutages", ["WeeklyRateLabel"] = "UiRecoveryRate",
@@ -605,5 +605,6 @@ internal static class DesktopFixture
         ((Wpf.Ui.Controls.NumberBox)window.FindName("CooldownTextBox")).Value = 5;
         ((TextBox)window.FindName("DnsProbeHostsTextBox")).Text = "www.microsoft.com, www.baidu.com";
         ((TextBox)window.FindName("HttpsProbeHostsTextBox")).Text = "www.microsoft.com, www.baidu.com, www.cloudflare.com";
+        NetGuardian.App.Presentation.HomeViewPresentation.ApplyLanguage(window, localizer);
     }
 }

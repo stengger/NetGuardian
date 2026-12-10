@@ -48,7 +48,7 @@
         <StackPanel>
             <Border x:Name="ObservabilityCard" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
-                    <TextBlock x:Name="ObservabilityHeading" Text="可用性与质量基线概览" Style="{DynamicResource SectionTitleStyle}" />
+                    <TextBlock x:Name="ObservabilityHeading" Style="{DynamicResource SectionTitleStyle}" />
                     <Grid Margin="{DynamicResource SpacingFieldGap}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -57,32 +57,32 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock x:Name="Obs7dLabel" TextWrapping="Wrap" Text="近 7 天已观测时段可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="Obs7dValue" Text="暂无足够数据" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock x:Name="Obs7dCoverageText" Text="覆盖率 0.00%" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs7dLabel" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="Obs7dValue" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs7dCoverageText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                            <TextBlock x:Name="Obs30dLabel" TextWrapping="Wrap" Text="近 30 天已观测时段可用率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="Obs30dValue" Text="暂无足够数据" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock x:Name="Obs30dCoverageText" Text="覆盖率 0.00%" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs30dLabel" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="Obs30dValue" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="Obs30dCoverageText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Margin="0,0,8,0">
-                            <TextBlock x:Name="ObsMttrLabel" Text="平均恢复 (MTTR)" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="ObsMttrLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="ObsMttrValue" Text="—" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="3">
-                            <TextBlock x:Name="ObsLongestLabel" Text="最长中断 / 恢复率" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="ObsLongestLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="ObsLongestValue" Text="— / —" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
-                    <TextBlock x:Name="ObsRecoveryOutcomesText" Text="已确认恢复 0 · 尚未恢复 0 · 结果未知 0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ObsRecoveryOutcomesText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     <Grid Margin="{DynamicResource SpacingFieldGap}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1.2*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                            <TextBlock x:Name="ObsTrendHeading" Text="近期网络延迟趋势 (HTTPS)" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBlock x:Name="ObsTrendHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
                             <TextBlock x:Name="ObsTrendMetricsText" Text="—" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
                             <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="{DynamicResource CornerCard}" Padding="6,4" MinHeight="64">
                                 <Canvas x:Name="LatencyTrendCanvas" Height="56" ClipToBounds="True" SizeChanged="LatencyTrendCanvas_SizeChanged">
@@ -91,18 +91,18 @@
                             </Border>
                         </StackPanel>
                         <StackPanel Grid.Column="1">
-                            <TextBlock x:Name="ObsWifiRankingHeading" Text="Wi-Fi 稳定性排行" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBlock x:Name="ObsWifiRankingText" Text="近 7 天暂无断网 Wi-Fi 统计" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ObsWifiRankingHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                            <TextBlock x:Name="ObsWifiRankingText" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="EmptyText" Text="暂无故障记录" TextWrapping="Wrap" />
+            <TextBlock x:Name="EmptyText" TextWrapping="Wrap" />
             <StackPanel x:Name="HistoryDetails" Visibility="Collapsed">
                 <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                     <StackPanel>
-                        <TextBlock x:Name="HistoryHeading" Text="历史故障" Style="{DynamicResource SectionTitleStyle}" />
-                        <ListBox x:Name="HistoryList" AutomationProperties.Name="故障时间与恢复结果"
+                        <TextBlock x:Name="HistoryHeading" Style="{DynamicResource SectionTitleStyle}" />
+                        <ListBox x:Name="HistoryList"
                                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                 MaxHeight="232" SelectionChanged="HistorySelectionChanged" PreviewMouseWheel="HistoryPreviewMouseWheel"
                                 Background="Transparent" BorderThickness="0" Padding="0"
@@ -115,18 +115,18 @@
                 </Border>
                 <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                     <StackPanel>
-                        <TextBlock x:Name="TimelineHeading" Text="本次故障经过" Style="{DynamicResource SectionTitleStyle}" />
+                        <TextBlock x:Name="TimelineHeading" Style="{DynamicResource SectionTitleStyle}" />
                         <TextBlock x:Name="CountsText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingFieldGap}" />
-                        <ItemsControl x:Name="StepsList" AutomationProperties.Name="故障步骤">
+                        <ItemsControl x:Name="StepsList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate><TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap" /></DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
                 </Border>
-                <Expander x:Name="RawDetails" Header="原始记录与探针证据" Margin="0,8,0,0" Expanded="RawExpanded">
+                <Expander x:Name="RawDetails" Margin="0,8,0,0" Expanded="RawExpanded">
                     <TextBox x:Name="RawText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="260"
-                            AutomationProperties.Name="原始故障记录" VerticalScrollBarVisibility="Auto" />
+                            VerticalScrollBarVisibility="Auto" />
                 </Expander>
             </StackPanel>
         </StackPanel>

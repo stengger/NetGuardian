@@ -41,6 +41,7 @@ public partial class MainWindow
         void Render(TextBlock value, TextBlock text, string kind)
         {
             var sample = _reportSelection.Measurement(kind);
+            HomeViewPresentation.RenderRing(this, kind, sample?.Timing, report?.State == NetworkState.Recovering);
             DashboardPresentation.RenderMeasurement(value, text, sample, kind, _localizer,
                 now, _settings.Policy.CheckIntervalSeconds, sample?.Report.CheckedAt != report?.CheckedAt);
         }
