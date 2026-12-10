@@ -55,7 +55,7 @@
                             </Border>
                             <StackPanel x:Name="SidebarBrandText" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="NetGuardian" FontWeight="SemiBold" FontFamily="{DynamicResource AppDisplayFontFamily}" />
-                                <TextBlock x:Name="SidebarBrandSubtitle" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SidebarBrandSubtitle" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                             </StackPanel>
                         </Grid>
                     </presentation:PanelNavigationView.PaneHeader>

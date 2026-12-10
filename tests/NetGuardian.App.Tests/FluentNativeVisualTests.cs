@@ -15,6 +15,38 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class FluentNativeVisualTests
 {
+    [Theory]
+    [InlineData(ApplicationTheme.Dark)]
+    [InlineData(ApplicationTheme.Light)]
+    public void 英文品牌副标题完整显示在展开侧栏内(ApplicationTheme theme)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960; window.MinHeight = 500;
+            var localizer = new Localizer(); localizer.SetLanguage("en-US");
+            UiAuditCaptureTests.PopulateLabels(window, localizer);
+            DesktopFixture.Layout(window, 960, 500);
+            var subtitle = (TextBlock)window.FindName("SidebarBrandSubtitle");
+            var navigation = (PanelNavigationView)window.FindName("RootNavigation");
+            Assert.True(navigation.IsPaneOpen);
+            Assert.Equal("Network guardian", subtitle.Text);
+            Assert.Equal(TextTrimming.CharacterEllipsis, subtitle.TextTrimming);
+            Assert.Equal(subtitle.Text, subtitle.ToolTip);
+            var bounds = subtitle.TransformToAncestor(navigation).TransformBounds(new Rect(subtitle.RenderSize));
+            Assert.True(subtitle.IsVisible && bounds.Left >= 0 && bounds.Right <= navigation.ActualWidth,
+                $"英文副标题超出侧栏：{bounds} / {navigation.ActualWidth}");
+            var text = new FormattedText(subtitle.Text, System.Globalization.CultureInfo.GetCultureInfo(localizer.Language), subtitle.FlowDirection,
+                new Typeface(subtitle.FontFamily, subtitle.FontStyle, subtitle.FontWeight, subtitle.FontStretch),
+                subtitle.FontSize, subtitle.Foreground, null, TextOptions.GetTextFormattingMode(subtitle),
+                VisualTreeHelper.GetDpi(subtitle).PixelsPerDip);
+            // 与开启 UseLayoutRounding 的 TextBlock 一样，将理想字宽换算为实际设备像素。
+            var scale = VisualTreeHelper.GetDpi(subtitle).DpiScaleX;
+            var renderedWidth = Math.Round(text.WidthIncludingTrailingWhitespace * scale) / scale;
+            Assert.True(renderedWidth <= subtitle.ActualWidth,
+                $"英文副标题显示为省略号：{text.WidthIncludingTrailingWhitespace} / {subtitle.ActualWidth}");
+        }, theme);
+    }
+
     [Fact]
     public void 指标空态区分等待首次测量与检测失败()
     {

@@ -270,13 +270,7 @@ public sealed class PanelNavigationTests
             window.UpdateLayout();
             if (!expanded)
             {
-                var frame = new System.Windows.Threading.DispatcherFrame();
-                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-                timer.Tick += (_, _) => frame.Continue = false;
-                timer.Start();
-                System.Windows.Threading.Dispatcher.PushFrame(frame);
-                timer.Stop();
-                window.UpdateLayout();
+                UiTransitionWait.Settle(window);
                 Assert.True(navigation.ActualWidth < 80, $"收起后仍占用展开宽度：{navigation.ActualWidth}");
             }
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);

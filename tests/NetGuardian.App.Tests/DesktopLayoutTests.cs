@@ -200,12 +200,7 @@ public sealed class DesktopLayoutTests
             details.Header = localizer.T("LogSelectedDetails");
             details.IsExpanded = true;
             DesktopFixture.Layout(window, width, height);
-            var frame = new System.Windows.Threading.DispatcherFrame();
-            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-            timer.Start();
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
-            window.UpdateLayout();
+            UiTransitionWait.Settle(window);
             var original = (TextBox)window.FindName("LogDetailsTextBox");
             Assert.StartsWith("DNS 检查记录 0", original.Text);
             Assert.Equal(0, original.VerticalOffset);
@@ -437,10 +432,12 @@ internal static class DesktopFixture
         Exception? failure = null;
         var thread = new Thread(() =>
         {
+            IDisposable? dpiScope = null;
             Window? window = null;
             var previousContext = SynchronizationContext.Current;
             try
             {
+                dpiScope = TestDesktopWindow.UseLogicalPixels();
                 // 独立 STA 窗口也需要真实 UI 同步上下文，库的异步滚动状态才能回到所属线程。
                 SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(
                     System.Windows.Threading.Dispatcher.CurrentDispatcher));
@@ -483,6 +480,8 @@ internal static class DesktopFixture
                 window.ShowActivated = false;
                 window.ShowInTaskbar = false;
                 TestDesktopWindow.Show(window);
+                Assert.Equal(1d, VisualTreeHelper.GetDpi(window).DpiScaleX);
+                Assert.Equal(1d, VisualTreeHelper.GetDpi(window).DpiScaleY);
                 action(window);
             }
             catch (Exception exception) { failure = exception; }
@@ -491,6 +490,7 @@ internal static class DesktopFixture
                 window?.Close();
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
                 SynchronizationContext.SetSynchronizationContext(previousContext);
+                dpiScope?.Dispose();
             }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);

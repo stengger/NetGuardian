@@ -65,6 +65,16 @@ internal static class WifiWorkspaceLayout
         {
             if (args.Key is Key.Left or Key.Right or Key.Up or Key.Down) Remember(owner, state, ratio: true);
         };
+        var region = (Grid)owner.FindName("WifiListsGrid");
+        var previousSlotWidth = double.NaN;
+        region.LayoutUpdated += (_, _) =>
+        {
+            var width = LayoutInformation.GetLayoutSlot(region).Width;
+            if (width == previousSlotWidth) return;
+            previousSlotWidth = width;
+            // 父级预算改变但 MinWidth 撑住 RenderSize 时不会触发 SizeChanged。
+            owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Apply(owner)));
+        };
         return state;
     });
 
@@ -103,8 +113,11 @@ internal static class WifiWorkspaceLayout
             var leftMinimum = a ? MinimumWidth(nearbyTable) + CardInset(nearby) : 192;
             var rightMinimum = b ? MinimumWidth(priorityTable) + CardInset(priority) : 192;
             var gap = new GridLength((double)root.FindResource("WifiSplitGap"));
+            // 双栏的 MinWidth 可能把 RenderSize 撑到父级分配区域之外；断点必须以布局槽预算为准。
+            var slot = LayoutInformation.GetLayoutSlot(region);
+            var availableWidth = Math.Min(region.ActualWidth, Math.Max(0, slot.Width - region.Margin.Left - region.Margin.Right));
             var horizontal = root.ActualWidth >= (double)root.FindResource("WifiWorkspaceBreakpoint")
-                && region.ActualWidth + .5 >= leftMinimum + rightMinimum + gap.Value;
+                && availableWidth + .5 >= leftMinimum + rightMinimum + gap.Value;
             state.Horizontal = horizontal;
             foreach (var name in new[] { "NearbySectionHeader", "PrioritySectionHeader" })
                 ((Views.ListSectionHeader)root.FindName(name)).IsCompact = !horizontal;

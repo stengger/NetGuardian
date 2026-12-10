@@ -71,12 +71,7 @@ public sealed class UpdateLayoutTests
             var notes = (Expander)window.FindName("UpdateNotesExpander");
             notes.IsExpanded = true;
             DesktopFixture.Layout(window, 1040, 660);
-            var frame = new System.Windows.Threading.DispatcherFrame();
-            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-            timer.Start();
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
-            window.UpdateLayout();
+            UiTransitionWait.Settle(window);
             var scroll = (ScrollViewer)window.FindName("SettingsScrollViewer");
             Assert.True(scroll.ScrollableHeight > 0);
             Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 1);

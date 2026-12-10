@@ -73,6 +73,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         SafeFileHandle? childWrite = null;
         SafeFileHandle? parentRead = null;
         var reserved2Buffer = IntPtr.Zero;
+        var environmentBuffer = IntPtr.Zero;
         var jobHandle = IntPtr.Zero;
         var processHandle = IntPtr.Zero;
         var threadHandle = IntPtr.Zero;
@@ -117,6 +118,13 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             };
 
             var commandLine = BuildCommandLine(edgePath, profileDirectory);
+            // 宿主的 Windows 应用健康检测兼容层会令 Edge 在初始化 CDP 前正常退出。
+            // 只为隔离浏览器移除此兼容层，保留宿主环境及其余浏览器环境变量。
+            var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Where(entry => !string.Equals((string)entry.Key, "__COMPAT_LAYER", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(entry => (string)entry.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => $"{entry.Key}={entry.Value}");
+            environmentBuffer = Marshal.StringToHGlobalUni(string.Join('\0', environment) + '\0');
 
             jobHandle = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
             if (jobHandle == IntPtr.Zero)
@@ -140,7 +148,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
                     IntPtr.Zero,
                     bInheritHandles: true,
                     CreateNoWindow | CreateSuspended | CreateNewProcessGroup | CreateUnicodeEnvironment,
-                    IntPtr.Zero,
+                    environmentBuffer,
                     Path.GetDirectoryName(edgePath),
                     ref startupInfo,
                     out var processInfo))
@@ -184,6 +192,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         {
             if (threadHandle != IntPtr.Zero) NativeMethods.CloseHandle(threadHandle);
             if (reserved2Buffer != IntPtr.Zero) Marshal.FreeHGlobal(reserved2Buffer);
+            if (environmentBuffer != IntPtr.Zero) Marshal.FreeHGlobal(environmentBuffer);
             childRead?.Dispose();
             childWrite?.Dispose();
             parentWrite?.Dispose();

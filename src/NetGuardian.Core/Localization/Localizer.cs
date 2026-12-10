@@ -1031,7 +1031,7 @@ public sealed class Localizer
             ["AlertRecoveryFailedMessage"] = "Recovery round ended without Internet access (state: {0}).",
             ["AlertHighRiskTitle"] = "NetGuardian performed high-risk device recovery",
             ["AlertHighRiskMessage"] = "Action: {0}, command succeeded: {1}, Internet restored: {2}.",
-            ["BrandSubtitle"] = "Network connection guardian",
+            ["BrandSubtitle"] = "Network guardian",
             ["HomeViewStandard"] = "Standard",
             ["HomeViewMinimal"] = "Minimal",
             ["HomeViewSwitchStandard"] = "Switch to standard view",

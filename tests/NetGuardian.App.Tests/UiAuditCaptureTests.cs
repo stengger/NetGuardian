@@ -114,11 +114,7 @@ public sealed class UiAuditCaptureTests
                 }
                 DesktopFixture.Descendants(card).OfType<Button>().Single(b => b.Name == "FeedbackClose")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var frame = new System.Windows.Threading.DispatcherFrame();
-                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-                timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-                timer.Start();
-                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                UiTransitionWait.Settle(window);
             }
             var localizer = new Localizer();
             foreach (var kind in new[] { "Form", "Confirm", "Danger", "ThreeActions" })

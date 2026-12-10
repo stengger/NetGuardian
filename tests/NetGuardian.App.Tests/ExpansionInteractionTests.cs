@@ -126,12 +126,6 @@ public sealed class ExpansionInteractionTests
 
     internal static void Settle(Window window)
     {
-        var frame = new DispatcherFrame();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        timer.Tick += (_, _) => frame.Continue = false;
-        timer.Start();
-        try { Dispatcher.PushFrame(frame); }
-        finally { timer.Stop(); }
-        window.UpdateLayout();
+        UiTransitionWait.Settle(window);
     }
 }

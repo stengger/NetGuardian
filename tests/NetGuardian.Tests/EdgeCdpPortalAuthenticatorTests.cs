@@ -100,6 +100,7 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncDisposable
                 cred,
                 CancellationToken.None);
 
+            Assert.True(result.Outcome == PortalAuthOutcome.Submitted, $"{name}：{result}");
             Assert.Equal(PortalAuthOutcome.Submitted, result.Outcome);
             Assert.False(result.ShouldPause);
             Assert.True(_pass, name);
