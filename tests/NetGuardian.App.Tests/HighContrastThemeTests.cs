@@ -18,7 +18,7 @@ public sealed class HighContrastThemeTests
             var colors = new List<Color>();
             foreach (var theme in new[] { ApplicationTheme.Dark, ApplicationTheme.HighContrast, ApplicationTheme.Light })
                 AppThemePolicy.SynchronizeAccent(theme, AppThemePolicy.CreatePalette(theme), colors.Add);
-            Assert.Equal(new[] { (Color)ColorConverter.ConvertFromString("#6EA8FF"), (Color)ColorConverter.ConvertFromString("#2563EB") }, colors);
+            Assert.Equal(new[] { (Color)ColorConverter.ConvertFromString("#2B6CE6"), (Color)ColorConverter.ConvertFromString("#0067C0") }, colors);
         });
     }
 

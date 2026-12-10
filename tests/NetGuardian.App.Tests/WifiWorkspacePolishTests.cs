@@ -36,8 +36,13 @@ public sealed class WifiWorkspacePolishTests
                 var row = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(0);
                 Assert.Equal(FontWeights.Normal, row.FontWeight);
                 Assert.Equal(40, row.ActualHeight);
-                var icons = DesktopFixture.Descendants(row).OfType<SymbolIcon>().Where(i => i.IsVisible).ToArray();
+                var icons = DesktopFixture.Descendants(row).OfType<SymbolIcon>()
+                    .Where(i => i.IsVisible && i.Symbol != Wpf.Ui.Controls.SymbolRegular.ReOrderDotsVertical24).ToArray();
                 Assert.Equal(name == "NearbyGrid" ? 1 : 0, icons.Length);
+                if (name == "ProfileGrid")
+                    Assert.Single(DesktopFixture.Descendants(row).OfType<SymbolIcon>(),
+                        icon => icon.IsVisible && icon.Symbol == Wpf.Ui.Controls.SymbolRegular.ReOrderDotsVertical24
+                            && icon.ToolTip is not null);
                 Assert.Contains(DesktopFixture.Descendants(row).OfType<TextBlock>(), t => t.IsVisible && t.Text == "已连接");
                 Assert.Equal((Thickness)window.FindResource("StrokeSelectedIndicator"), row.BorderThickness);
                 Assert.Equal(0, WifiSectionLayoutTests.Scroll(table).ScrollableWidth);

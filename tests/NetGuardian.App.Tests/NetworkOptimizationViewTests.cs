@@ -82,7 +82,15 @@ public sealed class NetworkOptimizationViewTests
             var scroll = Element<ScrollViewer>("OptimizationScrollViewer");
             Assert.True(scroll.ScrollableHeight > 0);
             Assert.Equal(0, scroll.ScrollableWidth);
-            Assert.True(Element<Button>("ExportButton").ActualWidth > 0);
+            var exportMenu = Element<Button>("ExportMenuButton");
+            exportMenu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            try
+            {
+                var exportItem = Assert.IsType<MenuItem>(exportMenu.ContextMenu.Items[1]);
+                Assert.True(exportItem.IsVisible && exportItem.ActualWidth > 0);
+                Assert.Equal(Element<Button>("ExportButton").Content, exportItem.Header);
+            }
+            finally { exportMenu.ContextMenu.IsOpen = false; }
         });
     }
 

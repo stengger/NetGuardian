@@ -60,10 +60,13 @@
         <Style.Triggers><DataTrigger Binding="{Binding IsInPriorityList}" Value="True">
             <Setter Property="Background" Value="{DynamicResource WifiPriorityBadgeBrush}" />
             <Setter Property="TextElement.Foreground" Value="{DynamicResource StatusInfoBrush}" />
-        </DataTrigger></Style.Triggers>
+        </DataTrigger>
+            <DataTrigger Binding="{Binding PriorityBadge}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+            <DataTrigger Binding="{Binding PriorityBadge}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+        </Style.Triggers>
     </Style>
     <Style x:Key="WifiSummaryCardStyle" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="{DynamicResource StrokeControlThickness}" />
         <Setter Property="CornerRadius" Value="{DynamicResource CornerCard}" />

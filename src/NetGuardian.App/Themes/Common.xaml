@@ -27,6 +27,7 @@
             <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="{DynamicResource SpacingCardPadding}" />
+            <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SurfaceCardHoverBrush}" /></Trigger></Style.Triggers>
         </Style>
         <Style x:Key="WorkspaceLinkStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
             <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
@@ -81,6 +82,8 @@
             <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
         <Style x:Key="GridTextStyle" TargetType="TextBlock">
+            <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+            <Setter Property="Typography.NumeralStyle" Value="Lining" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -125,13 +128,35 @@
                         <Setter Property="TextElement.Foreground" Value="{DynamicResource StatusHealthyBrush}" />
                     </DataTrigger></Style.Triggers>
                 </Style></Border.Style>
-                <StackPanel Orientation="Horizontal"><TextBlock Text="●" Margin="{DynamicResource SpacingIconGap}"/><TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" /></StackPanel>
+                <StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Circle16" FontSize="8" Margin="{DynamicResource SpacingIconGap}"/><TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" /></StackPanel>
             </Border>
         </DataTemplate>
         <Style x:Key="GridCenteredTextStyle" TargetType="TextBlock" BasedOn="{StaticResource GridTextStyle}">
             <Setter Property="TextAlignment" Value="Center" />
         </Style>
+        <!-- 保留系统表格的滚动部件与行头预留列，只移除全选三角按钮。 -->
+        <ControlTemplate x:Key="ResultTableTemplate" TargetType="DataGrid">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                <ScrollViewer x:Name="DG_ScrollViewer" Focusable="False" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
+                    <ScrollViewer.Template><ControlTemplate TargetType="ScrollViewer">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <Border Width="{Binding RowHeaderWidth, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
+                            <DataGridColumnHeadersPresenter x:Name="PART_ColumnHeadersPresenter" Grid.Column="1">
+                                <DataGridColumnHeadersPresenter.Visibility><Binding Path="HeadersVisibility" RelativeSource="{RelativeSource AncestorType=DataGrid}" Converter="{x:Static DataGrid.HeadersVisibilityConverter}" ConverterParameter="{x:Static DataGridHeadersVisibility.Column}" /></DataGridColumnHeadersPresenter.Visibility>
+                            </DataGridColumnHeadersPresenter>
+                            <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="1" Grid.ColumnSpan="2" CanContentScroll="{TemplateBinding CanContentScroll}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" ContentStringFormat="{TemplateBinding ContentStringFormat}" />
+                            <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="2" Grid.Row="1" Orientation="Vertical" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}" Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" />
+                            <ScrollBar x:Name="PART_HorizontalScrollBar" Grid.Column="1" Grid.Row="2" Orientation="Horizontal" Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" Maximum="{TemplateBinding ScrollableWidth}" ViewportSize="{TemplateBinding ViewportWidth}" Value="{Binding HorizontalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" />
+                        </Grid>
+                    </ControlTemplate></ScrollViewer.Template>
+                    <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                </ScrollViewer>
+            </Border>
+        </ControlTemplate>
         <Style TargetType="DataGrid">
+            <Setter Property="Template" Value="{StaticResource ResultTableTemplate}" />
             <Setter Property="presentation:ResultTableInteraction.IsEnabled" Value="True" />
             <Setter Property="AreRowDetailsFrozen" Value="True" />
             <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
@@ -145,6 +170,8 @@
             <Setter Property="ClipboardCopyMode" Value="IncludeHeader" />
             <Setter Property="RowDetailsVisibilityMode" Value="Collapsed" />
             <Setter Property="RowBackground" Value="Transparent" />
+            <Setter Property="AlternationCount" Value="2" />
+            <Setter Property="AlternatingRowBackground" Value="{DynamicResource RowAlternateBrush}" />
             <Setter Property="RowHeaderWidth" Value="36" />
             <Setter Property="ContextMenu">
                 <Setter.Value><ContextMenu><MenuItem Header="{DynamicResource TableCopyLabel}" Command="ApplicationCommands.Copy" CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" /></ContextMenu></Setter.Value>
@@ -225,8 +252,9 @@
             <Setter Property="BorderThickness" Value="{DynamicResource StrokeControlThickness}" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Style.Triggers>
+                <Trigger Property="AlternationIndex" Value="1"><Setter Property="Background" Value="{DynamicResource RowAlternateBrush}" /></Trigger>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource SurfaceCardHoverBrush}" />
                 </Trigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="{DynamicResource RowSelectedBrush}" />

@@ -100,8 +100,8 @@ internal static class WifiWorkspaceLayout
             var b = ((Expander)root.FindName("PriorityNetworksExpander")).IsExpanded;
             var nearbyTable = (DataGrid)root.FindName("NearbyGrid");
             var priorityTable = (DataGrid)root.FindName("ProfileGrid");
-            var leftMinimum = a ? MinimumWidth(nearbyTable) : 192;
-            var rightMinimum = b ? MinimumWidth(priorityTable) : 192;
+            var leftMinimum = a ? MinimumWidth(nearbyTable) + CardInset(nearby) : 192;
+            var rightMinimum = b ? MinimumWidth(priorityTable) + CardInset(priority) : 192;
             var gap = new GridLength((double)root.FindResource("WifiSplitGap"));
             var horizontal = root.ActualWidth >= (double)root.FindResource("WifiWorkspaceBreakpoint")
                 && region.ActualWidth + .5 >= leftMinimum + rightMinimum + gap.Value;
@@ -122,7 +122,13 @@ internal static class WifiWorkspaceLayout
             else viewport.SetResourceReference(Control.PaddingProperty, "SpacingScrollViewport");
             var ratio = horizontal ? state.Preferences.HorizontalRatio : state.Preferences.VerticalRatio;
             if (horizontal && a && b)
-                ratio = Math.Clamp(ratio, leftMinimum / (region.ActualWidth - gap.Value), 1 - rightMinimum / (region.ActualWidth - gap.Value));
+            {
+                var available = region.ActualWidth - gap.Value;
+                var minimum = leftMinimum / available;
+                // 恰好容纳两栏时，浮点除法可能使上界比下界小一个尾数位。
+                var maximum = Math.Max(minimum, 1 - rightMinimum / available);
+                ratio = Math.Clamp(ratio, minimum, maximum);
+            }
             // 双栏折叠保留可操作标题宽度，竖排折叠自然只占标题高度。
             var first = a ? new GridLength(ratio, GridUnitType.Star) : horizontal ? new GridLength(192) : GridLength.Auto;
             var last = b ? new GridLength(1 - ratio, GridUnitType.Star) : horizontal ? new GridLength(192) : GridLength.Auto;
@@ -160,6 +166,10 @@ internal static class WifiWorkspaceLayout
         }
         finally { state.Applying = false; }
     }
+
+    // 卡片描边和留白属于列预算之外，避免新增表面挤占列表的必要列。
+    private static double CardInset(FrameworkElement element) => element is Border card
+        ? card.Padding.Left + card.Padding.Right + card.BorderThickness.Left + card.BorderThickness.Right : 0;
 
     private static double MinimumWidth(DataGrid table) => table.RowHeaderWidth
         + (double)table.FindResource("OverlayScrollHitWidth")

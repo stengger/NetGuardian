@@ -29,7 +29,9 @@ public sealed class UiAuditCaptureTests
             nav.SelectionChanged += (_, _) => PanelNavigationPresenter.Show(window, (nav.SelectedItem as PanelNavigationItem)?.Tag as string, localizer);
             nav.SelectPanel("StatusPanel");
             // 示例数据仅用于离屏渲染，固定组数便于发现点击区域或文字裁切。
-            Text("HealthStateText", localizer.T("Healthy")); Text("HealthStateIcon", "✓");
+            Text("HealthStateText", localizer.T("Healthy"));
+            var healthIcon = (Wpf.Ui.Controls.SymbolIcon)window.FindName("HealthStateIcon");
+            healthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Checkmark24;
             Text("HeaderStateText", localizer.T("BackgroundMonitoring")); Text("MonitorStateText", localizer.T("BackgroundMonitoring"));
             Text("SummaryText", "网关、DNS 和 HTTPS 检查均已通过。"); Text("CurrentSsidText", "Lab Wi-Fi");
             Text("NextCheckText", "45 s"); Text("FailureStreakText", "0");
@@ -40,8 +42,8 @@ public sealed class UiAuditCaptureTests
             {
                 Text($"Home{name}Value", value); Text($"Home{name}Samples", "2 / 2 个样本成功");
             }
-            foreach (var name in new[] { "HealthStateText", "HealthStateIcon" })
-                AppThemePolicy.BindBrush((TextBlock)window.FindName(name), TextBlock.ForegroundProperty, "StatusHealthyBrush");
+            AppThemePolicy.BindBrush((TextBlock)window.FindName("HealthStateText"), TextBlock.ForegroundProperty, "StatusHealthyBrush");
+            AppThemePolicy.BindBrush(healthIcon, Wpf.Ui.Controls.SymbolIcon.ForegroundProperty, "StatusHealthyBrush");
             ((System.Windows.Shapes.Ellipse)window.FindName("StatusDot")).SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "StatusHealthyBrush");
             ((ListBox)window.FindName("RecentEventsList")).ItemsSource = new[] { new { TimeText = "09:41", Summary = "连接正常，后台守护继续监控。" } };
             ((TextBlock)window.FindName("RecentEventsEmptyText")).Visibility = Visibility.Collapsed;
@@ -161,7 +163,7 @@ public sealed class UiAuditCaptureTests
             ((Panel)window.Content).Background = (Brush)window.FindResource("ApplicationBackgroundBrush");
             PopulateLabels(window);
             Populate(window, count);
-            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "ReportsWorkspace", "LogPanel", "DiagnosticReportTab", "SettingsPanel" })
+            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "OptimizationPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "ReportsWorkspace", "LogPanel", "DiagnosticReportTab", "SettingsPanel" })
             {
                 DesktopFixture.ShowPage(window, page);
                 DesktopFixture.Layout(window, width, height);

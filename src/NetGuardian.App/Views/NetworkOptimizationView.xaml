@@ -2,7 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-             xmlns:presentation="clr-namespace:NetGuardian.App.Presentation">
+             xmlns:presentation="clr-namespace:NetGuardian.App.Presentation" Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining">
     <UserControl.Resources>
         <Style x:Key="OptimizationCaption" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -15,15 +15,35 @@
         <StackPanel>
             <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}" Padding="{DynamicResource SpacingCompactCardPadding}">
                 <StackPanel>
-                    <WrapPanel>
+                    <WrapPanel x:Name="OptimizationToolbar">
                         <Button x:Name="RunButton" Click="Run_Click" Content="一键全面体检" Style="{DynamicResource PrimaryButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="CancelButton" Click="Cancel_Click" Content="取消" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="BaselineMenuButton" Click="ActionMenu_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" Tag="{Binding ElementName=BaselineMenuSources}" AutomationProperties.Name="基线">
+                            <StackPanel Orientation="Horizontal"><TextBlock x:Name="BaselineMenuLabel" Text="基线" /><ui:SymbolIcon Symbol="ChevronDown16" FontSize="12" Margin="8,0,0,0" /></StackPanel>
+                            <Button.ContextMenu><ContextMenu>
+                                <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Command="{Binding PlacementTarget.Tag.Children[0].Command, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="Baseline_Click" />
+                                <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Command="{Binding PlacementTarget.Tag.Children[1].Command, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="Retest_Click" />
+                                <MenuItem Header="{Binding PlacementTarget.Tag.Children[2].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[2].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Command="{Binding PlacementTarget.Tag.Children[2].Command, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="Clear_Click" />
+                            </ContextMenu></Button.ContextMenu>
+                        </Button>
+                        <Button x:Name="ExportMenuButton" Click="ActionMenu_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" Tag="{Binding ElementName=ExportMenuSources}" AutomationProperties.Name="导出">
+                            <StackPanel Orientation="Horizontal"><TextBlock x:Name="ExportMenuLabel" Text="导出" /><ui:SymbolIcon Symbol="ChevronDown16" FontSize="12" Margin="8,0,0,0" /></StackPanel>
+                            <Button.ContextMenu><ContextMenu>
+                                <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Command="{Binding PlacementTarget.Tag.Children[0].Command, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="Copy_Click" />
+                                <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Command="{Binding PlacementTarget.Tag.Children[1].Command, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="Export_Click" />
+                            </ContextMenu></Button.ContextMenu>
+                        </Button>
+                    </WrapPanel>
+                    <!-- 保留原操作对象及状态更新绑定，菜单入口复用相同事件与 Command。 -->
+                    <StackPanel x:Name="BaselineMenuSources" Visibility="Collapsed">
                         <Button x:Name="BaselineButton" Click="Baseline_Click" Content="设为优化前基线" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="RetestButton" Click="Retest_Click" Content="优化后复测对比" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="ClearButton" Click="Clear_Click" Content="清除基线" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                    </StackPanel>
+                    <StackPanel x:Name="ExportMenuSources" Visibility="Collapsed">
                         <Button x:Name="CopyButton" Click="Copy_Click" Content="复制脱敏摘要" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="ExportButton" Click="Export_Click" Content="导出报告" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
-                    </WrapPanel>
+                    </StackPanel>
                     <ui:ToggleSwitch x:Name="AwdlToggle" Margin="0,2" />
                     <TextBlock x:Name="StatusText" Style="{StaticResource OptimizationCaption}" AutomationProperties.LiveSetting="Polite" />
                     <TextBlock x:Name="BaselineText" Style="{StaticResource OptimizationCaption}" />
@@ -115,7 +135,7 @@
                             <ComboBoxItem x:Name="RoamingDuration60" />
                             <ComboBoxItem x:Name="RoamingDuration120" />
                         </ComboBox>
-                        <Button x:Name="StartRoamingButton" Click="StartRoaming_Click" Style="{DynamicResource PrimaryButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
+                        <Button x:Name="StartRoamingButton" Click="StartRoaming_Click" Style="{DynamicResource SecondaryButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="StopRoamingButton" Click="StopRoaming_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                         <Button x:Name="CancelRoamingButton" Click="CancelRoaming_Click" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" />
                     </WrapPanel>

@@ -5,7 +5,9 @@
     <!-- Theme-independent design tokens (U2 §3.5). -->
     <!-- 中文明确采用简体 UI 字体，英文及数字保留 Segoe UI。 -->
     <Thickness x:Key="SpacingHeroInset">24,20</Thickness>
-    <FontFamily x:Key="AppFontFamily">Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
+    <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
+
+    <FontFamily x:Key="AppDisplayFontFamily">Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
 
     <!-- Type scale: 6 steps. -->
     <sys:Double x:Key="FontCaption">12</sys:Double>
@@ -42,8 +44,8 @@
     <sys:Double x:Key="FontDisplay">34</sys:Double>
 
     <!-- Corner radii: 2 steps (2px accent bars stay as decorative exceptions). -->
-    <CornerRadius x:Key="CornerControl">4</CornerRadius>
-    <CornerRadius x:Key="CornerCard">8</CornerRadius>
+    <CornerRadius x:Key="CornerControl">8</CornerRadius>
+    <CornerRadius x:Key="CornerCard">12</CornerRadius>
 
     <!-- Spacing scale. -->
     <Thickness x:Key="SpacingCardPadding">16</Thickness>
@@ -131,7 +133,7 @@
     <sys:Double x:Key="LatencyHttpsGood">300</sys:Double>
     <sys:Double x:Key="LatencyHttpsWarning">1000</sys:Double>
     <sys:Double x:Key="TrafficChartWidth">158</sys:Double>
-    <sys:Double x:Key="TrafficChartHeight">56</sys:Double>
+    <sys:Double x:Key="TrafficChartHeight">24</sys:Double>
     <Thickness x:Key="StrokeGroupDivider">0,0,0,1</Thickness>
     <Thickness x:Key="SpacingGroupBody">0,0,0,16</Thickness>
     <GridLength x:Key="FormColumnGap">16</GridLength>

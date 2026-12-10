@@ -47,13 +47,13 @@ public partial class MainWindow
         HomeGatewayLabel.Text = _localizer.T("QualityGatewayTiming");
         HomeDnsLabel.Text = _localizer.T("QualityDnsTiming");
         HomeHttpsLabel.Text = _localizer.T("QualityHttpsTiming");
-        HealthStateIcon.Text = report?.State switch
+        HealthStateIcon.Symbol = report?.State switch
         {
-            NetworkState.Healthy => "✓", NetworkState.Recovering => "↻",
-            NetworkState.GatewayIssue or NetworkState.DnsIssue or NetworkState.InternetIssue => "!",
-            null => "—", _ => "×"
+            NetworkState.Healthy => Wpf.Ui.Controls.SymbolRegular.Checkmark24, NetworkState.Recovering => Wpf.Ui.Controls.SymbolRegular.ArrowSync24,
+            NetworkState.GatewayIssue or NetworkState.DnsIssue or NetworkState.InternetIssue => Wpf.Ui.Controls.SymbolRegular.Warning24,
+            null => Wpf.Ui.Controls.SymbolRegular.Info24, _ => Wpf.Ui.Controls.SymbolRegular.ErrorCircle24
         };
-        AppThemePolicy.BindBrush(HealthStateIcon, TextBlock.ForegroundProperty, report?.State switch
+        AppThemePolicy.BindBrush(HealthStateIcon, Wpf.Ui.Controls.SymbolIcon.ForegroundProperty, report?.State switch
         {
             NetworkState.Healthy => "StatusHealthyBrush", NetworkState.Recovering or NetworkState.GatewayIssue
                 or NetworkState.DnsIssue or NetworkState.InternetIssue => "StatusWarningBrush",

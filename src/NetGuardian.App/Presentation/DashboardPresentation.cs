@@ -54,8 +54,8 @@ internal static class DashboardPresentation
         var hasAttempts = timing is { Attempted: > 0 };
         if (hasAttempts && timing!.Succeeded == 0) key = "StatusDangerBrush";
         else if (hasAttempts && timing!.Succeeded < timing.Attempted && key == "StatusHealthyBrush") key = "StatusWarningBrush";
-        var glyph = key switch { "StatusHealthyBrush" => "✓ ", "StatusWarningBrush" => "! ", "StatusDangerBrush" => "× ", _ => "" };
-        value.Text = glyph + (timing?.AverageMs is { } average && double.IsFinite(average) && average >= 0 ? $"{average:F0} ms" : "—");
+        value.Text = timing?.AverageMs is { } average && double.IsFinite(average) && average >= 0 ? $"{average:F0} ms"
+            : localizer.T(hasAttempts ? "MetricFailed" : "NotChecked");
         AppThemePolicy.BindBrush(value, TextBlock.ForegroundProperty, key);
         samples.Text = !hasAttempts ? localizer.T("QualityNotMeasured")
             : string.Format(localizer.T("QualityTimingSamples"), timing!.Succeeded, timing.Attempted, timing.Measured);

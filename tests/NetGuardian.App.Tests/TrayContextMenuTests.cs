@@ -43,7 +43,7 @@ public sealed class TrayContextMenuTests
             Assert.Equal(localizer.T("ShowWindow"), menu.GetCommand("ShowWindow").Header);
             Assert.InRange(menu.ActualWidth, 220, 320);
             var surface = (Border)menu.Template.FindName("MenuSurface", menu);
-            Assert.Equal(new CornerRadius(8), surface.CornerRadius);
+            Assert.Equal((CornerRadius)window.FindResource("CornerCard"), surface.CornerRadius);
             Assert.Equal(((SolidColorBrush)window.FindResource("SurfaceCardBrush")).Color, ((SolidColorBrush)surface.Background).Color);
             foreach (var key in new[] { "ShowWindow", "CheckNow", "StartMonitor", "Stop", "Exit" })
                 Assert.True(menu.GetCommand(key).ActualHeight >= 34);

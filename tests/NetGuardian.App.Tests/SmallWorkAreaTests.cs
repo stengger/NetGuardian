@@ -33,8 +33,14 @@ public sealed class SmallWorkAreaTests
             Assert.Same(actionBar, FindAncestor(action, actionBar));
             var surface = Assert.IsType<Border>(page);
             var reference = (Border)window.FindName("DnsPanel");
-            Assert.Equal(((SolidColorBrush)reference.Background).Color, ((SolidColorBrush)surface.Background).Color);
-            Assert.Equal(reference.Padding, surface.Padding);
+            Assert.Equal(Colors.Transparent, ((SolidColorBrush)surface.Background).Color);
+            Assert.Equal(new Thickness(0), surface.Padding);
+            foreach (var name in new[] { "NearbyNetworksCard", "PriorityNetworksCard" })
+            {
+                var card = (Border)window.FindName(name);
+                Assert.Equal(((SolidColorBrush)reference.Background).Color, ((SolidColorBrush)card.Background).Color);
+                Assert.Same(window.FindResource("SectionBorderStyle"), card.Style);
+            }
             foreach (var name in new[] { "WifiSelectionBar", "NearbyNetworksCard", "PriorityNetworksCard" })
             {
                 var child = (FrameworkElement)window.FindName(name);

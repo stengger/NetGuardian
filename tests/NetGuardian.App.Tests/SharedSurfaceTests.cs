@@ -15,7 +15,9 @@ public sealed class SharedSurfaceTests
             DesktopFixture.ShowPage(window, "WifiPanel");
             window.Resources["StrokeControlThickness"] = new Thickness(2);
             window.UpdateLayout();
-            Assert.Equal(new Thickness(2), ((Border)window.FindName("WifiPanel")).BorderThickness);
+            foreach (var name in new[] { "NearbyNetworksCard", "PriorityNetworksCard" })
+                Assert.Equal(new Thickness(2), ((Border)window.FindName(name)).BorderThickness);
+            Assert.Equal(new Thickness(0), ((Border)window.FindName("WifiPanel")).BorderThickness);
         });
     }
 

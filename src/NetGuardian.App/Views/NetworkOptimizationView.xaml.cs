@@ -86,6 +86,10 @@ public partial class NetworkOptimizationView : UserControl
     {
         _localizer = localizer;
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(localizer.Language);
+        BaselineMenuLabel.Text = localizer.Language == "en-US" ? "Baseline" : "基线";
+        ExportMenuLabel.Text = localizer.Language == "en-US" ? "Export" : "导出";
+        AutomationProperties.SetName(BaselineMenuButton, BaselineMenuLabel.Text);
+        AutomationProperties.SetName(ExportMenuButton, ExportMenuLabel.Text);
         RunButton.Content = T("Run");
         CancelButton.Content = localizer.T("Cancel");
         BaselineButton.Content = T("Baseline");
@@ -170,6 +174,8 @@ public partial class NetworkOptimizationView : UserControl
             ? string.Format(T("Timing"), Value(snapshot.GatewayAvgMs, " ms"), Value(snapshot.GatewayMaxMs, " ms"),
                 Value(snapshot.GatewayStdDevMs, " ms"))
             : snapshot?.PacketLossPercent is double loss ? $"{T("PacketLossPercent")} {Value(loss, "%")}" : "—";
+        foreach (var metric in new[] { BandValue, SignalValue, LinkValue, LatencyValue })
+            if (metric.Text == "—") metric.Text = _localizer.T(snapshot is null ? "NotChecked" : "QualityNotMeasured");
         var average = _comparison?.Metrics.FirstOrDefault(item => item.Metric == OptimizationMetric.GatewayAvgMs);
         var change = average is null ? null : FormatChange(average, _localizer);
         LatencyDetail.Text = change?.Text ?? "";
@@ -357,6 +363,14 @@ public partial class NetworkOptimizationView : UserControl
         if (sender is RadioButton { Tag: string band }) _band = band;
         RedrawSpectrum();
     }
+    private void ActionMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
     private void Run_Click(object sender, RoutedEventArgs e) => RunRequested?.Invoke(this, EventArgs.Empty);
     private void Retest_Click(object sender, RoutedEventArgs e) => RunRequested?.Invoke(this, EventArgs.Empty);
     private void Cancel_Click(object sender, RoutedEventArgs e) => CancelRequested?.Invoke(this, EventArgs.Empty);

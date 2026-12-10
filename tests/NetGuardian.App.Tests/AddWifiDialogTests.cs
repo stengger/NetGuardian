@@ -212,7 +212,7 @@ public sealed class AddWifiDialogTests
     {
         // 夹具没有 Application 启动过程，显式提供 AccentColorManager 正常生成的颜色键。
         // 采用可重复的蓝色样本，不冒充当前用户的系统强调色。
-        var color = (Color)ColorConverter.ConvertFromString(theme == Wpf.Ui.Appearance.ApplicationTheme.Dark ? "#6EA8FF" : "#2563EB");
+        var color = (Color)ColorConverter.ConvertFromString(theme == Wpf.Ui.Appearance.ApplicationTheme.Dark ? "#2B6CE6" : "#0067C0");
         dialog.Resources["AccentFillColorDefault"] = color;
         dialog.Resources["AccentFillColorSecondary"] = Color.FromArgb(229, color.R, color.G, color.B);
         dialog.Resources["AccentFillColorTertiary"] = Color.FromArgb(204, color.R, color.G, color.B);

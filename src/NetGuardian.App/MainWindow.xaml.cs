@@ -2234,8 +2234,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ((ComboBoxItem)CloseBehaviorComboBox.Items[2]).Content = _localizer.T("CloseTray");
         SidebarSpeedTitle.Text = _localizer.T("InterfaceTraffic");
         SidebarSpeedScopeText.Text = _localizer.T("InterfaceTrafficSummary");
-        SidebarUploadLegend.Text = "↑ " + _localizer.T("UploadSpeed");
-        SidebarDownloadLegend.Text = "↓ " + _localizer.T("DownloadSpeed");
+        SidebarUploadLegend.Text = _localizer.T("UploadSpeed");
+        SidebarDownloadLegend.Text = _localizer.T("DownloadSpeed");
         if (HealthStateText.Text == "" || HealthStateText.Text == "尚未检测" || HealthStateText.Text == "Not checked")
         {
             HealthStateText.Text = _localizer.T("NotChecked");
