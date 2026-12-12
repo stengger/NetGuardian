@@ -48,11 +48,21 @@
             <Grid Grid.Column="0">
                 <presentation:PanelNavigationView x:Name="RootNavigation" AutomationProperties.Name="NetGuardian" PaneDisplayMode="Left" IsPaneOpen="True" CompactPaneLength="56" OpenPaneLength="216" BorderBrush="Transparent" BorderThickness="0" SelectionChanged="RootNavigation_SelectionChanged" IsBackButtonVisible="Collapsed">
                     <presentation:PanelNavigationView.PaneHeader>
-                        <Grid x:Name="SidebarBrand" Margin="8,4,8,16" HorizontalAlignment="Left">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <Border Width="32" Height="32" Background="{DynamicResource PrimaryButtonBrush}" CornerRadius="{DynamicResource CornerControl}" ToolTip="NetGuardian">
-                                <ui:SymbolIcon x:Name="SidebarBrandIcon" Symbol="Shield24" Foreground="{DynamicResource PrimaryButtonTextBrush}" FontSize="22" AutomationProperties.Name="NetGuardian" />
-                            </Border>
+                        <Grid x:Name="SidebarBrand">
+                            <Grid.Style>
+                                <Style TargetType="Grid">
+                                    <Setter Property="HorizontalAlignment" Value="Center" />
+                                    <Setter Property="Margin" Value="0,4,0,16" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}}" Value="True">
+                                            <Setter Property="HorizontalAlignment" Value="Left" />
+                                            <Setter Property="Margin" Value="4,4,0,16" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Grid.Style>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Image x:Name="SidebarBrandIcon" Source="/NetGuardian;component/Assets/app-icon-256.png" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="NetGuardian" AutomationProperties.Name="NetGuardian" />
                             <StackPanel x:Name="SidebarBrandText" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text="NetGuardian" FontWeight="SemiBold" FontFamily="{DynamicResource AppDisplayFontFamily}" />
                                 <TextBlock x:Name="SidebarBrandSubtitle" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
@@ -138,13 +148,28 @@
                                     <ContentPresenter/>
                                 </ControlTemplate>
                             </GroupBox.Template>
-                            <Border x:Name="SidebarGuardPill" VerticalAlignment="Center" Margin="{DynamicResource SpacingSideGroup}" Padding="{DynamicResource SpacingCompactInset}" Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="{DynamicResource CornerCard}">
+                            <Border x:Name="SidebarGuardPill" VerticalAlignment="Center" CornerRadius="{DynamicResource CornerCard}" ToolTip="{Binding Text, ElementName=HeaderStateText}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Margin" Value="{DynamicResource SpacingSideGroup}" />
+                                        <Setter Property="Padding" Value="{DynamicResource SpacingCompactInset}" />
+                                        <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}}" Value="False">
+                                                <Setter Property="Margin" Value="0,0,0,12" />
+                                                <Setter Property="Padding" Value="0,4" />
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="HorizontalAlignment" Value="Center" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <StackPanel Orientation="Horizontal">
-                                    <Grid Width="18" Height="18" Margin="{DynamicResource SpacingIconGap}" VerticalAlignment="Center">
+                                    <Grid Width="18" Height="18" VerticalAlignment="Center">
                                         <Ellipse Fill="{Binding Fill, ElementName=StatusDot}" Opacity="0.12" />
                                         <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </Grid>
-                                    <TextBlock TextWrapping="Wrap" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}" x:Name="HeaderStateText" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" AutomationProperties.LiveSetting="Polite" />
+                                    <TextBlock TextWrapping="Wrap" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}" x:Name="HeaderStateText" Margin="6,0,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" AutomationProperties.LiveSetting="Polite" />
                                 </StackPanel>
                             </Border>
                         </GroupBox>
@@ -445,7 +470,7 @@
    <Button x:Name="HomeDiagnosticsButton" Click="OpenDiagnostics_Click" Style="{StaticResource WorkspaceLinkStyle}" Margin="12,0,0,0" VerticalAlignment="Center" />
   </WrapPanel>
   <StackPanel x:Name="StatusStandardView">
-  <Border Style="{DynamicResource StatusHeroCardStyle}" BorderBrush="{Binding Foreground, ElementName=HealthStateIcon}" Margin="{DynamicResource SpacingGroupGap}">
+  <Border Style="{DynamicResource StatusHeroCardStyle}" BorderBrush="{Binding Foreground, ElementName=HealthStateIcon}" Padding="20,12" Margin="{DynamicResource SpacingFieldGap}">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="5*" /><ColumnDefinition Width="2*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
     <Grid Margin="{DynamicResource SpacingWideInlineGap}"><Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -474,8 +499,8 @@
     </StackPanel>
    </Grid>
   </Border>
-  <presentation:DashboardMetricGrid Margin="{DynamicResource SpacingGroupGap}">
-      <Button x:Name="HomeGatewayLink" Grid.Column="0" Tag="Gateway" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
+  <presentation:DashboardMetricGrid Margin="{DynamicResource SpacingFieldGap}">
+      <Button x:Name="HomeGatewayLink" Padding="16,10" Grid.Column="0" Tag="Gateway" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
               AutomationProperties.Name="{Binding Text, ElementName=HomeGatewayLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingInlineGap}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="DesktopSignal24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
@@ -484,7 +509,7 @@
               <TextBlock x:Name="HomeGatewaySamples" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
       </Button>
-      <Button x:Name="HomeDnsLink" Grid.Column="1" Tag="Dns" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
+      <Button x:Name="HomeDnsLink" Padding="16,10" Grid.Column="1" Tag="Dns" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
               AutomationProperties.Name="{Binding Text, ElementName=HomeDnsLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingInlineSides}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Globe24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
@@ -493,7 +518,7 @@
               <TextBlock x:Name="HomeDnsSamples" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
       </Button>
-      <Button x:Name="HomeHttpsLink" Grid.Column="2" Tag="Https" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
+      <Button x:Name="HomeHttpsLink" Padding="16,10" Grid.Column="2" Tag="Https" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
               AutomationProperties.Name="{Binding Text, ElementName=HomeHttpsLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingLeadingGap}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Shield24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
@@ -503,17 +528,26 @@
           </StackPanel>
       </Button>
   </presentation:DashboardMetricGrid>
-   <Button x:Name="HomeIncidentButton" Visibility="{Binding Content, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" HorizontalContentAlignment="Left" Style="{StaticResource MetricLinkStyle}" Click="OpenIncidents_Click" Margin="{DynamicResource SpacingGroupGap}" />
-  <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
-  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}"><TextBlock x:Name="WeeklyPeriodText" Style="{DynamicResource SectionTitleStyle}"/><TextBlock x:Name="WeeklySummaryText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
-    <StackPanel Grid.Column="1"><TextBlock x:Name="WeeklyOutagesLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyOutagesText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}"/></StackPanel>
-    <StackPanel Grid.Column="2"><TextBlock x:Name="WeeklyRateLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyRateText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}" ToolTip="{Binding Text, ElementName=WeeklySummaryText}"/></StackPanel>
-   </Grid>
-  </Border>
   <Grid>
-   <Border Style="{DynamicResource SectionBorderStyle}" Margin="0"><StackPanel>
-    <WrapPanel Margin="{DynamicResource SpacingFieldGap}">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+   <Grid Margin="0,0,12,0">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Style="{DynamicResource SectionBorderStyle}">
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock x:Name="WeeklyPeriodText" Style="{DynamicResource SectionTitleStyle}"/>
+      <UniformGrid Columns="2" Margin="{DynamicResource SpacingFieldGap}">
+       <StackPanel><TextBlock x:Name="WeeklyOutagesLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyOutagesText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}"/></StackPanel>
+       <StackPanel><TextBlock x:Name="WeeklyRateLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyRateText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}" ToolTip="{Binding Text, ElementName=WeeklySummaryText}"/></StackPanel>
+      </UniformGrid>
+      <TextBlock x:Name="WeeklySummaryText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+     </StackPanel>
+    </Border>
+    <Button Grid.Row="1" x:Name="HomeIncidentButton" Visibility="{Binding Content, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" Style="{StaticResource MetricLinkStyle}" Click="OpenIncidents_Click" Padding="16,10" Margin="0,12,0,0">
+     <Button.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></Button.ContentTemplate>
+    </Button>
+   </Grid>
+   <Border Grid.Column="1" Style="{DynamicResource SectionBorderStyle}" Padding="12,8"><StackPanel>
+    <WrapPanel Margin="4,0,0,4">
         <TextBlock x:Name="RecentEventsTitle" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGroupGap}" />
         <Button x:Name="HomeLogsButton" Style="{StaticResource WorkspaceLinkStyle}" Click="OpenIncidents_Click" />
     </WrapPanel>
@@ -521,9 +555,11 @@
     <ListBox x:Name="RecentEventsList" AutomationProperties.Name="{Binding Text, ElementName=RecentEventsTitle}" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/></Style></ListBox.ItemContainerStyle>
      <ListBox.ItemTemplate><DataTemplate>
-         <Button Style="{StaticResource EventEntryLinkStyle}" Click="OpenEventLog_Click" HorizontalContentAlignment="Left" ToolTip="{Binding Summary}">
-             <StackPanel><TextBlock Text="{Binding TimeText}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                 <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" /></StackPanel>
+         <Button Style="{StaticResource EventEntryLinkStyle}" Click="OpenEventLog_Click" HorizontalContentAlignment="Stretch" MinHeight="32" Padding="4,2" ToolTip="{Binding Summary}" AutomationProperties.Name="{Binding Summary}">
+             <DockPanel>
+                 <TextBlock Text="{Binding TimeText}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                 <TextBlock Text="{Binding Summary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+             </DockPanel>
          </Button>
      </DataTemplate></ListBox.ItemTemplate>
     </ListBox>

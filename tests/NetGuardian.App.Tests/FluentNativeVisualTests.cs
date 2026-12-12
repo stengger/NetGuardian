@@ -193,7 +193,9 @@ public sealed class FluentNativeVisualTests
             DesktopFixture.Layout(window, 1040, 660);
             var brand = Assert.IsType<StackPanel>(window.FindName("SidebarBrandText"));
             Assert.Equal(expanded ? Visibility.Visible : Visibility.Collapsed, brand.Visibility);
-            var logo = Assert.IsType<Wpf.Ui.Controls.SymbolIcon>(window.FindName("SidebarBrandIcon"));
+            var logo = Assert.IsType<Image>(window.FindName("SidebarBrandIcon"));
+            Assert.Contains("app-icon-256.png", logo.Source.ToString());
+            Assert.True(logo.Source.Width > 0);
             Assert.True(logo.IsVisible);
             Assert.InRange(logo.TransformToAncestor(navigation).TransformBounds(new Rect(logo.RenderSize)).Right, 1, navigation.ActualWidth);
             if (expanded)

@@ -55,6 +55,39 @@ public sealed class UiAuditCaptureTests
                 Assert.InRange(bounds.Right, 1, window.ActualWidth); Assert.InRange(bounds.Bottom, 1, window.ActualHeight);
                 Assert.Equal(metrics[0].ActualHeight, metric.ActualHeight);
             }
+            HomeViewPresentation.Apply(window, "standard", localizer);
+            Text("SidebarCompactUploadText", "1.7Mi"); Text("SidebarCompactDownloadText", "65Ki");
+            Text("SummaryText", "轻量公网检测正常，本轮未执行网关和独立 DNS 诊断。");
+            Text("ReportContextText", "后台守护检查 · 轻量检测 · 2026-12-12 19:55:10");
+            ((TextBlock)window.FindName("ReportContextText")).Visibility = Visibility.Visible;
+            ((Button)window.FindName("HomeIncidentButton")).Content = "2026-12-11 21:42:55 · Lab Wi-Fi · 恢复动作后公网验证通过 · 观测 48 秒";
+            var events = (ListBox)window.FindName("RecentEventsList");
+            events.ItemsSource = Enumerable.Range(1, 6).Select(i => new
+            {
+                TimeText = $"2026-12-11 21:4{7-i}:55", Summary = $"示例事件 {i} · 连接正常，后台守护继续监控。"
+            }).ToArray();
+            foreach (var expanded in new[] { false, true })
+            {
+                nav.IsPaneOpen = expanded;
+                DesktopFixture.Layout(window, 1178, 758);
+                UiTransitionWait.Settle(window);
+                Assert.True(expanded ? nav.ActualWidth >= 200 : nav.ActualWidth <= 56, $"侧栏宽度 {nav.ActualWidth}");
+                DesktopFixture.Save(window, $"首页-{theme}-{expanded}.png");
+                var scroll = (ScrollViewer)window.FindName("StatusPanel");
+                Assert.True(scroll.ScrollableHeight == 0, $"概览内容高度 {scroll.ExtentHeight}，可用高度 {scroll.ViewportHeight}");
+                Assert.Equal(Visibility.Collapsed, scroll.ComputedVerticalScrollBarVisibility);
+                var last = (ListBoxItem)events.ItemContainerGenerator.ContainerFromIndex(5);
+                Assert.InRange(last.TransformToAncestor(scroll).TransformBounds(new Rect(last.RenderSize)).Bottom, 1, scroll.ActualHeight);
+                if (expanded) continue;
+                var dot = (System.Windows.Shapes.Ellipse)window.FindName("StatusDot");
+                Assert.Same(window.FindResource("StatusHealthyBrush"), dot.Fill);
+                foreach (var element in new FrameworkElement[] { dot, (Image)window.FindName("SidebarBrandIcon") })
+                {
+                    var bounds = element.TransformToAncestor(nav).TransformBounds(new Rect(element.RenderSize));
+                    Assert.True(element.IsVisible && Math.Abs(bounds.Left + bounds.Width / 2 - nav.ActualWidth / 2) <= 1,
+                        $"{element.Name} 未居中，位置 {bounds}，侧栏宽 {nav.ActualWidth}");
+                }
+            }
             DesktopFixture.Save(window, $"首页-{theme}.png");
             Assert.True(nav.SelectPanel("ToolsPanel"));
             Assert.Equal("ToolsPanel", Assert.IsType<PanelNavigationItem>(nav.SelectedItem).Tag);
