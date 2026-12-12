@@ -797,28 +797,18 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         MetricReturnButton.Visibility = Visibility.Visible;
         MetricReturnButton.Focus();
         var group = (sender as Button)?.Tag as string;
-        var sample = group is null ? null : _reportSelection.Measurement(group);
-        if (group is not null && sample is null)
+        if (_reportSelection.Diagnostics(group) is not { } target)
         {
             if (_qualitySession.ClearPreview()) RefreshQualityUi();
             return;
         }
-        var report = sample?.Report ?? _reportSelection.Report;
-        if (report is null || !_qualitySession.Preview(report, sample?.Origin ?? _reportSelection.Origin)) return;
+        if (!_qualitySession.Preview(target.Report, target.Origin)) return;
         RefreshQualityUi();
-        if (sample is not null && sample.Report.CheckedAt != _reportSelection.Report?.CheckedAt)
+        if (target.Report != _reportSelection.Report)
             QualityScopeText.Text += " · " + _localizer.T("MetricSkipped");
-        var probe = report.Probes.Where(item => group switch
-        {
-            "Gateway" => item.Name is "Gateway ping" or "Default gateway",
-            "Dns" => item.Name.StartsWith("DNS ", StringComparison.OrdinalIgnoreCase),
-            "Https" => item.Name.StartsWith("HTTPS ", StringComparison.OrdinalIgnoreCase),
-            _ => true
-        }).OrderBy(item => item.Ok).FirstOrDefault();
-        if (probe is null) return;
-        var index = report.Probes.IndexOf(probe);
-        QualityProbeGrid.SelectedIndex = index;
-        QualityProbeGrid.ScrollIntoView(_qualityRows[index]);
+        if (target.Index < 0) return;
+        QualityProbeGrid.SelectedIndex = target.Index;
+        QualityProbeGrid.ScrollIntoView(_qualityRows[target.Index]);
     }
 
     private void ShowPanelByTag(string? tag)
@@ -2237,10 +2227,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SidebarSpeedScopeText.Text = _localizer.T("InterfaceTrafficSummary");
         SidebarUploadLegend.Text = _localizer.T("UploadSpeed");
         SidebarDownloadLegend.Text = _localizer.T("DownloadSpeed");
-        if (HealthStateText.Text == "" || HealthStateText.Text == "尚未检测" || HealthStateText.Text == "Not checked")
-        {
-            HealthStateText.Text = _localizer.T("NotChecked");
-        }
 
         ApplyHomeViewLanguage();
         ApplyTooltips();

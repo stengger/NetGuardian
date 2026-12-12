@@ -44,6 +44,7 @@ internal static class HomeViewPresentation
         ((TextBlock)window.FindName("SidebarBrandSubtitle")).Text = localizer.T("BrandSubtitle");
         ((Button)window.FindName("HomeViewStandardButton")).Content = localizer.T("HomeViewStandard");
         ((Button)window.FindName("HomeViewMinimalButton")).Content = localizer.T("HomeViewMinimal");
+        ((Button)window.FindName("HomeDiagnosticsButton")).Content = localizer.T("ProbeDetails");
         ((Button)window.FindName("MinimalStandardLink")).Content = localizer.T("HomeViewSwitchStandard");
         ((TextBlock)window.FindName("MinimalRingLabel")).Text = localizer.T("HomeViewProbes");
         ((Button)window.FindName("WifiMoreButton")).Content = localizer.T("WifiMore");
@@ -64,12 +65,13 @@ internal static class HomeViewPresentation
         }
     }
 
-    internal static string RingBrushKey(ProbeTimingSummary? timing, bool recovering)
-        => timing is not { Attempted: > 0 } ? "CardStrokeColorDefaultBrush"
+    internal static string RingBrushKey(ProbeTimingSummary? timing, bool recovering, MeasurementFreshness freshness)
+        => freshness == MeasurementFreshness.Expired || timing is not { Attempted: > 0 } ? "CardStrokeColorDefaultBrush"
         : timing.Succeeded == 0 ? "StatusDangerBrush"
-        : recovering || timing.Succeeded < timing.Attempted ? "StatusWarningBrush" : "StatusHealthyBrush";
+        : recovering || freshness == MeasurementFreshness.Skipped || timing.Succeeded < timing.Attempted ? "StatusWarningBrush" : "StatusHealthyBrush";
 
-    internal static void RenderRing(Window window, string kind, ProbeTimingSummary? timing, bool recovering)
+    internal static void RenderRing(Window window, string kind, ProbeTimingSummary? timing, bool recovering,
+        MeasurementFreshness freshness = MeasurementFreshness.Current)
         => AppThemePolicy.BindBrush((Path)window.FindName("Minimal" + kind + "Arc"), Shape.StrokeProperty,
-            RingBrushKey(timing, recovering));
+            RingBrushKey(timing, recovering, freshness));
 }

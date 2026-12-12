@@ -18,7 +18,7 @@ internal static class WindowShortcutRouter
         {
             if (input is TextBox { AcceptsReturn: true } or RichTextBox) return false;
             var check = (Button)window.FindName("CheckNowButton");
-            if (!check.IsVisible || !check.IsEnabled) return false;
+            if (!check.IsEnabled) return false;
             refresh();
             return true;
         }

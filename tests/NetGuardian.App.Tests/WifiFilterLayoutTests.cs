@@ -9,6 +9,33 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class WifiFilterLayoutTests
 {
+    [Fact]
+    public void 窄窗口英文排序选项完整显示()
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            var language = new NetGuardian.Core.Localization.Localizer();
+            language.SetLanguage("en-US");
+            DesktopFixture.ShowPage(window, "WifiPanel");
+            var sort = (ComboBox)window.FindName("NearbySortComboBox");
+            foreach (var key in new[] { "WifiSortSignal", "WifiSortName" })
+            {
+                var label = language.T(key);
+                sort.SelectedIndex = key == "WifiSortSignal" ? 0 : 1;
+                ((ComboBoxItem)sort.SelectedItem).Content = label;
+                DesktopFixture.Layout(window, 960, 500);
+                var selection = DesktopFixture.Descendants(sort).OfType<ContentPresenter>()
+                    .First(e => e.Content == sort.SelectionBoxItem && e.ActualHeight > 0);
+                var text = new TextBlock { Text = label, FontFamily = sort.FontFamily, FontSize = sort.FontSize, FontWeight = sort.FontWeight };
+                text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.True(selection.ActualWidth + 1 >= text.DesiredSize.Width,
+                    $"{label} 需要 {text.DesiredSize.Width}，可用宽度 {selection.ActualWidth}");
+            }
+        });
+    }
+
     [Theory]
     [InlineData(1040, 660, "Dark")]
     [InlineData(1180, 758, "Dark")]

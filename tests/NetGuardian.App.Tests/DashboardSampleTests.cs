@@ -64,7 +64,52 @@ public class DashboardSampleTests
         selection.TryAccept(Sample(0, "A", false), ConnectivityReportOrigin.Manual);
         selection.NetworkChanged(Start.AddMinutes(1));
         Assert.False(selection.TryAccept(new() { SampleStartedAt = Start, CheckedAt = Start.AddMinutes(2) }, ConnectivityReportOrigin.Background));
+        Assert.Null(selection.Report);
         Assert.Null(selection.Measurement("Dns"));
+    }
+
+    [Fact]
+    public void 地址通知迟到时只保留变化后测得的样本()
+    {
+        var selection = new ConnectivityReportSelection();
+        selection.TryAccept(Sample(0, "A", false), ConnectivityReportOrigin.Manual);
+        var current = Sample(2, "A", true);
+        selection.TryAccept(current, ConnectivityReportOrigin.Foreground);
+        selection.NetworkChanged(Start.AddMinutes(1));
+        selection.NetworkChanged(Start);
+        Assert.Same(current, selection.Report);
+        Assert.Same(current, selection.Measurement("Https")!.Report);
+        Assert.Null(selection.Measurement("Dns"));
+    }
+
+    [Theory]
+    [InlineData("Gateway")]
+    [InlineData("Dns")]
+    [InlineData("Https")]
+    [InlineData(null)]
+    public void 无延迟样本时定位本次断网故障(string? group)
+    {
+        var selection = new ConnectivityReportSelection();
+        Assert.Null(selection.Diagnostics(group));
+        var report = new ConnectivityReport { State = NetworkState.WifiDisconnected,
+            Probes = [new("Adapter", true), new("Wi-Fi connection", false)] };
+        selection.TryAccept(report, ConnectivityReportOrigin.Background);
+        var target = selection.Diagnostics(group)!.Value;
+        Assert.Same(report, target.Report);
+        Assert.Equal(ConnectivityReportOrigin.Background, target.Origin);
+        Assert.Equal(1, target.Index);
+    }
+
+    [Fact]
+    public void 历史卡片保留来源而检测明细始终指向本次报告()
+    {
+        var selection = new ConnectivityReportSelection();
+        var full = Sample(0, "A", false, false);
+        var light = Sample(1, "A", true);
+        selection.TryAccept(full, ConnectivityReportOrigin.Manual);
+        selection.TryAccept(light, ConnectivityReportOrigin.Background);
+        Assert.Equal((full, ConnectivityReportOrigin.Manual, 1), selection.Diagnostics("Dns")!.Value);
+        Assert.Same(light, selection.Diagnostics(null)!.Value.Report);
     }
 
     [Fact]
@@ -76,19 +121,31 @@ public class DashboardSampleTests
             var caption = (System.Windows.Controls.TextBlock)window.FindName("HomeDnsSamples");
             var selection = new ConnectivityReportSelection();
             var text = new NetGuardian.Core.Localization.Localizer();
-            void Render(int minute) => DashboardPresentation.RenderMeasurement(value, caption, selection.Measurement("Dns"),
-                "Dns", text, Start.AddMinutes(minute), 90, true);
+            void Render(int minute)
+            {
+                var sample = selection.Measurement("Dns");
+                var freshness = selection.Freshness(sample, Start.AddMinutes(minute), 90);
+                DashboardPresentation.RenderMeasurement(value, caption, sample, "Dns", text, freshness);
+                HomeViewPresentation.RenderRing(window, "Dns", sample?.Timing, false, freshness);
+            }
+            var arc = (System.Windows.Shapes.Path)window.FindName("MinimalDnsArc");
             Render(0);
             Assert.Contains("等待", caption.Text);
+            Assert.Same(window.FindResource("CardStrokeColorDefaultBrush"), arc.Stroke);
             selection.TryAccept(Sample(0, "A", false), ConnectivityReportOrigin.Manual);
+            Render(0);
+            Assert.Same(window.FindResource("StatusHealthyBrush"), arc.Stroke);
             selection.TryAccept(Sample(1, "A", true), ConnectivityReportOrigin.Foreground);
             Render(1);
             Assert.Contains("12 ms", value.Text);
             Assert.Contains("跳过", caption.Text);
-            Render(31);
+            Assert.Same(window.FindResource("StatusWarningBrush"), arc.Stroke);
+            Render(5);
             Assert.Contains("过期", caption.Text);
+            Assert.Same(window.FindResource("CardStrokeColorDefaultBrush"), arc.Stroke);
             selection.TryAccept(Sample(32, "A", false, false), ConnectivityReportOrigin.Foreground);
             Render(32);
+            Assert.Same(window.FindResource("StatusDangerBrush"), arc.Stroke);
             Assert.Contains("失败", value.Text);
             Assert.Contains("12 ms", caption.Text);
         });

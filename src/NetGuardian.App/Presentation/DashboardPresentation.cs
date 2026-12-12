@@ -16,7 +16,7 @@ internal static class DashboardPresentation
         : value <= good ? "StatusHealthyBrush" : value <= warning ? "StatusWarningBrush" : "StatusDangerBrush";
 
     internal static void RenderMeasurement(TextBlock value, TextBlock samples, DashboardMeasurement? sample,
-        string kind, Localizer localizer, DateTimeOffset now, int intervalSeconds, bool skipped)
+        string kind, Localizer localizer, MeasurementFreshness freshness)
     {
         RenderTiming(value, samples, sample?.Timing, kind, localizer);
         if (sample is null)
@@ -35,12 +35,12 @@ internal static class DashboardPresentation
         }
         else if (sample.Timing.Succeeded < sample.Timing.Attempted)
             caption += $" · {sample.Timing.Succeeded}/{sample.Timing.Attempted}";
-        if (sample.Expired(now, intervalSeconds))
+        if (freshness == MeasurementFreshness.Expired)
         {
             caption += " · " + localizer.T("MetricExpired");
             AppThemePolicy.BindBrush(value, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         }
-        else if (skipped) caption += " · " + localizer.T("MetricSkipped");
+        else if (freshness == MeasurementFreshness.Skipped) caption += " · " + localizer.T("MetricSkipped");
         samples.Text = caption;
         value.ToolTip = samples.ToolTip = $"{at:g} · {details} · {caption}";
     }

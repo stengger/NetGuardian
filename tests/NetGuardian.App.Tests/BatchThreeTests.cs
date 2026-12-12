@@ -151,7 +151,15 @@ public sealed class BatchThreeTests
             Assert.False(Handle(Key.F5, ModifierKeys.None, new TextBox { AcceptsReturn = true }));
             Assert.False(Handle(Key.F5, ModifierKeys.None, new RichTextBox()));
             check.IsEnabled = false; Assert.False(Handle(Key.F5, ModifierKeys.None));
-            check.IsEnabled = true; Navigate("SettingsPanel"); Assert.False(Handle(Key.F5, ModifierKeys.None));
+            foreach (var page in new[] { "WifiPanel", "ToolsPanel", "OptimizationPanel", "ConfigurationWorkspace", "PolicyPanel", "ReportsWorkspace", "SettingsPanel" })
+            {
+                Navigate(page);
+                check.IsEnabled = true;
+                Assert.True(Handle(Key.F5, ModifierKeys.None));
+                check.IsEnabled = false;
+                Assert.False(Handle(Key.F5, ModifierKeys.None));
+            }
+            Assert.Equal(8, checks);
             Assert.False(Handle(Key.F, ModifierKeys.Control));
             Navigate("WifiPanel"); DesktopFixture.Layout(window, 1180, 760);
             var search = (TextBox)window.FindName("NearbySearchTextBox"); search.Text = "Lab";
@@ -161,6 +169,18 @@ public sealed class BatchThreeTests
             Assert.True(Handle(Key.F, ModifierKeys.Control)); Assert.Equal("error", search.SelectedText);
             Navigate("IncidentPanel"); Assert.False(Handle(Key.F, ModifierKeys.Control));
         });
+    }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en-US")]
+    public void 首次引导与实际导航和按钮一致(string language)
+    {
+        var localizer = new Localizer();
+        localizer.SetLanguage(language);
+        var guide = localizer.T("FirstRunGuide");
+        foreach (var key in new[] { "Wifi", "RecoveryWorkspace", "StartMonitor" })
+            Assert.Contains(localizer.T(key), guide);
     }
 
     [Theory]

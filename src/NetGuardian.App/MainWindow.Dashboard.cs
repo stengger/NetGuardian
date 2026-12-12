@@ -1,4 +1,5 @@
 using System;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using NetGuardian.App.Presentation;
@@ -34,6 +35,14 @@ public partial class MainWindow
     private void RenderDashboardMetrics(ConnectivityReport? report)
     {
         var now = DateTimeOffset.Now;
+        HomeDiagnosticsButton.IsEnabled = report is not null;
+        if (report is null)
+        {
+            HealthStateText.Text = _localizer.T(_reportSelection.WaitingForRecheck ? "WaitingForRecheck" : "NotChecked");
+            AppThemePolicy.BindBrush(HealthStateText, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            SummaryText.Text = ReportContextText.Text = string.Empty;
+            ReportContextText.Visibility = Visibility.Collapsed;
+        }
         _nextMetricRefresh = now.AddMinutes(1);
         Render(HomeGatewayValue, HomeGatewaySamples, "Gateway");
         Render(HomeDnsValue, HomeDnsSamples, "Dns");
@@ -41,9 +50,9 @@ public partial class MainWindow
         void Render(TextBlock value, TextBlock text, string kind)
         {
             var sample = _reportSelection.Measurement(kind);
-            HomeViewPresentation.RenderRing(this, kind, sample?.Timing, report?.State == NetworkState.Recovering);
-            DashboardPresentation.RenderMeasurement(value, text, sample, kind, _localizer,
-                now, _settings.Policy.CheckIntervalSeconds, sample?.Report.CheckedAt != report?.CheckedAt);
+            var freshness = _reportSelection.Freshness(sample, now, _settings.Policy.CheckIntervalSeconds);
+            HomeViewPresentation.RenderRing(this, kind, sample?.Timing, report?.State == NetworkState.Recovering, freshness);
+            DashboardPresentation.RenderMeasurement(value, text, sample, kind, _localizer, freshness);
         }
         HomeGatewayLabel.Text = _localizer.T("QualityGatewayTiming");
         HomeDnsLabel.Text = _localizer.T("QualityDnsTiming");

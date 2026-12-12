@@ -442,6 +442,7 @@
      <Button x:Name="HomeViewMinimalButton" Tag="minimal" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
     </StackPanel>
    </Border>
+   <Button x:Name="HomeDiagnosticsButton" Click="OpenDiagnostics_Click" Style="{StaticResource WorkspaceLinkStyle}" Margin="12,0,0,0" VerticalAlignment="Center" />
   </WrapPanel>
   <StackPanel x:Name="StatusStandardView">
   <Border Style="{DynamicResource StatusHeroCardStyle}" BorderBrush="{Binding Foreground, ElementName=HealthStateIcon}" Margin="{DynamicResource SpacingGroupGap}">
