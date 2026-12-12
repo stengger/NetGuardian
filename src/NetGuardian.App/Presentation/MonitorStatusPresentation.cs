@@ -5,12 +5,13 @@ using NetGuardian.Core.Runtime;
 namespace NetGuardian.App.Presentation;
 
 internal sealed record MonitorStatusPresentation(string ActivityText, string OwnerText, string Hint, string BrushKey,
-    bool CanStart, bool CanStop, bool HasBackground, bool CanCheck)
+    bool CanStart, bool CanStop, bool HasBackground, bool CanCheck, bool ManageBackground = false)
 {
     public void ApplyToggle(System.Windows.Controls.Button button, bool monitoring, Localizer localizer)
     {
-        button.Content = localizer.T(monitoring ? "StopMonitor" : "StartMonitor");
-        button.IsEnabled = monitoring ? CanStop : CanStart;
+        button.Tag = ManageBackground;
+        button.Content = localizer.T(ManageBackground ? "ManageBackground" : monitoring ? "StopMonitor" : "StartMonitor");
+        button.IsEnabled = ManageBackground || (monitoring ? CanStop : CanStart);
         button.ToolTip = Hint;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(button, true);
     }
@@ -28,7 +29,7 @@ internal sealed record MonitorStatusPresentation(string ActivityText, string Own
                 "StatusWarningBrush", false, false, true, false);
         if (!monitoring && background is { State: not "Stopped" } && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(30))
             return new(T(background.IsChecking ? "BackgroundChecking" : "BackgroundMonitoring"), T("BackgroundMonitoring"),
-                T("BackgroundControlHint"), background.IsChecking ? "StatusWarningBrush" : "StatusHealthyBrush", false, false, true, !checking && !background.IsChecking);
+                T("BackgroundControlHint"), background.IsChecking ? "StatusWarningBrush" : "StatusHealthyBrush", false, false, true, !checking && !background.IsChecking, ManageBackground: true);
         return new(T(checking ? "Checking" : monitoring ? "Monitoring" : "Stopped"), T(monitoring ? "Monitoring" : "Stopped"),
             T(monitoring ? "ForegroundMonitoringHint" : "MonitoringIdleHint"),
             checking ? "StatusWarningBrush" : monitoring ? "StatusHealthyBrush" : "TextFillColorSecondaryBrush", !monitoring && !checking, monitoring, false, !checking);

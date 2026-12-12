@@ -245,6 +245,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async void MonitorToggle_Click(object sender, RoutedEventArgs e)
     {
         if (!MonitorToggleButton.IsEnabled) return;
+        if (MonitorToggleButton.Tag is true)
+        {
+            ShowPanelByTag("PolicyPanel");
+            GuardStatusCard.BringIntoView();
+            return;
+        }
         if (_engine.IsMonitoring) StopMonitoring();
         else await StartMonitoringAsync();
     }
@@ -1798,15 +1804,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (_resourcesCleaned) return;
         var unchanged = _reportSelection.Report?.CheckedAt == report.CheckedAt && _reportSelection.Origin == origin;
         if (!_reportSelection.TryAccept(report, origin) || unchanged && !forceRefresh) return;
-        HealthStateText.Text = StateText(report.State);
         RenderDashboardMetrics(report);
-        AppThemePolicy.BindBrush(HealthStateText, TextBlock.ForegroundProperty, report.State switch
-        {
-            NetworkState.Healthy => "StatusHealthyBrush",
-            NetworkState.Recovering => "StatusWarningBrush",
-            NetworkState.GatewayIssue or NetworkState.DnsIssue or NetworkState.InternetIssue => "StatusWarningBrush",
-            _ => "StatusDangerBrush"
-        });
         SummaryText.Text = LocalizeSummary(report.Summary);
         ReportContextText.Text = ConnectivityReportPresentation.Context(report, origin, _localizer);
         ReportContextText.Visibility = Visibility.Visible;
@@ -2045,7 +2043,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         NextCheckLabel.Text = _localizer.T("NextCheck");
         CurrentNetworkLabel.Text = _localizer.T("CurrentNetwork");
         FailureStreakLabel.Text = _localizer.T("FailureStreak");
-        HomeLogsButton.Content = _localizer.T("AllIncidents");
+        WeeklyIncidentsButton.Content = _localizer.T("AllIncidents");
+        HomeLogsButton.Content = _localizer.T("IncidentAllLogs");
         RecoveryLogsButton.Content = _localizer.T("ViewRecoveryHistory");
         RecentRecoveryTitle.Text = _localizer.T("RecentRecovery");
         RecentRecoveryEmpty.Text = _localizer.T("NoRecoveryHistory");
@@ -2474,7 +2473,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private static string FormatRateCompact(double bytesPerSecond)
     {
-        var (value, unit) = FormatRateParts(bytesPerSecond);
+        var (value, unit) = FormatRateParts(bytesPerSecond, compact: true);
         return value + (unit switch
         {
             "KiB/s" => "Ki",
@@ -2484,7 +2483,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         });
     }
 
-    private static (string Value, string Unit) FormatRateParts(double bytesPerSecond)
+    private static (string Value, string Unit) FormatRateParts(double bytesPerSecond, bool compact = false)
     {
         var units = new[] { "B/s", "KiB/s", "MiB/s", "GiB/s" };
         var value = Math.Max(0, bytesPerSecond);
@@ -2495,7 +2494,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             unitIndex++;
         }
 
-        return (value >= 10 || unitIndex == 0 ? $"{value:F0}" : $"{value:F1}", units[unitIndex]);
+        return (value >= 10 || unitIndex == 0 ? $"{value:F0}" : compact ? $"{value:0.#}" : $"{value:F1}", units[unitIndex]);
     }
 
     private async Task RunUiActionAsync(Func<Task> action)

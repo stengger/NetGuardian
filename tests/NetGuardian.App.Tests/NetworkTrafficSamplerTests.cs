@@ -11,11 +11,11 @@ public sealed class NetworkTrafficSamplerTests
         var format = typeof(NetGuardian.App.MainWindow).GetMethod("FormatRateCompact", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
         Assert.Equal("512B", format.Invoke(null, [512d]));
         var kib = Assert.IsType<string>(format.Invoke(null, [1024d]));
-        Assert.StartsWith("1", kib);
-        Assert.EndsWith("Ki", kib);
+        Assert.Equal("1Ki", kib);
         var mib = Assert.IsType<string>(format.Invoke(null, [1048576d]));
-        Assert.StartsWith("1", mib);
-        Assert.EndsWith("Mi", mib);
+        Assert.Equal("1Mi", mib);
+        Assert.Equal("10Mi", format.Invoke(null, [9.99 * 1048576]));
+        Assert.Equal("1023Mi", format.Invoke(null, [1023d * 1048576]));
     }
 
     [Fact]

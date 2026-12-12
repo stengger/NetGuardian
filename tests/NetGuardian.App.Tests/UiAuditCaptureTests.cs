@@ -56,7 +56,18 @@ public sealed class UiAuditCaptureTests
                 Assert.Equal(metrics[0].ActualHeight, metric.ActualHeight);
             }
             HomeViewPresentation.Apply(window, "standard", localizer);
-            Text("SidebarCompactUploadText", "1.7Mi"); Text("SidebarCompactDownloadText", "65Ki");
+            var now = DateTimeOffset.Now;
+            MonitorStatusPresentation.Create(false, false, new(1, now, now, "Monitoring", false), now, localizer)
+                .ApplyToggle((Button)window.FindName("MonitorToggleButton"), false, localizer);
+            Text("HealthStateText", localizer.T("ConnectedHighLatency"));
+            healthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Warning24;
+            AppThemePolicy.BindBrush(healthIcon, Wpf.Ui.Controls.SymbolIcon.ForegroundProperty, "StatusWarningBrush");
+            AppThemePolicy.BindBrush((TextBlock)window.FindName("HealthStateText"), TextBlock.ForegroundProperty, "StatusWarningBrush");
+            Text("HomeHttpsValue", "736 ms");
+            AppThemePolicy.BindBrush((TextBlock)window.FindName("HomeHttpsValue"), TextBlock.ForegroundProperty, "StatusWarningBrush");
+            Text("HomeDnsSamples", "历史数据（已过期） · 12 分钟前");
+            AppThemePolicy.BindBrush((TextBlock)window.FindName("HomeDnsValue"), TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            Text("SidebarCompactUploadText", "1023Mi"); Text("SidebarCompactDownloadText", "65Ki");
             Text("SummaryText", "轻量公网检测正常，本轮未执行网关和独立 DNS 诊断。");
             Text("ReportContextText", "后台守护检查 · 轻量检测 · 2026-12-12 19:55:10");
             ((TextBlock)window.FindName("ReportContextText")).Visibility = Visibility.Visible;
@@ -78,7 +89,11 @@ public sealed class UiAuditCaptureTests
                 Assert.Equal(Visibility.Collapsed, scroll.ComputedVerticalScrollBarVisibility);
                 var last = (ListBoxItem)events.ItemContainerGenerator.ContainerFromIndex(5);
                 Assert.InRange(last.TransformToAncestor(scroll).TransformBounds(new Rect(last.RenderSize)).Bottom, 1, scroll.ActualHeight);
+                Assert.True(((Button)window.FindName("WeeklyIncidentsButton")).IsVisible);
+                Assert.True(((Button)window.FindName("HomeLogsButton")).IsVisible);
                 if (expanded) continue;
+                var rate = (TextBlock)window.FindName("SidebarCompactUploadText");
+                Assert.InRange(rate.TransformToAncestor(nav).TransformBounds(new Rect(rate.RenderSize)).Right, 1, nav.ActualWidth);
                 var dot = (System.Windows.Shapes.Ellipse)window.FindName("StatusDot");
                 Assert.Same(window.FindResource("StatusHealthyBrush"), dot.Fill);
                 foreach (var element in new FrameworkElement[] { dot, (Image)window.FindName("SidebarBrandIcon") })
@@ -89,6 +104,11 @@ public sealed class UiAuditCaptureTests
                 }
             }
             DesktopFixture.Save(window, $"首页-{theme}.png");
+            var failures = (TextBlock)window.FindName("FailureStreakText");
+            Assert.Same(window.FindResource("TextFillColorSecondaryBrush"), failures.Foreground);
+            failures.Text = "1";
+            UiTransitionWait.Settle(window);
+            Assert.Same(window.FindResource("StatusWarningBrush"), failures.Foreground);
             Assert.True(nav.SelectPanel("ToolsPanel"));
             Assert.Equal("ToolsPanel", Assert.IsType<PanelNavigationItem>(nav.SelectedItem).Tag);
             Text("QualityStateText", localizer.T("Healthy")); Text("QualityPassedText", "6 / 6 项检查通过 · Lab Wi-Fi");

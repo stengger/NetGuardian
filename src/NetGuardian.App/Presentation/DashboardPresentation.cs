@@ -15,14 +15,14 @@ internal static class DashboardPresentation
         latency is not { } value || !double.IsFinite(value) || value < 0 ? "TextFillColorSecondaryBrush"
         : value <= good ? "StatusHealthyBrush" : value <= warning ? "StatusWarningBrush" : "StatusDangerBrush";
 
-    internal static void RenderMeasurement(TextBlock value, TextBlock samples, DashboardMeasurement? sample,
-        string kind, Localizer localizer, MeasurementFreshness freshness)
+    internal static bool RenderMeasurement(TextBlock value, TextBlock samples, DashboardMeasurement? sample,
+        string kind, Localizer localizer, MeasurementFreshness freshness, DateTimeOffset now)
     {
-        RenderTiming(value, samples, sample?.Timing, kind, localizer);
+        var highLatency = RenderTiming(value, samples, sample?.Timing, kind, localizer);
         if (sample is null)
         {
             value.ToolTip = samples.ToolTip = samples.Text = localizer.T("MetricWaiting");
-            return;
+            return false;
         }
         var details = samples.Text;
         var at = sample.Report.CheckedAt.ToLocalTime();
@@ -37,15 +37,20 @@ internal static class DashboardPresentation
             caption += $" · {sample.Timing.Succeeded}/{sample.Timing.Attempted}";
         if (freshness == MeasurementFreshness.Expired)
         {
-            caption += " · " + localizer.T("MetricExpired");
+            var age = now - at;
+            var (key, count) = age.Days > 0 ? ("MetricDaysAgo", age.Days) : age.Hours > 0
+                ? ("MetricHoursAgo", age.Hours) : ("MetricMinutesAgo", age.Minutes);
+            caption = localizer.T("MetricExpired") + " · " + string.Format(localizer.T(key), count);
             AppThemePolicy.BindBrush(value, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         }
         else if (freshness == MeasurementFreshness.Skipped) caption += " · " + localizer.T("MetricSkipped");
         samples.Text = caption;
-        value.ToolTip = samples.ToolTip = $"{at:g} · {details} · {caption}";
+        value.ToolTip = samples.ToolTip = $"{at:yyyy-MM-dd HH:mm:ss} · {details}" +
+            (freshness == MeasurementFreshness.Current ? "" : " · " + caption);
+        return freshness == MeasurementFreshness.Current && highLatency;
     }
 
-    internal static void RenderTiming(TextBlock value, TextBlock samples, ProbeTimingSummary? timing,
+    internal static bool RenderTiming(TextBlock value, TextBlock samples, ProbeTimingSummary? timing,
         string kind, Localizer localizer)
     {
         var good = (double)value.FindResource("Latency" + kind + "Good");
@@ -60,5 +65,6 @@ internal static class DashboardPresentation
         samples.Text = !hasAttempts ? localizer.T("QualityNotMeasured")
             : string.Format(localizer.T("QualityTimingSamples"), timing!.Succeeded, timing.Attempted, timing.Measured);
         value.ToolTip = samples.Text;
+        return timing is { Succeeded: > 0, AverageMs: { } ms } && double.IsFinite(ms) && ms > good;
     }
 }

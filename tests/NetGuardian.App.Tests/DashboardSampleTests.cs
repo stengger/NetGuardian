@@ -113,6 +113,25 @@ public class DashboardSampleTests
     }
 
     [Fact]
+    public void 仅本轮有效的慢响应提示延迟偏高且保留连通状态()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var selection = new ConnectivityReportSelection();
+            selection.TryAccept(new() { CheckedAt = Start, NetworkContext = "A", State = NetworkState.Healthy,
+                Probes = [new("HTTPS test", true, 736)] }, ConnectivityReportOrigin.Background);
+            var sample = selection.Measurement("Https");
+            bool Render(MeasurementFreshness freshness) => DashboardPresentation.RenderMeasurement(
+                (System.Windows.Controls.TextBlock)window.FindName("HomeHttpsValue"),
+                (System.Windows.Controls.TextBlock)window.FindName("HomeHttpsSamples"), sample, "Https", new(), freshness, Start.AddMinutes(5));
+            Assert.True(Render(MeasurementFreshness.Current));
+            Assert.False(Render(MeasurementFreshness.Skipped));
+            Assert.False(Render(MeasurementFreshness.Expired));
+            Assert.Equal(NetworkState.Healthy, selection.Report!.State);
+        });
+    }
+
+    [Fact]
     public void 诊断卡片呈现实测时间跳过过期和失败()
     {
         DesktopFixture.Run(window =>
@@ -125,7 +144,7 @@ public class DashboardSampleTests
             {
                 var sample = selection.Measurement("Dns");
                 var freshness = selection.Freshness(sample, Start.AddMinutes(minute), 90);
-                DashboardPresentation.RenderMeasurement(value, caption, sample, "Dns", text, freshness);
+                DashboardPresentation.RenderMeasurement(value, caption, sample, "Dns", text, freshness, Start.AddMinutes(minute));
                 HomeViewPresentation.RenderRing(window, "Dns", sample?.Timing, false, freshness);
             }
             var arc = (System.Windows.Shapes.Path)window.FindName("MinimalDnsArc");
@@ -142,6 +161,9 @@ public class DashboardSampleTests
             Assert.Same(window.FindResource("StatusWarningBrush"), arc.Stroke);
             Render(5);
             Assert.Contains("过期", caption.Text);
+            Assert.Contains("5 分钟前", caption.Text);
+            Assert.Contains(Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), Assert.IsType<string>(value.ToolTip));
+            Assert.Same(window.FindResource("TextFillColorSecondaryBrush"), value.Foreground);
             Assert.Same(window.FindResource("CardStrokeColorDefaultBrush"), arc.Stroke);
             selection.TryAccept(Sample(32, "A", false, false), ConnectivityReportOrigin.Foreground);
             Render(32);

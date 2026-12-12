@@ -110,7 +110,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border x:Name="SidebarSpeedCompact" Width="56" HorizontalAlignment="Left" Margin="{DynamicResource SpacingEmptyCaption}" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
+                                <Border x:Name="SidebarSpeedCompact" MaxWidth="56" HorizontalAlignment="Stretch" Margin="{DynamicResource SpacingEmptyCaption}" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Visibility" Value="Visible" />
@@ -128,7 +128,7 @@
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <ui:SymbolIcon Symbol="ArrowUp16" Foreground="{DynamicResource SpeedUploadBrush}" FontSize="10" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="SidebarCompactUploadText" Grid.Column="1" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <Viewbox Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock x:Name="SidebarCompactUploadText" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" VerticalAlignment="Center" /></Viewbox>
                                         </Grid>
                                         <Grid Height="21">
                                             <Grid.ColumnDefinitions>
@@ -136,7 +136,7 @@
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <ui:SymbolIcon Symbol="ArrowDown16" Foreground="{DynamicResource SpeedDownloadBrush}" FontSize="10" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="SidebarCompactDownloadText" Grid.Column="1" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <Viewbox Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock x:Name="SidebarCompactDownloadText" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" VerticalAlignment="Center" /></Viewbox>
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -495,13 +495,24 @@
     <StackPanel Grid.Column="2" Margin="{DynamicResource SpacingLeadingGap}" VerticalAlignment="Top">
      <TextBlock x:Name="CurrentNetworkLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
      <TextBlock x:Name="CurrentSsidText" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="{DynamicResource SpacingStatusValue}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-     <WrapPanel><TextBlock x:Name="FailureStreakLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingInlineGap}" /><TextBlock x:Name="FailureStreakText" FontWeight="SemiBold" /></WrapPanel>
+     <WrapPanel>
+      <WrapPanel.Style><Style TargetType="WrapPanel">
+       <Setter Property="TextElement.Foreground" Value="{DynamicResource StatusWarningBrush}" />
+       <Setter Property="TextElement.FontWeight" Value="SemiBold" />
+       <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=FailureStreakText}" Value="0">
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="TextElement.FontWeight" Value="Normal" />
+       </DataTrigger></Style.Triggers>
+      </Style></WrapPanel.Style>
+      <TextBlock x:Name="FailureStreakLabel" Margin="{DynamicResource SpacingInlineGap}" />
+      <TextBlock x:Name="FailureStreakText" />
+     </WrapPanel>
     </StackPanel>
    </Grid>
   </Border>
   <presentation:DashboardMetricGrid Margin="{DynamicResource SpacingFieldGap}">
       <Button x:Name="HomeGatewayLink" Padding="16,10" Grid.Column="0" Tag="Gateway" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
-              AutomationProperties.Name="{Binding Text, ElementName=HomeGatewayLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingInlineGap}">
+              AutomationProperties.Name="{Binding Text, ElementName=HomeGatewayLabel}" ToolTip="{Binding ToolTip, ElementName=HomeGatewayValue}" Margin="{DynamicResource SpacingInlineGap}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="DesktopSignal24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeGatewayLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
@@ -510,7 +521,7 @@
           </StackPanel>
       </Button>
       <Button x:Name="HomeDnsLink" Padding="16,10" Grid.Column="1" Tag="Dns" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
-              AutomationProperties.Name="{Binding Text, ElementName=HomeDnsLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingInlineSides}">
+              AutomationProperties.Name="{Binding Text, ElementName=HomeDnsLabel}" ToolTip="{Binding ToolTip, ElementName=HomeDnsValue}" Margin="{DynamicResource SpacingInlineSides}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Globe24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeDnsLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
@@ -519,7 +530,7 @@
           </StackPanel>
       </Button>
       <Button x:Name="HomeHttpsLink" Padding="16,10" Grid.Column="2" Tag="Https" Click="OpenDiagnostics_Click" Style="{StaticResource MetricLinkStyle}"
-              AutomationProperties.Name="{Binding Text, ElementName=HomeHttpsLabel}" ToolTip="{Binding Content, ElementName=ToolsNavButton}" Margin="{DynamicResource SpacingLeadingGap}">
+              AutomationProperties.Name="{Binding Text, ElementName=HomeHttpsLabel}" ToolTip="{Binding ToolTip, ElementName=HomeHttpsValue}" Margin="{DynamicResource SpacingLeadingGap}">
           <StackPanel>
               <DockPanel><ui:SymbolIcon Symbol="Shield24" DockPanel.Dock="Right" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                   <TextBlock x:Name="HomeHttpsLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" /></DockPanel>
@@ -534,7 +545,10 @@
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border Style="{DynamicResource SectionBorderStyle}">
      <StackPanel VerticalAlignment="Center">
-      <TextBlock x:Name="WeeklyPeriodText" Style="{DynamicResource SectionTitleStyle}"/>
+      <WrapPanel>
+        <TextBlock x:Name="WeeklyPeriodText" Style="{DynamicResource SectionTitleStyle}" VerticalAlignment="Center" Margin="0,0,12,0" />
+        <Button x:Name="WeeklyIncidentsButton" Style="{StaticResource WorkspaceLinkStyle}" Click="OpenIncidents_Click" />
+       </WrapPanel>
       <UniformGrid Columns="2" Margin="{DynamicResource SpacingFieldGap}">
        <StackPanel><TextBlock x:Name="WeeklyOutagesLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyOutagesText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}"/></StackPanel>
        <StackPanel><TextBlock x:Name="WeeklyRateLabel" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="WeeklyRateText" Text="等待检测" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Margin="{DynamicResource SpacingBlockStart}" ToolTip="{Binding Text, ElementName=WeeklySummaryText}"/></StackPanel>
@@ -549,7 +563,7 @@
    <Border Grid.Column="1" Style="{DynamicResource SectionBorderStyle}" Padding="12,8"><StackPanel>
     <WrapPanel Margin="4,0,0,4">
         <TextBlock x:Name="RecentEventsTitle" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGroupGap}" />
-        <Button x:Name="HomeLogsButton" Style="{StaticResource WorkspaceLinkStyle}" Click="OpenIncidents_Click" />
+        <Button x:Name="HomeLogsButton" Style="{StaticResource WorkspaceLinkStyle}" Click="OpenIncidentAllLogs_Click" />
     </WrapPanel>
     <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=RecentEventsEmptyText}"><StackPanel><ui:SymbolIcon Symbol="DocumentBulletList24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" /><TextBlock x:Name="RecentEventsEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" /><Button x:Name="RecentEventsEmptyAction" Content="{Binding Content, ElementName=CheckNowButton}" IsEnabled="{Binding IsEnabled, ElementName=CheckNowButton}" ToolTip="{Binding ToolTip, ElementName=CheckNowButton}" Click="CheckNow_Click" HorizontalAlignment="Center" /></StackPanel></Border>
     <ListBox x:Name="RecentEventsList" AutomationProperties.Name="{Binding Text, ElementName=RecentEventsTitle}" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

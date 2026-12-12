@@ -151,7 +151,7 @@ public sealed class WorkspaceReorganizationTests
     [InlineData(true, false, false, false, true)]
     [InlineData(false, true, false, false, false)]
     [InlineData(true, true, false, false, true)]
-    [InlineData(false, false, true, false, false)]
+    [InlineData(false, false, true, false, true)]
     [InlineData(false, false, false, true, false)]
     public void 单个监控按钮使用现有前后台监控可用性并支持辅助技术(bool monitoring, bool checking, bool background, bool manual, bool enabled)
     {
@@ -168,7 +168,8 @@ public sealed class WorkspaceReorganizationTests
                 view.ApplyToggle(button, monitoring, text);
                 Assert.Equal(enabled, button.IsEnabled);
                 Assert.True(button.Focusable);
-                Assert.Equal(text.T(monitoring ? "StopMonitor" : "StartMonitor"), button.Content);
+                Assert.Equal(text.T(background ? "ManageBackground" : monitoring ? "StopMonitor" : "StartMonitor"), button.Content);
+                Assert.Equal(background, button.Tag);
                 Assert.Equal(view.Hint, button.ToolTip);
                 var peer = UIElementAutomationPeer.CreatePeerForElement(button)!;
                 Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
