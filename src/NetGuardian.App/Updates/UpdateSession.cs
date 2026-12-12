@@ -106,18 +106,6 @@ internal sealed class UpdateSession(IUpdateService service, Version currentVersi
         Changed?.Invoke();
     }
 
-    public void ResetSelection()
-    {
-        if (IsBusy) throw new InvalidOperationException("正在更新，无法切换来源。");
-        _generation++;
-        Release = null;
-        Downloaded = null;
-        Progress = null;
-        Error = null;
-        Phase = UpdatePhase.Idle;
-        Changed?.Invoke();
-    }
-
     public void Cancel()
     {
         if (Phase is not (UpdatePhase.Checking or UpdatePhase.Downloading)) return;

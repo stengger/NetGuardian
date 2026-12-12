@@ -49,9 +49,10 @@ internal static class UpdatePresentation
             ToolTipService.SetShowOnDisabled(button, true);
             return button;
         }
-        var check = Action("UpdateCheckButton", "UpdateCheck", true, !session.IsBusy);
+        var retry = session.Phase == UpdatePhase.Failed;
+        var check = Action("UpdateCheckButton", retry && !canDownload ? "UpdateRetry" : "UpdateCheck", true, !session.IsBusy);
         check.Style = (Style)window.FindResource(canDownload || ready ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
-        Action("UpdateDownloadButton", canResume ? "UpdateResume" : "UpdateDownload", canDownload, !session.IsBusy);
+        Action("UpdateDownloadButton", canResume ? "UpdateResume" : retry ? "UpdateRetry" : "UpdateDownload", canDownload, !session.IsBusy);
         Action("UpdateCancelButton", "Cancel", session.Phase is UpdatePhase.Checking or UpdatePhase.Downloading, true);
         Action("UpdateInstallButton", "UpdateInstall", ready, session.Phase == UpdatePhase.Ready && installed,
             installed ? null : text.T("UpdateInstalledOnly"));
@@ -73,6 +74,7 @@ internal static class UpdatePresentation
             UpdatePhase.Failed => session.Error is UpdateException error ? text.T(error.Error switch
                 {
                     UpdateError.RateLimited => "UpdateRateLimited", UpdateError.InvalidRelease => "UpdateInvalidRelease",
+                    UpdateError.Expired => "UpdateExpired",
                     UpdateError.VerificationFailed => "UpdateVerificationFailed", _ => "UpdateFailed"
                 }) : string.Format(text.T("UpdateFailedDetail"), session.Error?.Message),
             UpdatePhase.Installing => text.T("UpdateInstalling"),

@@ -58,7 +58,7 @@ public sealed partial class GitHubUpdateService(HttpClient client, Action<FileIn
 
     // 两个协议共用磁盘与分片实现。签名协议只从已验证的清单取得摘要和所需长度。
     internal async Task<DownloadedUpdate> DownloadVerifiedAsync(UpdateRelease release, string directory, string? expected,
-        bool signed, IProgress<UpdateProgress>? progress, CancellationToken cancellationToken)
+        bool signed, IProgress<UpdateProgress>? progress, CancellationToken cancellationToken, TimeSpan? idleTimeout = null)
     {
         var name = release.Installer.Name;
         Directory.CreateDirectory(directory);
@@ -80,7 +80,14 @@ public sealed partial class GitHubUpdateService(HttpClient client, Action<FileIn
             {
                 if (output.Length > release.Installer.Size) output.SetLength(0);
                 progress?.Report(new UpdateProgress(ranges.SavedBytes(output.Length), release.Installer.Size));
+                // 在传输线程上续期，避免界面消息排队影响超时判断。沿用内部超时的断点保留逻辑。
+                if (idleTimeout is { } timeout)
+                {
+                    deadline.CancelAfter(timeout);
+                    progress = new IdleProgress(deadline, timeout, progress);
+                }
                 await DownloadWithRetryAsync(release.Installer, output, ranges, progress, token, signed ? 1 : 3);
+                if (idleTimeout.HasValue) deadline.CancelAfter(client.Timeout);
                 output.Position = 0;
                 var actual = Convert.ToHexString(await SHA256.HashDataAsync(output, token)).ToLowerInvariant();
                 token.ThrowIfCancellationRequested();
@@ -224,6 +231,16 @@ public sealed partial class GitHubUpdateService(HttpClient client, Action<FileIn
             progress.Add(count);
         }
         if (remaining != 0) throw new HttpRequestException("连接在安装包下载完成前关闭。");
+    }
+
+    private sealed class IdleProgress(CancellationTokenSource deadline, TimeSpan timeout,
+        IProgress<UpdateProgress>? target) : IProgress<UpdateProgress>
+    {
+        public void Report(UpdateProgress value)
+        {
+            deadline.CancelAfter(timeout);
+            target?.Report(value);
+        }
     }
 
     private sealed class TransferProgress(IProgress<UpdateProgress>? progress, long total, long received)

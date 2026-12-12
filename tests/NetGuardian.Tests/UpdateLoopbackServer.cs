@@ -11,7 +11,7 @@ namespace NetGuardian.Tests;
 // 仅监听回环地址。每次测试创建临时 TLS 身份，客户端只接受本次证书。
 internal sealed class UpdateLoopbackServer : IAsyncDisposable
 {
-    internal sealed record Reply(int Status, byte[] Body, int? Advertised = null, string? ExtraHeader = null);
+    internal sealed record Reply(int Status, byte[] Body, int? Advertised = null, string? ExtraHeader = null, bool Stall = false);
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
     private readonly ConcurrentBag<Task> connections = new();
@@ -63,6 +63,7 @@ internal sealed class UpdateLoopbackServer : IAsyncDisposable
                 var headers = $"HTTP/1.1 {reply.Status} Test\r\nContent-Length: {reply.Advertised ?? reply.Body.Length}\r\nConnection: close\r\n{reply.ExtraHeader}\r\n";
                 await tls.WriteAsync(Encoding.ASCII.GetBytes(headers), stop.Token);
                 await tls.WriteAsync(reply.Body, stop.Token);
+                if (reply.Stall) await Task.Delay(Timeout.Infinite, stop.Token);
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         }

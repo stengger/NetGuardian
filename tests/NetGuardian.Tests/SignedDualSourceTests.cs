@@ -22,7 +22,7 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
         await main.DisposeAsync(); await mirror.DisposeAsync(); signer.Dispose(); Directory.Delete(root, true);
     }
 
-    private SignedUpdateService Service(bool brokenProxy = false, bool allowDirect = true)
+    private SignedUpdateService Service(bool brokenProxy = false, bool allowDirect = true, int idleSeconds = 20)
     {
         var trust = new UpdateTrust(signer.ExportSubjectPublicKeyInfo(),
             new(new(main.Root, "stable.json"), main.Root), new(new(mirror.Root, "stable.json"), mirror.Root));
@@ -32,7 +32,7 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
             Proxy = brokenProxy ? new WebProxy("http://127.0.0.1:1") { BypassProxyOnLocal = false } : null,
             ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null &&
                 (cert.Equals(main.Certificate) || cert.Equals(mirror.Certificate))
-        });
+        }) { DownloadIdleTimeout = TimeSpan.FromSeconds(idleSeconds) };
     }
 
     private byte[] Manifest(long serial = 1, string? bad = null, DateTimeOffset? until = null)
@@ -144,6 +144,39 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
         Assert.Equal(new[] { ("/stable.json", (string?)null), ($"/v2.0.1/{Name}", (string?)"bytes=5-") }, mirror.Requests.ToArray());
         Assert.Equal(UpdateRoute.MirrorSystem, service.Status.Route);
         Assert.NotNull((await service.InspectCacheAsync(release, Downloads, default)).Downloaded);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 正文卡住自动切换续传但主动取消不切换(bool cancel)
+    {
+        var envelope = Manifest();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        main.Respond = (path, _) =>
+        {
+            if (path == "/stable.json") return new(200, envelope);
+            started.TrySetResult();
+            return new(200, body[..5], body.Length, Stall: true);
+        };
+        mirror.Respond = (path, _) => path == "/stable.json" ? new(200, envelope) :
+            new(206, body[5..], ExtraHeader: $"Content-Range: bytes 5-{body.Length - 1}/{body.Length}\r\n");
+        using var service = Service(idleSeconds: 2);
+        var release = (await service.CheckAsync(Current, default))!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var download = service.DownloadAsync(release, Downloads, null, timeout.Token);
+        await started.Task.WaitAsync(timeout.Token);
+        if (cancel)
+        {
+            await timeout.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            Assert.Empty(mirror.Requests);
+            return;
+        }
+        var result = await download;
+        Assert.Equal(body, await File.ReadAllBytesAsync(result.InstallerPath));
+        Assert.Equal("bytes=5-", Assert.Single(mirror.Requests, item => item.Path.EndsWith(".exe")).Range);
+        Assert.Equal(UpdateRoute.MirrorSystem, service.Status.Route);
     }
 
     [Theory]

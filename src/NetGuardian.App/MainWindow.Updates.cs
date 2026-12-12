@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Windows.Controls;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,8 +14,6 @@ namespace NetGuardian.App;
 public partial class MainWindow
 {
     private UpdateClient _updateHttp = null!;
-    private SignedUpdateControls? _signedControls;
-    private UpdateRouteStatus? _previousRoute;
     private readonly UpdateStorage _updateStorage = new();
     private readonly CancellationTokenSource _autoUpdateLifetime = new();
     private PendingReleaseNotesStore _pendingReleaseNotes = null!;
@@ -50,18 +47,6 @@ public partial class MainWindow
             if (!Directory.Exists(directory)) return default;
             return await _updateHttp.InspectCacheAsync(release, _updateStorage.PrepareDownloads(), token);
         }, downloaded => UpdateStorage.ProtectFile(downloaded.InstallerPath));
-        if (_updateHttp.Signed is { } signed)
-        {
-            _signedControls = new SignedUpdateControls((TextBlock)FindName("UpdateStatusText"), mode =>
-            {
-                signed.Mode = mode;
-                _updateSession.ResetSelection();
-            });
-            try { _previousRoute = signed.LastSuccessfulRoute(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UpdateException)
-            { _previousRoute = null; }
-            signed.StatusChanged += ApplyUpdateText;
-        }
         _updateSession.Changed += ApplyUpdateText;
         LoadPreviousUpdateResult();
         ApplyUpdateText();
@@ -153,9 +138,8 @@ public partial class MainWindow
     private void ApplyUpdateText()
     {
         if (_updateSession is null) return;
-        _signedControls?.Apply(_localizer.Language == "en-US", !_updateSession.IsBusy && !_isUpdatePreparing);
-        SignedUpdateText.Apply(this, _updateSession, CurrentAppVersion, _localizer,
-            UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory), _updateHttp.Signed?.Status, _previousRoute);
+        UpdatePresentation.Apply(this, _updateSession, CurrentAppVersion, _localizer,
+            UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory));
         UpdatePresentation.ApplyHistory(this, _localizer, _previousUpdateSucceeded, _previousUpdateVersion, _previousUpdateTime, _previousUpdateLog);
     }
 

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Updates;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.Updates;
 using NetGuardian.Core.Localization;
 using Xunit;
@@ -11,7 +12,7 @@ namespace NetGuardian.App.Tests;
 public sealed class SignedUpdateLayoutTests
 {
     [Fact]
-    public void 开发构建从现有设置入口显示备用源未启用并保留检查按钮()
+    public void 设置只保留检查按钮和简短状态()
     {
         DesktopFixture.Run(window =>
         {
@@ -19,23 +20,45 @@ public sealed class SignedUpdateLayoutTests
             using var http = new System.Net.Http.HttpClient();
             var version = new Version(1, 2, 0);
             using var session = new UpdateSession(new GitHubUpdateService(http), version);
-            SignedUpdateText.Apply(window, session, version, new Localizer(), true, null);
+            var text = new Localizer();
+            UpdatePresentation.Apply(window, session, version, text, true);
             var check = (Button)window.FindName("UpdateCheckButton");
             Assert.True(check.IsEnabled);
             Assert.Equal(Visibility.Visible, check.Visibility);
             var status = (TextBlock)window.FindName("UpdateStatusText");
-            Assert.Contains("GitHub", status.Text);
-            Assert.Contains("备用源尚未启用", status.Text);
+            Assert.Equal(text.T("UpdateIdle"), status.Text);
+            Assert.Empty(((Panel)status.Parent).Children.OfType<WrapPanel>().SelectMany(row => row.Children.OfType<ComboBox>()));
         });
     }
 
-    [Fact]
-    public void 双源失败显示每条线路阶段与过期前检查时间()
+    [Theory]
+    [InlineData("zh-CN", UpdateError.Network, "UpdateFailed")]
+    [InlineData("en-US", UpdateError.Network, "UpdateFailed")]
+    [InlineData("zh-CN", UpdateError.Expired, "UpdateExpired")]
+    [InlineData("en-US", UpdateError.VerificationFailed, "UpdateVerificationFailed")]
+    public void 检查失败只展示对应提示和重试入口(string language, UpdateError error, string message)
     {
-        var used = new DateTimeOffset(2026, 10, 23, 0, 0, 0, TimeSpan.Zero);
-        var status = new UpdateRouteStatus(UpdateRoute.MirrorDirect, UpdateStep.Download,
-            [new(UpdateRoute.PrimarySystem, UpdateStep.Download, "HTTP 503"), new(UpdateRoute.MirrorDirect, UpdateStep.Manifest, "请求超时。")], used);
-        var text = SignedUpdateText.Detail(status, new UpdateException(UpdateError.Expired, "清单已过期"), "zh-CN");
-        foreach (var sample in new[] { "主源", "下载", "HTTP 503", "备用源", "直连", "清单", "请求超时", "2026-10-23", "过期", "已保存 0 B" }) Assert.Contains(sample, text);
+        DesktopFixture.Run(window =>
+        {
+            var text = new Localizer();
+            text.SetLanguage(language);
+            var version = new Version(1, 2, 0);
+            using var session = new UpdateSession(new FailedCheck(error), version);
+            session.CheckAsync().GetAwaiter().GetResult();
+            UpdatePresentation.Apply(window, session, version, text, true);
+            Assert.Equal(text.T(message), ((TextBlock)window.FindName("UpdateStatusText")).Text);
+            var check = (Button)window.FindName("UpdateCheckButton");
+            Assert.True(check.IsEnabled);
+            Assert.Equal(text.T("UpdateRetry"), check.Content);
+            Assert.Equal(Visibility.Collapsed, ((Button)window.FindName("UpdateDownloadButton")).Visibility);
+        });
+    }
+
+    private sealed class FailedCheck(UpdateError error) : IUpdateService
+    {
+        public Task<UpdateRelease?> CheckAsync(Version version, CancellationToken token) =>
+            Task.FromException<UpdateRelease?>(new UpdateException(error, "主源 HTTP 503，备用源直连超时"));
+        public Task<DownloadedUpdate> DownloadAsync(UpdateRelease release, string directory, IProgress<UpdateProgress>? progress,
+            CancellationToken cancellationToken) => throw new InvalidOperationException();
     }
 }

@@ -17,6 +17,9 @@ public sealed class SignedUpdateService : IUpdateService, IDisposable
     private readonly Func<bool> allowDirect;
     private readonly string? configurationError;
     private Selection? selected;
+    internal TimeSpan DownloadIdleTimeout { get; init; } = TimeSpan.FromSeconds(20);
+    private static TimeSpan ManifestTimeout(UpdateRoute route) =>
+        TimeSpan.FromSeconds(route == UpdateRoute.PrimarySystem ? 12 : 8);
     public UpdateSourceMode Mode { get; set; }
     public UpdateRouteStatus Status { get; private set; } = new(null, UpdateStep.Manifest, [], null);
     public event Action? StatusChanged;
@@ -105,26 +108,15 @@ public sealed class SignedUpdateService : IUpdateService, IDisposable
         if (configurationError is not null) throw SignedManifest.Security(configurationError);
         var previous = store.Read();
         Report(Status with { LastChecked = previous?.Checked });
-        using var total = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        total.CancelAfter(TimeSpan.FromSeconds(12));
         bool expired = false;
         foreach (var route in Routes())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (total.IsCancellationRequested) break;
             Report(Status with { Route = route });
             try
             {
-                // 备用源系统和直连共用一个 5 秒目标，为最后一次直连保留时间。
-                var seconds = route switch
-                {
-                    UpdateRoute.MirrorSystem when Mode == UpdateSourceMode.Auto && allowDirect() => 2,
-                    UpdateRoute.MirrorDirect => 3,
-                    _ => 5
-                };
-                var budget = TimeSpan.FromSeconds(seconds);
-                var manifest = await FetchAsync(route, total.Token, budget);
-                total.Token.ThrowIfCancellationRequested();
+                var manifest = await FetchAsync(route, cancellationToken, ManifestTimeout(route));
+                cancellationToken.ThrowIfCancellationRequested();
                 var now = clock();
                 var accepted = store.Verify(manifest, now, route, true);
                 Report(Status with { LastChecked = accepted.Checked });
@@ -187,7 +179,7 @@ public sealed class SignedUpdateService : IUpdateService, IDisposable
             {
                 if (route != current.Route)
                 {
-                    var alternate = await FetchAsync(route, cancellationToken, TimeSpan.FromSeconds(5));
+                    var alternate = await FetchAsync(route, cancellationToken, ManifestTimeout(route));
                     cancellationToken.ThrowIfCancellationRequested();
                     if (alternate.Sequence < current.Manifest.Sequence)
                     {
@@ -205,7 +197,7 @@ public sealed class SignedUpdateService : IUpdateService, IDisposable
                 step = UpdateStep.Download;
                 Report(Status with { Step = step });
                 var result = await line.Transfer.DownloadVerifiedAsync(current.Manifest.At(line.Endpoint), directory,
-                    current.Manifest.Hash, true, progress, cancellationToken);
+                    current.Manifest.Hash, true, progress, cancellationToken, DownloadIdleTimeout);
                 cancellationToken.ThrowIfCancellationRequested();
                 store.Verify(current.Manifest, clock(), route, false, downloaded: true);
                 selected = current with { Route = route };
