@@ -79,18 +79,8 @@ public partial class MainWindow
         QualityStateText.Text = report is null ? T(stateKey) : StateText(report.State);
         AppThemePolicy.BindBrush(QualityStateText, System.Windows.Controls.TextBlock.ForegroundProperty,
             report is null ? "TextFillColorPrimaryBrush" : report.Ok ? "StatusHealthyBrush" : "StatusWarningBrush");
-        QualityPassedText.Text = T("QualityNoCurrentResult");
-        QualityStatusText.Text = phase switch
-        {
-            QualityCheckPhase.Running => T("QualityCheckRunning"),
-            QualityCheckPhase.Cancelling => string.Empty,
-            QualityCheckPhase.Cancelled => T("QualityCheckCancelledHint"),
-            QualityCheckPhase.Failed => $"{T("QualityCheckFailedHint")} {_qualitySession.Error}",
-            _ => T("NotChecked")
-        };
-        SetQualityTiming(QualityGatewayValue, QualityGatewaySamples, null);
-        SetQualityTiming(QualityDnsValue, QualityDnsSamples, null);
-        SetQualityTiming(QualityHttpsValue, QualityHttpsSamples, null);
+        QualityPassedText.Text = string.Empty;
+        QualityCheckPresentation.Apply(_qualitySession, _localizer, QualityReportSummary, QualityEmptyText, QualityStatusText);
         if (report is not null)
         {
             var summary = ConnectivityQualitySummary.From(report);
@@ -105,8 +95,6 @@ public partial class MainWindow
                 _qualityRows.Add(new(LocalizeProbeName(probe.Name), T(probe.Ok ? "Pass" : "Fail"),
                     probe.LatencyMs is { } time && double.IsFinite(time) && time >= 0 ? $"{time:F0} ms" : "—", LocalizeProbeDetail(probe.Detail)));
         }
-        QualityEmptyText.Text = T("NoQualityRows");
-        UpdateEmptyStates();
         var announcement = QualityStateText.Text + QualityStatusText.Text;
         if (_qualityAnnouncement != announcement)
         {

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Models;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -87,6 +88,80 @@ public sealed class WorkspaceFeedbackTests
     }
 
     [Fact]
+    public void 未检查时只显示一个开始入口且没有空指标和表头()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var labels = new Localizer();
+            DesktopFixture.SetLabels(window, labels);
+            DesktopFixture.ShowPage(window, "QualityPanel");
+            var run = (Button)window.FindName("QualityRunButton");
+            run.Content = labels.T("RunQualityCheck");
+            ((TextBlock)window.FindName("QualityStateText")).Text = labels.T("NotChecked");
+            var status = ApplyQuality(window, new QualityCheckSession(), labels);
+            Assert.Equal(labels.T("QualityCheckStartHint"), status.Text);
+            Assert.DoesNotContain(labels.T("NotChecked"), status.Text);
+            DesktopFixture.Layout(window, 1178, 758);
+            Assert.True(run.IsVisible && run.Focusable && run.ActualHeight >= 32);
+            Assert.Null(window.FindName("QualityEmptyAction"));
+            Assert.False(((Button)window.FindName("QualityCancelButton")).IsVisible);
+            DesktopFixture.Save(window, "quality-idle.png");
+            AssertNoQualityResults(window);
+        });
+    }
+
+    private static TextBlock ApplyQuality(Window window, QualityCheckSession session, Localizer labels)
+    {
+        var status = (TextBlock)window.FindName("QualityStatusText");
+        QualityCheckPresentation.Apply(session, labels, (FrameworkElement)window.FindName("QualityReportSummary"),
+            (TextBlock)window.FindName("QualityEmptyText"), status);
+        return status;
+    }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en-US")]
+    public void 预览后取消或失败不显示旧结果或空表格(string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "QualityPanel");
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            var session = new QualityCheckSession();
+            session.Preview(new ConnectivityReport(), ConnectivityReportOrigin.Background);
+            var status = ApplyQuality(window, session, labels);
+            DesktopFixture.Layout(window, 1178, 758);
+            Assert.True(((DataGrid)window.FindName("QualityProbeGrid")).IsVisible);
+            Assert.True(((TextBlock)window.FindName("QualityEmptyText")).IsVisible);
+            var id = session.Begin();
+            session.RequestCancel();
+            ApplyQuality(window, session, labels);
+            window.UpdateLayout();
+            Assert.Empty(status.Text);
+            AssertNoQualityResults(window);
+            session.Cancel(id);
+            ApplyQuality(window, session, labels);
+            window.UpdateLayout();
+            Assert.Equal(labels.T("QualityCheckCancelledHint"), status.Text);
+            AssertNoQualityResults(window);
+            session.Fail(session.Begin(), "设备不可用");
+            ApplyQuality(window, session, labels);
+            window.UpdateLayout();
+            Assert.Equal(labels.T("QualityCheckFailedHint") + " 设备不可用", status.Text);
+            AssertNoQualityResults(window);
+            Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);
+        });
+    }
+
+    private static void AssertNoQualityResults(Window window)
+    {
+        foreach (var name in new[] { "QualityPassedText", "QualityScopeText", "QualityProbeGrid", "QualityEmptyText",
+                     "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue" })
+            Assert.False(((FrameworkElement)window.FindName(name)).IsVisible, name);
+    }
+
+    [Fact]
     public void 检测时只显示一次进度说明并保留取消入口()
     {
         DesktopFixture.Run(window =>
@@ -94,8 +169,9 @@ public sealed class WorkspaceFeedbackTests
             DesktopFixture.ShowPage(window, "QualityPanel");
             var labels = new Localizer();
             ((TextBlock)window.FindName("QualityStateText")).Text = labels.T("Checking");
-            ((TextBlock)window.FindName("QualityStatusText")).Text = labels.T("QualityCheckRunning");
-            ((TextBlock)window.FindName("QualityEmptyText")).Visibility = Visibility.Visible;
+            var session = new QualityCheckSession();
+            session.Begin();
+            Assert.Equal(labels.T("QualityCheckRunning"), ApplyQuality(window, session, labels).Text);
             ((Button)window.FindName("QualityRunButton")).IsEnabled = false;
             ((Button)window.FindName("QualityCancelButton")).Content = labels.T("Cancel");
             ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Visible;
@@ -103,11 +179,14 @@ public sealed class WorkspaceFeedbackTests
             progress.Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, 1178, 758);
             DesktopFixture.Save(window, "checking.png");
-            foreach (var name in new[] { "QualityEmptyAction", "QualityEmptyText", "QualityRunButton", "QualityPassedText", "QualityProbeGrid", "QualityGatewayValue" })
-                Assert.False(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            AssertNoQualityResults(window);
+            Assert.False(((Button)window.FindName("QualityRunButton")).IsVisible);
             foreach (var name in new[] { "QualityStateText", "QualityStatusText", "QualityCancelButton" })
                 Assert.True(((FrameworkElement)window.FindName(name)).IsVisible, name);
             progress.Visibility = Visibility.Collapsed;
+            window.UpdateLayout();
+            AssertNoQualityResults(window);
+            DesktopFixture.ShowQualityReport(window);
             window.UpdateLayout();
             Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);
             Assert.True(((DataGrid)window.FindName("QualityProbeGrid")).IsVisible);

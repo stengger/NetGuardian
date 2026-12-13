@@ -253,7 +253,7 @@ public sealed class DesktopLayoutTests
             localizer.SetLanguage(language);
             window.MinWidth = 960; window.MinHeight = 500;
             DesktopFixture.ShowPage(window, "QualityPanel");
-            foreach (var (name, key) in new[] { ("QualityToolsTitle", "QualityCheckTitle"), ("QualityScopeText", "QualityCheckScope"), ("QualityStateText", "Checking"), ("QualityPassedText", "QualityNoCurrentResult"), ("QualityGatewayLabel", "QualityGatewayTiming"), ("QualityDnsLabel", "QualityDnsTiming"), ("QualityHttpsLabel", "QualityHttpsTiming"), ("QualityStatusText", "QualityCheckRunning") })
+            foreach (var (name, key) in new[] { ("QualityToolsTitle", "QualityCheckTitle"), ("QualityScopeText", "QualityCheckScope"), ("QualityStateText", "Checking"), ("QualityGatewayLabel", "QualityGatewayTiming"), ("QualityDnsLabel", "QualityDnsTiming"), ("QualityHttpsLabel", "QualityHttpsTiming"), ("QualityStatusText", "QualityCheckRunning") })
                 ((TextBlock)window.FindName(name)).Text = localizer.T(key);
             foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue" })
                 ((TextBlock)window.FindName(name)).Text = "—";
@@ -276,6 +276,7 @@ public sealed class DesktopLayoutTests
             DesktopFixture.Save(window, $"quality-running-{width}-{language}.png");
             ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Collapsed;
             ((ProgressBar)window.FindName("QualityActivityBar")).Visibility = Visibility.Collapsed;
+            DesktopFixture.ShowQualityReport(window);
             ((TextBlock)window.FindName("QualityStateText")).Text = localizer.T("Healthy");
             ((TextBlock)window.FindName("QualityPassedText")).Text = string.Format(localizer.T("QualityCheckCounts"), 7, 8, "实验室_北楼_5GHz_备用网络", "2026-10-20 00:50:00");
             ((TextBlock)window.FindName("QualityStatusText")).Text = localizer.T("QualityCheckScope");
@@ -508,6 +509,15 @@ internal static class DesktopFixture
     {
         NetGuardian.App.Presentation.PanelNavigationPresenter.Show(window, name, new Localizer());
         window.UpdateLayout();
+    }
+
+    public static void ShowQualityReport(Window window, bool empty = false)
+    {
+        var session = new NetGuardian.App.Presentation.QualityCheckSession();
+        session.Complete(session.Begin(), new ConnectivityReport { Probes = empty ? [] : [new("DNS", true)] });
+        NetGuardian.App.Presentation.QualityCheckPresentation.Apply(session, new Localizer(),
+            (FrameworkElement)window.FindName("QualityReportSummary"), (TextBlock)window.FindName("QualityEmptyText"),
+            (TextBlock)window.FindName("QualityStatusText"));
     }
 
     public static void Layout(Window window, double width, double height)

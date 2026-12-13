@@ -122,7 +122,7 @@ public sealed class UiAuditCaptureTests
                 new { Name = "DNS 查询", ResultText = "通过", LatencyText = "14 ms", Detail = "域名解析成功" },
                 new { Name = "HTTPS 响应", ResultText = "通过", LatencyText = "86 ms", Detail = "收到响应" }
             };
-            ((TextBlock)window.FindName("QualityEmptyText")).Visibility = Visibility.Collapsed;
+            DesktopFixture.ShowQualityReport(window);
             DesktopFixture.Layout(window, 1180, 760);
             Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);
             Assert.False(((Button)window.FindName("CheckNowButton")).IsVisible);

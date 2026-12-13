@@ -25,7 +25,6 @@ public partial class MainWindow
                 foreach (var network in networks) _nearbyNetworks.Add(CreateNearbyWifiRow(network));
             _nearbySavedWifi.Update(_nearbyNetworks.Select(network => network.Ssid));
             RefreshWifiScanUi();
-            SetToolOutput(WifiScanStatusText.Text);
             RefreshNearbyPriorityMarkers();
             UpdateWifiSelectionUi();
             UpdateEmptyStates();
@@ -33,7 +32,6 @@ public partial class MainWindow
         if (_resourcesCleaned) return;
         if (_wifiScan.Phase == WifiScanPhase.Complete) _lastSuccessfulWifiScan = System.DateTimeOffset.Now;
         RefreshWifiScanUi();
-        SetToolOutput(WifiScanStatusText.Text);
         if (_wifiScan.Phase == WifiScanPhase.Failed) DiagnosticLog(WifiScanStatusText.Text, UiLogLevel.Error);
     }
 
@@ -41,7 +39,6 @@ public partial class MainWindow
     {
         _wifiScan.Cancel();
         RefreshWifiScanUi();
-        SetToolOutput(WifiScanStatusText.Text);
     }
 
     private void RefreshWifiScanUi()

@@ -100,6 +100,13 @@ public sealed class WorkspaceHierarchyTests
             Assert.True(Math.Abs(network.Top - monitor.Top) <= 2 && network.Left > monitor.Left);
             DesktopFixture.ShowPage(window, "QualityPanel");
             DesktopFixture.Layout(window, 1180, 760);
+            var scope = (TextBlock)window.FindName("QualityScopeText");
+            Assert.False(scope.IsVisible);
+            DesktopFixture.ShowQualityReport(window);
+            scope.Text = new Localizer().T("QualityCheckScope");
+            ((TextBlock)window.FindName("QualityStateText")).Text = new Localizer().T("Healthy");
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.True(scope.IsVisible);
             Assert.True(Bounds(window, "QualityStateText").Top < Bounds(window, "QualityScopeText").Top);
             UiAuditCaptureTests.PopulateLabels(window);
             ((PanelNavigationView)window.FindName("RootNavigation")).SelectPanel("WifiPanel");

@@ -2083,7 +2083,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ReportEmptyText.Text = _localizer.T("NoReportRows");
         DnsEmptyText.Text = _localizer.T("NoDnsRows");
         AdapterEmptyText.Text = _localizer.T("NoAdapterRows");
-        QualityEmptyText.Text = _localizer.T("NoQualityRows");
         ((CredentialStatusConverter)Resources["CredentialStatusConverter"]).Localizer = _localizer;
         ProfileGrid.Items.Refresh();
         NearbySsidColumn.Header = _localizer.T("Ssid");
@@ -2259,7 +2258,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         IpInfoEmptyText.Visibility = _ipInfoRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ReportEmptyText.Visibility = _reportRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DnsEmptyText.Visibility = _dnsRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        QualityEmptyText.Visibility = !_qualitySession.IsBusy && _qualityRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AdapterEmptyText.Visibility = _adapterRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -2672,12 +2670,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             AdapterStatusText.Text = text;
         }
-
-        if (QualityPanel.IsVisible)
-        {
-            QualityStatusText.Text = text;
-        }
-
     }
 
     private void InitializeDnsControls()

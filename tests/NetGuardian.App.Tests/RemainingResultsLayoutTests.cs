@@ -38,6 +38,7 @@ public sealed class RemainingResultsLayoutTests
         DesktopFixture.Run(window =>
         {
             DesktopFixture.ShowPage(window, page);
+            DesktopFixture.ShowQualityReport(window);
             var grid = (DataGrid)window.FindName(name);
             grid.ItemsSource = Enumerable.Range(1, 12).Select(i => new { Name = $"检查-{i}", ResultText = "通过", LatencyText = "10ms", Detail = "完整结果" }).ToArray();
             ((ListBox)window.FindName("RecentEventsList")).ItemsSource = Enumerable.Range(1, 20).Select(i => new { TimeText = "14:10", Summary = $"最近事件-{i}" }).ToArray();

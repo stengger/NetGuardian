@@ -33,17 +33,16 @@ public sealed class EmptyStateLayoutTests
                 Enum.Parse<Wpf.Ui.Appearance.ApplicationTheme>(theme)));
             var grid = PrepareQualityEmptyState(window);
             DesktopFixture.Layout(window, width, height);
-            var guide = (Button)window.FindName("QualityEmptyAction");
+            var guide = (Button)window.FindName("QualityRunButton");
             guide.BringIntoView();
             window.UpdateLayout();
             DesktopFixture.Save(window, $"quality-empty-{theme}-{width}-100.png");
             SaveScaled(window, $"quality-empty-{theme}-{width}", 1.25);
             SaveScaled(window, $"quality-empty-{theme}-{width}", 1.5);
             AssertQualityEmptyStateBounds(window, grid);
-            var outer = (ScrollViewer)window.FindName("QualityBodyScrollViewer");
-            var buttonBounds = guide.TransformToAncestor(outer).TransformBounds(new Rect(guide.RenderSize));
-            Assert.True(buttonBounds.Top >= -1 && buttonBounds.Bottom <= outer.ActualHeight + 1,
-                $"空态操作不可达：{buttonBounds}，页面视口高度={outer.ActualHeight}");
+            var buttonBounds = guide.TransformToAncestor(window).TransformBounds(new Rect(guide.RenderSize));
+            Assert.True(buttonBounds.Top >= -1 && buttonBounds.Bottom <= window.ActualHeight + 1,
+                $"空态操作不可达：{buttonBounds}，页面视口高度={window.ActualHeight}");
             var inner = DesktopFixture.Descendants(grid).OfType<ScrollViewer>().Single(viewer => viewer.Name == "DG_ScrollViewer");
             Assert.Equal(0, inner.ScrollableHeight);
             Assert.Equal(0, inner.ScrollableWidth);
@@ -78,13 +77,13 @@ public sealed class EmptyStateLayoutTests
         {
             var grid = PrepareQualityEmptyState(window);
             DesktopFixture.Layout(window, 1040, 660);
-            ((TextBlock)window.FindName("QualityEmptyText")).Visibility = Visibility.Collapsed;
+            DesktopFixture.ShowQualityReport(window);
             grid.ItemsSource = Enumerable.Range(1, 3).Select(i => new
             {
                 Name = $"HTTPS 检查-{i}", ResultText = "通过", LatencyText = "10 ms", Detail = "HTTP 200"
             }).ToArray();
             DesktopFixture.Layout(window, 1040, 660);
-            Assert.False(((Button)window.FindName("QualityEmptyAction")).IsVisible);
+            Assert.False(((TextBlock)window.FindName("QualityEmptyText")).IsVisible);
             var header = DesktopFixture.Descendants(grid).OfType<DataGridColumnHeadersPresenter>().First();
             var rows = DesktopFixture.Descendants(grid).OfType<DataGridRow>().ToArray();
             Assert.Equal(3, rows.Length);
@@ -111,7 +110,8 @@ public sealed class EmptyStateLayoutTests
             var original = (Button)window.FindName(prefix == "IpInfo" ? "IpInfoRefreshButton" : prefix + "RunButton");
             original.Content = "开始检查";
             DesktopFixture.Layout(window, 1040, 660);
-            var guide = Assert.IsType<Button>(window.FindName(prefix + "EmptyAction"));
+            var guide = prefix == "Quality" ? original : Assert.IsType<Button>(window.FindName(prefix + "EmptyAction"));
+            if (prefix == "Quality") Assert.Null(window.FindName("QualityEmptyAction"));
             Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
             original.IsEnabled = false;
             window.UpdateLayout();
@@ -128,9 +128,7 @@ public sealed class EmptyStateLayoutTests
         foreach (var (name, key) in new[] { ("QualityProbeColumn", "Probe"), ("QualityResultColumn", "Result"),
                      ("QualityLatencyColumn", "ProbeElapsed"), ("QualityDetailColumn", "Detail") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-        var message = (TextBlock)window.FindName("QualityEmptyText");
-        message.Text = localizer.T("NoQualityRows");
-        message.Visibility = Visibility.Visible;
+        DesktopFixture.ShowQualityReport(window, empty: true);
         ((Button)window.FindName("QualityRunButton")).Content = localizer.T("RunQualityCheck");
         return grid;
     }
@@ -139,11 +137,11 @@ public sealed class EmptyStateLayoutTests
     {
         var message = (TextBlock)window.FindName("QualityEmptyText");
         var icon = ((StackPanel)message.Parent).Children.OfType<Wpf.Ui.Controls.SymbolIcon>().Single();
-        var guide = (Button)window.FindName("QualityEmptyAction");
+        var guide = (Button)window.FindName("QualityRunButton");
         var header = DesktopFixture.Descendants(grid).OfType<DataGridColumnHeadersPresenter>().First();
         var headerBounds = header.TransformToAncestor(grid).TransformBounds(new Rect(header.RenderSize));
         var host = (FrameworkElement)grid.Parent;
-        foreach (var element in new FrameworkElement[] { icon, message, guide })
+        foreach (var element in new FrameworkElement[] { icon, message })
         {
             var bounds = element.TransformToAncestor(host).TransformBounds(new Rect(element.RenderSize));
             var gridBounds = grid.TransformToAncestor(host).TransformBounds(new Rect(grid.RenderSize));
@@ -155,7 +153,7 @@ public sealed class EmptyStateLayoutTests
         }
         Assert.True(message.ActualHeight >= message.DesiredSize.Height - message.Margin.Top - message.Margin.Bottom - 1,
             "空态说明被截高。");
-        Assert.True(guide.Focusable && guide.ActualHeight >= 32);
+        Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
     }
 
     private static void SaveScaled(Window window, string name, double scale)

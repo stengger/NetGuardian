@@ -110,6 +110,7 @@ public sealed class FluentNativeVisualTests
         DesktopFixture.Run(window =>
         {
             DesktopFixture.ShowPage(window, "ToolsPanel");
+            DesktopFixture.ShowQualityReport(window);
             var grid = (DataGrid)window.FindName("QualityProbeGrid");
             grid.ItemsSource = Enumerable.Range(0, 100).Select(i => new { Name = "探针" + i }).ToArray();
             grid.RowHeaderWidth = 44;
