@@ -31,11 +31,11 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <ContentControl x:Name="InlineActionsHost" HorizontalContentAlignment="Stretch">
-            <WrapPanel>
-                <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" FontWeight="SemiBold" Margin="{DynamicResource SpacingItemGap}" />
-                <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Margin="{DynamicResource SpacingItemGap}" Visibility="Collapsed" />
-                <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingItemGap}" />
-            </WrapPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Margin="{DynamicResource SpacingInlineGap}" Visibility="Collapsed" />
+                <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" FontWeight="SemiBold" />
+            </StackPanel>
         </ContentControl>
         <Grid Grid.Row="1" Margin="{DynamicResource SpacingGroupGap}">
             <Grid.ColumnDefinitions>

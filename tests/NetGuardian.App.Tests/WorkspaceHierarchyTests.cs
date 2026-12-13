@@ -48,8 +48,9 @@ public sealed class WorkspaceHierarchyTests
 
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
+    [InlineData(1178, 758, "zh-CN")]
     [InlineData(960, 500, "en-US")]
-    public void 诊断四页切换时主按钮和标签栏位置固定(double width, double height, string language)
+    public void 诊断四页切换时主操作固定在标签栏右端(double width, double height, string language)
     {
         DesktopFixture.Run(window =>
         {
@@ -59,30 +60,68 @@ public sealed class WorkspaceHierarchyTests
             UiAuditCaptureTests.PopulateLabels(window, text);
             var tabs = (TabControl)window.FindName("ToolsTabControl");
             var speed = (NetGuardian.App.Views.SpeedTestView)window.FindName("SpeedView");
-            Point? anchor = null;
+            var quality = (Button)window.FindName("QualityRunButton");
+            quality.Content = text.T("QualityCheckAgain");
+            DesktopFixture.ShowQualityReport(window);
+            foreach (var site in new[] { "Apple", "GitHub", "Google", "YouTube" })
+                ((Button)window.FindName("Website" + site + "Button")).Content = site;
             double? tabTop = null;
-            foreach (var (tab, command, cancel) in new[] {
-                ("SpeedToolsTab", "RunButton", "CancelButton"), ("QualityToolsTab", "QualityRunButton", "QualityCancelButton"),
-                ("WebsiteToolsTab", "WebsiteRunButton", "WebsiteCancelButton"), ("IpInfoToolsTab", "IpInfoRefreshButton", "IpInfoCancelButton") })
+            foreach (var (tab, primary, cancel) in new[] {
+                ("QualityToolsTab", quality, (Button)window.FindName("QualityCancelButton")),
+                ("SpeedToolsTab", (Button)speed.FindName("RunButton"), (Button)speed.FindName("CancelButton")),
+                ("WebsiteToolsTab", (Button)window.FindName("WebsiteRunButton"), (Button)window.FindName("WebsiteCancelButton")),
+                ("IpInfoToolsTab", (Button)window.FindName("IpInfoRefreshButton"), (Button)window.FindName("IpInfoCancelButton")) })
             {
                 tabs.SelectedItem = window.FindName(tab);
                 PanelNavigationPresenter.Show(window, "ToolsPanel", text);
-                var primary = (Button)(tab == "SpeedToolsTab" ? speed.FindName(command) : window.FindName(command));
-                var cancelButton = (Button)(tab == "SpeedToolsTab" ? speed.FindName(cancel) : window.FindName(cancel));
-                foreach (var visibility in new[] { Visibility.Collapsed, Visibility.Visible })
+                foreach (var busy in new[] { false, true })
                 {
-                    cancelButton.Visibility = visibility;
+                    cancel.Content = text.T("Cancel");
+                    cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+                    if (primary == quality)
+                    {
+                        ((ProgressBar)window.FindName("QualityActivityBar")).Visibility = cancel.Visibility;
+                        ((TextBlock)window.FindName("QualityStateText")).Text = text.T(busy ? "Checking" : "Healthy");
+                    }
+                    if (tab == "SpeedToolsTab" && busy)
+                    {
+                        var session = new NetGuardian.Core.Network.SpeedTestSession();
+                        session.Begin();
+                        speed.Update(session, text, TimeSpan.Zero, cancelling: true);
+                    }
                     DesktopFixture.Layout(window, width, height);
-                    Assert.True(primary.IsVisible && primary.ActualHeight > 0);
-                    var position = primary.TranslatePoint(new Point(), (FrameworkElement)window.FindName("WorkspaceBody"));
-                    var header = Bounds(window, "QualityToolsTab");
-                    anchor ??= position;
-                    tabTop ??= header.Top;
-                    Assert.True(Math.Abs(position.X - anchor.Value.X) <= 1 && Math.Abs(position.Y - anchor.Value.Y) <= 1
-                        && Math.Abs(header.Top - tabTop.Value) <= 1,
-                        $"{tab}（取消按钮 {visibility}）：主按钮 {position}，预期 {anchor}；页签顶部 {header.Top}，预期 {tabTop}");
-                    var buttonTop = primary.TranslatePoint(new Point(), window).Y;
-                    Assert.True(buttonTop >= header.Bottom && buttonTop + primary.ActualHeight < height);
+                    DesktopFixture.Save(window, $"诊断-{tab}-{width}-{busy}.png");
+                    var action = busy && primary == quality ? cancel : primary;
+                    Assert.True(action.IsVisible && action.ActualHeight > 0);
+                    Assert.Equal(busy, cancel.IsVisible);
+                    Assert.Equal(primary == quality && !busy, quality.IsVisible);
+                    var first = Bounds(window, "QualityToolsTab");
+                    var last = Bounds(window, "IpInfoToolsTab");
+                    var button = action.TransformToAncestor(window).TransformBounds(new Rect(action.RenderSize));
+                    tabTop ??= first.Top;
+                    Assert.InRange(Math.Abs(first.Top - tabTop.Value), 0, 1);
+                    Assert.InRange(Math.Abs(last.Top - first.Top), 0, 1);
+                    Assert.InRange(Math.Abs(button.Top + button.Height / 2 - first.Top - first.Height / 2), 0, 1);
+                    Assert.InRange(Math.Abs(button.Right - Bounds(window, "ToolsTabControl").Right), 0, 1);
+                    Assert.True(button.Bottom < height && button.Left > last.Right);
+                    if (tab == "WebsiteToolsTab")
+                    {
+                        var url = Bounds(window, "WebsiteUrlTextBox");
+                        Assert.True(url.Width >= 200 && url.Right < Bounds(window, "WebsiteAppleButton").Left);
+                        Assert.True(Bounds(window, "WebsiteYouTubeButton").Right <= button.Right + 1);
+                    }
+                    if (tab == "SpeedToolsTab")
+                    {
+                        var copy = (Button)speed.FindName("CopyButton");
+                        var copyBounds = copy.TransformToAncestor(window).TransformBounds(new Rect(copy.RenderSize));
+                        var next = busy ? cancel : primary;
+                        Assert.True(copy.IsVisible && copyBounds.Left > last.Right && copyBounds.Right < next.TranslatePoint(new Point(), window).X);
+                    }
+                    if (busy && cancel != action)
+                    {
+                        var secondary = cancel.TransformToAncestor(window).TransformBounds(new Rect(cancel.RenderSize));
+                        Assert.True(secondary.Left > last.Right && secondary.Right < button.Left);
+                    }
                 }
             }
         });

@@ -40,7 +40,7 @@ public sealed class PanelNavigationTests
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(960, 500, "en-US")]
-    public void 诊断标签保留在表面外且专属操作紧邻标签正文(double width, double height, string language)
+    public void 诊断专属操作与标签同排且不侵占正文(double width, double height, string language)
     {
         DesktopFixture.Run(window =>
         {
@@ -68,7 +68,11 @@ public sealed class PanelNavigationTests
                 }
                 var bar = (FrameworkElement)window.FindName(actionName);
                 Assert.True(bar.IsVisible && bar.ActualHeight > 0);
-                Assert.Contains(bar, DesktopFixture.Descendants(surface));
+                Assert.DoesNotContain(bar, DesktopFixture.Descendants(surface));
+                var last = (FrameworkElement)window.FindName("IpInfoToolsTab");
+                var lastBounds = last.TransformToAncestor(window).TransformBounds(new Rect(last.RenderSize));
+                Assert.Single(new[] { "QualityPageActions", "SpeedPageActions", "WebsitePageActions", "IpInfoPageActions" },
+                    name => ((FrameworkElement)window.FindName(name)).IsVisible);
                 Assert.False(((FrameworkElement)window.FindName("PageActionBar")).IsVisible);
                 if (tabName == "SpeedToolsTab")
                     foreach (var name in new[] { "RunButton", "CancelButton", "CopyButton" })
@@ -76,8 +80,9 @@ public sealed class PanelNavigationTests
                 foreach (var button in DesktopFixture.Descendants(bar).OfType<System.Windows.Controls.Button>().Where(button => button.IsVisible))
                 {
                     var bounds = button.TransformToAncestor(window).TransformBounds(new Rect(button.RenderSize));
-                    Assert.True(bounds.Top >= surfaceBounds.Top && bounds.Bottom <= surfaceBounds.Bottom && bounds.Right <= width,
-                        $"{tabName}/{button.Name} 超出正文命令栏：{bounds}");
+                    Assert.True(bounds.Left > lastBounds.Right && bounds.Right <= surfaceBounds.Right + 1
+                        && bounds.Top < lastBounds.Bottom && bounds.Bottom > lastBounds.Top && bounds.Bottom <= surfaceBounds.Top,
+                        $"{tabName}/{button.Name} 超出标签栏：{bounds}");
                 }
                 DesktopFixture.Save(window, $"tools-inline-{tabName}-{width}-{language}.png");
             }
