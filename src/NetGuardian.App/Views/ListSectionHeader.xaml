@@ -9,7 +9,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <ContentPresenter x:Name="Heading" Grid.ColumnSpan="2" MinHeight="{DynamicResource ToolbarControlHeight}" Margin="{DynamicResource WifiHeaderHeadingInset}" Content="{TemplateBinding Heading}" VerticalAlignment="Center" />
-                <ContentPresenter x:Name="Auxiliary" Grid.Column="2" Content="{TemplateBinding Auxiliary}" VerticalAlignment="Center" />
+                <ContentPresenter x:Name="Auxiliary" Grid.Column="2" Content="{TemplateBinding Auxiliary}" VerticalAlignment="Center" Visibility="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource SectionExpandedVisibility}}" />
                 <ContentPresenter x:Name="Tools" Grid.Row="1" Grid.ColumnSpan="3" Margin="{DynamicResource WifiSectionContentGap}" Content="{TemplateBinding Tools}" Visibility="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource SectionExpandedVisibility}}" />
             </Grid>
             <ControlTemplate.Triggers><Trigger Property="IsCompact" Value="True">

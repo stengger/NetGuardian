@@ -1,0 +1,116 @@
+using System.Windows;
+using System.Windows.Controls;
+using NetGuardian.App.Presentation;
+using NetGuardian.Core.Localization;
+using Xunit;
+
+namespace NetGuardian.App.Tests;
+
+[Collection("WPF 桌面")]
+public sealed class WorkspaceFeedbackTests
+{
+    [Theory]
+    [InlineData(1178, 758, "zh-CN")]
+    [InlineData(1500, 900, "en-US")]
+    [InlineData(960, 500, "zh-CN")]
+    public void 折叠只保留完整标题且另一列表占满宽度(int width, int height, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960; window.MinHeight = 500;
+            WifiWorkspaceLayoutTests.Populate(window);
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            DesktopFixture.SetLabels(window, labels);
+            ((TextBlock)window.FindName("PriorityListTitle")).Text = labels.T("NearbyPriorityList");
+            ((Button)window.FindName("EditSelectedPortalButton")).Content = labels.T("SetPortalAuth");
+            ((TextBlock)window.FindName("CurrentWifiSelectionText")).Text = labels.T("NoWifiSelected");
+            ((TextBlock)window.FindName("WifiRecoverySummaryText")).Text = string.Format(labels.T("WifiRecoverySummary"), 54, 57, 8);
+            var nearby = (Expander)window.FindName("NearbyNetworksExpander");
+            var priority = (Expander)window.FindName("PriorityNetworksExpander");
+            var region = (Grid)window.FindName("WifiListsGrid");
+            DesktopFixture.Layout(window, width, height);
+            foreach (var (a, b) in new[] { (false, false), (false, true), (true, false), (true, true) })
+            {
+                nearby.IsExpanded = a; priority.IsExpanded = b;
+                window.UpdateLayout();
+                DesktopFixture.Save(window, $"fold-{width}-{a}-{b}.png");
+                Assert.Equal(b, ((Button)window.FindName("EditSelectedPortalButton")).IsVisible);
+                foreach (var (prefix, open) in new[] { ("Nearby", a), ("Priority", b) })
+                {
+                    var card = (Border)window.FindName(prefix + "NetworksCard");
+                    if (!a || !b) Assert.InRange(card.ActualWidth, region.ActualWidth - 1, region.ActualWidth + 1);
+                    if (!open) Assert.InRange(card.ActualHeight, 32, 60);
+                    var title = (TextBlock)window.FindName(prefix == "Nearby" ? "NearbyNetworksTitle" : "PriorityListTitle");
+                    Assert.True(title.IsVisible && title.ActualWidth > 0 && title.ActualWidth >= title.DesiredSize.Width - 1);
+                }
+                if (!a && b)
+                {
+                    var text = (TextBlock)window.FindName("CurrentWifiSelectionText");
+                    var probe = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
+                    probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    Assert.True(text.ActualWidth + 1 >= probe.DesiredSize.Width);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void 未选择已保存网络时不重复显示认证引导()
+    {
+        Assert.Empty(SelectedPortalPresentation.Status(null, new Localizer()));
+    }
+
+    [Fact]
+    public void 侧栏流量在面板重新挂载期间也不会重叠()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var host = (GroupBox)window.FindName("SidebarTrafficHost");
+            var full = (Border)window.FindName("SidebarSpeedCard");
+            var compact = (Border)window.FindName("SidebarSpeedCompact");
+            ((TextBlock)window.FindName("SidebarCompactUploadText")).Text = "2.9Mi";
+            compact.Style = new Style(typeof(Border));
+            window.UpdateLayout();
+            Assert.False(compact.IsVisible);
+            var grid = host.Content;
+            host.Content = null;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            Assert.False(full.Visibility == Visibility.Visible && compact.Visibility == Visibility.Visible);
+            host.Content = grid;
+            DesktopFixture.Layout(window, 1178, 758);
+            Assert.True(full.IsVisible && !compact.IsVisible);
+            ((PanelNavigationView)window.FindName("RootNavigation")).IsPaneOpen = false;
+            window.UpdateLayout();
+            Assert.True(!full.IsVisible && compact.IsVisible);
+        });
+    }
+
+    [Fact]
+    public void 检测时只显示一次进度说明并保留取消入口()
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "QualityPanel");
+            var labels = new Localizer();
+            ((TextBlock)window.FindName("QualityStateText")).Text = labels.T("Checking");
+            ((TextBlock)window.FindName("QualityStatusText")).Text = labels.T("QualityCheckRunning");
+            ((TextBlock)window.FindName("QualityEmptyText")).Visibility = Visibility.Visible;
+            ((Button)window.FindName("QualityRunButton")).IsEnabled = false;
+            ((Button)window.FindName("QualityCancelButton")).Content = labels.T("Cancel");
+            ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Visible;
+            var progress = (ProgressBar)window.FindName("QualityActivityBar");
+            progress.Visibility = Visibility.Visible;
+            DesktopFixture.Layout(window, 1178, 758);
+            DesktopFixture.Save(window, "checking.png");
+            foreach (var name in new[] { "QualityEmptyAction", "QualityEmptyText", "QualityRunButton", "QualityPassedText", "QualityProbeGrid", "QualityGatewayValue" })
+                Assert.False(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            foreach (var name in new[] { "QualityStateText", "QualityStatusText", "QualityCancelButton" })
+                Assert.True(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            progress.Visibility = Visibility.Collapsed;
+            window.UpdateLayout();
+            Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);
+            Assert.True(((DataGrid)window.FindName("QualityProbeGrid")).IsVisible);
+        });
+    }
+}

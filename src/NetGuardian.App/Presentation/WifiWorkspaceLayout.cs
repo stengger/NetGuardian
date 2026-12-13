@@ -110,13 +110,13 @@ internal static class WifiWorkspaceLayout
             var b = ((Expander)root.FindName("PriorityNetworksExpander")).IsExpanded;
             var nearbyTable = (DataGrid)root.FindName("NearbyGrid");
             var priorityTable = (DataGrid)root.FindName("ProfileGrid");
-            var leftMinimum = a ? MinimumWidth(nearbyTable) + CardInset(nearby) : 192;
-            var rightMinimum = b ? MinimumWidth(priorityTable) + CardInset(priority) : 192;
+            var leftMinimum = MinimumWidth(nearbyTable) + CardInset(nearby);
+            var rightMinimum = MinimumWidth(priorityTable) + CardInset(priority);
             var gap = new GridLength((double)root.FindResource("WifiSplitGap"));
             // 双栏的 MinWidth 可能把 RenderSize 撑到父级分配区域之外；断点必须以布局槽预算为准。
             var slot = LayoutInformation.GetLayoutSlot(region);
             var availableWidth = Math.Min(region.ActualWidth, Math.Max(0, slot.Width - region.Margin.Left - region.Margin.Right));
-            var horizontal = root.ActualWidth >= (double)root.FindResource("WifiWorkspaceBreakpoint")
+            var horizontal = a && b && root.ActualWidth >= (double)root.FindResource("WifiWorkspaceBreakpoint")
                 && availableWidth + .5 >= leftMinimum + rightMinimum + gap.Value;
             state.Horizontal = horizontal;
             foreach (var name in new[] { "NearbySectionHeader", "PrioritySectionHeader" })
@@ -134,7 +134,7 @@ internal static class WifiWorkspaceLayout
             if (shortViewport) viewport.Padding = new Thickness(0);
             else viewport.SetResourceReference(Control.PaddingProperty, "SpacingScrollViewport");
             var ratio = horizontal ? state.Preferences.HorizontalRatio : state.Preferences.VerticalRatio;
-            if (horizontal && a && b)
+            if (horizontal)
             {
                 var available = region.ActualWidth - gap.Value;
                 var minimum = leftMinimum / available;
@@ -142,9 +142,9 @@ internal static class WifiWorkspaceLayout
                 var maximum = Math.Max(minimum, 1 - rightMinimum / available);
                 ratio = Math.Clamp(ratio, minimum, maximum);
             }
-            // 双栏折叠保留可操作标题宽度，竖排折叠自然只占标题高度。
-            var first = a ? new GridLength(ratio, GridUnitType.Star) : horizontal ? new GridLength(192) : GridLength.Auto;
-            var last = b ? new GridLength(1 - ratio, GridUnitType.Star) : horizontal ? new GridLength(192) : GridLength.Auto;
+            // 任一栏折叠时改为上下排列，折叠栏只占标题高度，展开栏使用剩余空间。
+            var first = a ? new GridLength(ratio, GridUnitType.Star) : GridLength.Auto;
+            var last = b ? new GridLength(1 - ratio, GridUnitType.Star) : GridLength.Auto;
             for (var i = 0; i < 3; i++)
             {
                 var value = i == 0 ? first : i == 1 ? gap : last;
@@ -162,6 +162,7 @@ internal static class WifiWorkspaceLayout
             splitter.ResizeDirection = horizontal ? GridResizeDirection.Columns : GridResizeDirection.Rows;
             splitter.Cursor = horizontal ? Cursors.SizeWE : Cursors.SizeNS;
             splitter.IsEnabled = a && b;
+            splitter.Visibility = a && b ? Visibility.Visible : Visibility.Collapsed;
             foreach (var name in new[] { "NearbyGrid", "ProfileGrid" })
             {
                 var table = (DataGrid)root.FindName(name);
@@ -174,8 +175,6 @@ internal static class WifiWorkspaceLayout
             var summary = (TextBlock)root.FindName("WifiRecoverySummaryText");
             summary.MaxWidth = Math.Max(100, ((FrameworkElement)root.FindName("CurrentWifiCard")).ActualWidth * .42);
             summary.TextTrimming = TextTrimming.CharacterEllipsis;
-            summary.ToolTip = summary.Text;
-            ((FrameworkElement)root.FindName("WifiSelectionBar")).MaxWidth = Math.Max(0, priority.ActualWidth - (horizontal ? 16 : 240));
         }
         finally { state.Applying = false; }
     }

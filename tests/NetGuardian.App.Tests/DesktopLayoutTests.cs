@@ -266,13 +266,11 @@ public sealed class DesktopLayoutTests
             ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Visible;
             ((ProgressBar)window.FindName("QualityActivityBar")).Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, width, height);
-            foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue", "QualityCancelButton", "QualityProbeGrid" })
-            {
-                var element = (FrameworkElement)window.FindName(name);
-                element.BringIntoView(); window.UpdateLayout();
-                var bounds = element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
-                Assert.True(bounds.Top >= 0 && bounds.Bottom <= height - 20 && bounds.Height >= (name == "QualityProbeGrid" ? 100 : 25), $"{name} 不可达：{bounds}");
-            }
+            foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue", "QualityProbeGrid", "QualityRunButton" })
+                Assert.False(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            var runningCancel = (FrameworkElement)window.FindName("QualityCancelButton");
+            var runningBounds = runningCancel.TransformToAncestor(window).TransformBounds(new Rect(runningCancel.RenderSize));
+            Assert.True(runningBounds.Top >= 0 && runningBounds.Bottom <= height - 20 && runningBounds.Height >= 25);
             Assert.Null(window.FindName("QualityScoreText"));
             Assert.Null(window.FindName("QualityLatencyText"));
             DesktopFixture.Save(window, $"quality-running-{width}-{language}.png");
@@ -287,6 +285,13 @@ public sealed class DesktopLayoutTests
                 ((TextBlock)window.FindName(name)).Text = string.Format(localizer.T("QualityTimingSamples"), 2, 3, 2);
             ((DataGrid)window.FindName("QualityProbeGrid")).ItemsSource = Enumerable.Range(1, 12).Select(i => new { Name = $"HTTPS test-{i}.example", ResultText = localizer.T("Pass"), LatencyText = "12345.6 ms", Detail = "HTTP 200" }).ToList();
             DesktopFixture.Layout(window, width, height);
+            foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue" })
+            {
+                var element = (FrameworkElement)window.FindName(name);
+                element.BringIntoView(); window.UpdateLayout();
+                var bounds = element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
+                Assert.True(bounds.Top >= 0 && bounds.Bottom <= height - 20 && bounds.Height >= 25, $"{name} 不可达：{bounds}");
+            }
             var completedGrid = (DataGrid)window.FindName("QualityProbeGrid");
             Assert.True(completedGrid.ActualHeight >= 100);
             var body = (ScrollViewer)window.FindName("QualityBodyScrollViewer");

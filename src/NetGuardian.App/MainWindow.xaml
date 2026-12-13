@@ -22,7 +22,7 @@
         StateChanged="Window_StateChanged"
         PreviewKeyDown="Window_PreviewKeyDown">
     <ui:FluentWindow.Resources>
-        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Common.xaml" /></ResourceDictionary.MergedDictionaries><presentation:NonEmptyContentVisibilityConverter x:Key="NonEmptyContentVisibilityConverter" /></ResourceDictionary>
+        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Common.xaml" /></ResourceDictionary.MergedDictionaries><presentation:NonEmptyContentVisibilityConverter x:Key="NonEmptyContentVisibilityConverter" /><presentation:InverseVisibilityConverter x:Key="InverseVisibility" /></ResourceDictionary>
     </ui:FluentWindow.Resources>
 
     <Grid Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining">
@@ -82,7 +82,7 @@
                         <GroupBox x:Name="SidebarTrafficHost" BorderThickness="0" Padding="0" AutomationProperties.Name="{Binding Text, ElementName=SidebarSpeedTitle}">
                             <GroupBox.Template><ControlTemplate TargetType="GroupBox"><ContentPresenter /></ControlTemplate></GroupBox.Template>
                             <Grid>
-                                <Border x:Name="SidebarSpeedCard" Width="184" HorizontalAlignment="Center" Margin="0,4,0,8" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource CardStrokeBrush}" BorderThickness="{DynamicResource StrokeControlThickness}" CornerRadius="{DynamicResource CornerCard}" Padding="10,8" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border x:Name="SidebarSpeedCard" Width="184" HorizontalAlignment="Center" Margin="0,4,0,8" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource CardStrokeBrush}" BorderThickness="{DynamicResource StrokeControlThickness}" CornerRadius="{DynamicResource CornerCard}" Padding="10,8" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
                                     <StackPanel>
                                         <TextBlock x:Name="SidebarSpeedTitle" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                         <TextBlock x:Name="SidebarSpeedScopeText" Visibility="Collapsed" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="{DynamicResource SpacingValidationGap}" />
@@ -110,17 +110,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border x:Name="SidebarSpeedCompact" MaxWidth="56" HorizontalAlignment="Stretch" Margin="{DynamicResource SpacingEmptyCaption}" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
+                                <Border x:Name="SidebarSpeedCompact" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource InverseVisibility}, FallbackValue=Collapsed}" MaxWidth="56" HorizontalAlignment="Stretch" Margin="{DynamicResource SpacingEmptyCaption}" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
                                     <StackPanel>
                                         <Grid Height="21">
                                             <Grid.ColumnDefinitions>
@@ -663,7 +653,7 @@
                                     <TextBlock x:Name="CurrentWifiDetailsText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                                 </Expander>
                                 <Border x:Name="CurrentWifiConnectedBadge" Grid.Column="1" Style="{StaticResource WifiConnectedBadgeStyle}" Margin="{DynamicResource SpacingLeadingGap}" Visibility="Collapsed"><TextBlock x:Name="CurrentWifiConnectedText" Text="已连接" VerticalAlignment="Center" /></Border>
-                                <TextBlock x:Name="WifiRecoverySummaryText" Grid.Column="2" Text="恢复已启用 0/0 · 附近可用 —" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingLeadingGap}" />
+                                <TextBlock x:Name="WifiRecoverySummaryText" Grid.Column="2" Text="全部配置已启用 0/0 · 附近可用 —" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingLeadingGap}" />
                                 <ProgressBar x:Name="CurrentWifiSignalBar" Visibility="Collapsed" />
                                 <TextBlock x:Name="DragHintText" Visibility="Collapsed" />
 
@@ -735,7 +725,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="CurrentWifiSelectionText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="SelectedPortalStatusText" Grid.Column="1" MaxWidth="180" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SpacingLeadingGap}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
+                                            <TextBlock x:Name="SelectedPortalStatusText" Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" Grid.Column="1" MaxWidth="180" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SpacingLeadingGap}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
                                         </Grid>
                                     </Border></views:ListSectionHeader.Tools>
                                 </views:ListSectionHeader></Expander.Header>
@@ -976,7 +966,7 @@
                             <TabItem x:Name="QualityToolsTab" Header="连通性">
 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 <Border Margin="0,0,0,8"><WrapPanel x:Name="QualityPageActions" AutomationProperties.Name="{Binding Header, ElementName=QualityToolsTab}">
-                    <Button x:Name="QualityRunButton" Style="{StaticResource PrimaryButtonStyle}" Click="QualityRun_Click" Margin="{DynamicResource SpacingItemGap}" />
+                    <Button x:Name="QualityRunButton" Visibility="{Binding Visibility, ElementName=QualityActivityBar, Converter={StaticResource InverseVisibility}}" Style="{StaticResource PrimaryButtonStyle}" Click="QualityRun_Click" Margin="{DynamicResource SpacingItemGap}" />
                     <Button x:Name="QualityCancelButton" Click="QualityCancel_Click" Margin="{DynamicResource SpacingItemGap}" />
 
                 </WrapPanel></Border>
@@ -993,6 +983,7 @@
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <StackPanel Margin="{DynamicResource SpacingFieldGap}">
                                             <TextBlock x:Name="QualityStateText" FontSize="{DynamicResource FontStatus}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                            <StackPanel Visibility="{Binding Visibility, ElementName=QualityRunButton}">
                                             <TextBlock x:Name="QualityPassedText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
                                         <TextBlock x:Name="QualityScopeText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SpacingBlockGap}" />
                                         <Border Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="{DynamicResource CornerCard}">
@@ -1015,7 +1006,8 @@
                                             </UniformGrid>
                                         </Border>
                                         </StackPanel>
-                                        <Grid Grid.Row="1">
+                                        </StackPanel>
+                                        <Grid Grid.Row="1" Visibility="{Binding Visibility, ElementName=QualityRunButton}">
                                         <Grid><DataGrid x:Name="QualityProbeGrid" MinHeight="100" ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="{Binding Text, ElementName=QualityToolsTitle}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                             <DataGrid.Columns>
                                                 <DataGridTextColumn x:Name="QualityProbeColumn" Binding="{Binding Name}" Width="2*" MinWidth="180" ElementStyle="{StaticResource GridTextStyle}" />

@@ -37,6 +37,7 @@ public partial class MainWindow
             : "—";
         WifiRecoverySummaryText.Text = string.Format(_localizer.T("WifiRecoverySummary"), enabled, _profiles.Count, nearby);
         WifiRecoverySummaryText.ToolTip = _localizer.T("WifiRecoverySummaryHint");
+        PriorityListTitle.Text = _localizer.T(_nearbySavedWifi.ShowsAll ? "AllPriorityList" : "NearbyPriorityList");
         ShowAllWifiProfilesMenuItem.Header = _localizer.T("ShowAllWifiProfiles");
         ProfileEmptyText.Text = _localizer.T(_nearbySavedWifi.ShowsAll ? "NoConfiguredWifiRows" : "NoPriorityWifiRows");
         WifiMoreButton.Content = _localizer.T("WifiMore");

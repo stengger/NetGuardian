@@ -7,7 +7,7 @@ internal static class SelectedPortalPresentation
 {
     public static string Status(WifiProfile? profile, Localizer localizer)
     {
-        if (profile is null) return localizer.T("SelectProfileFirst");
+        if (profile is null) return string.Empty;
         var config = profile.PortalAuth;
         var status = config is null ? localizer.T("PortalStatusUnconfigured")
             : config.Paused ? string.Format(localizer.T("PortalStatusPaused"), config.PauseReason ?? "—")

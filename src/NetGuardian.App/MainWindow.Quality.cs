@@ -83,7 +83,7 @@ public partial class MainWindow
         QualityStatusText.Text = phase switch
         {
             QualityCheckPhase.Running => T("QualityCheckRunning"),
-            QualityCheckPhase.Cancelling => T("QualityCheckCancelling"),
+            QualityCheckPhase.Cancelling => string.Empty,
             QualityCheckPhase.Cancelled => T("QualityCheckCancelledHint"),
             QualityCheckPhase.Failed => $"{T("QualityCheckFailedHint")} {_qualitySession.Error}",
             _ => T("NotChecked")
@@ -105,7 +105,7 @@ public partial class MainWindow
                 _qualityRows.Add(new(LocalizeProbeName(probe.Name), T(probe.Ok ? "Pass" : "Fail"),
                     probe.LatencyMs is { } time && double.IsFinite(time) && time >= 0 ? $"{time:F0} ms" : "—", LocalizeProbeDetail(probe.Detail)));
         }
-        QualityEmptyText.Text = _qualitySession.IsBusy ? T("QualityCheckRunning") : T("NoQualityRows");
+        QualityEmptyText.Text = T("NoQualityRows");
         UpdateEmptyStates();
         var announcement = QualityStateText.Text + QualityStatusText.Text;
         if (_qualityAnnouncement != announcement)

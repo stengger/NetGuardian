@@ -2076,7 +2076,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         NearbySortNameItem.Content = _localizer.T("WifiSortName");
         System.Windows.Automation.AutomationProperties.SetName(NearbySortComboBox, _localizer.T("WifiSortSignal"));
         NearbyClearFilterButton.Content = _localizer.T("WifiClearFilter");
-        PriorityListTitle.Text = _localizer.T("PriorityList");
         NearbyEmptyText.Text = _localizer.T("NoNearbyWifiRows");
         RecentEventsEmptyText.Text = _localizer.T("NoRecentEvents");
         WebsiteEmptyText.Text = _localizer.T("NoWebsiteRows");
@@ -2260,7 +2259,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         IpInfoEmptyText.Visibility = _ipInfoRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ReportEmptyText.Visibility = _reportRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DnsEmptyText.Visibility = _dnsRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        QualityEmptyText.Visibility = _qualityRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        QualityEmptyText.Visibility = !_qualitySession.IsBusy && _qualityRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AdapterEmptyText.Visibility = _adapterRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
