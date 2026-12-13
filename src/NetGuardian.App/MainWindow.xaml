@@ -282,7 +282,7 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
-                                    <TabPanel IsItemsHost="True" Margin="{DynamicResource SpacingFieldGap}" KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                    <TabPanel IsItemsHost="True" Margin="0,0,0,8" KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
                                     <Border x:Name="ReportsContentSurface" Grid.Row="1" Background="Transparent" Padding="0">
                                         <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" KeyboardNavigation.TabIndex="2" KeyboardNavigation.TabNavigation="Local" />
                                     </Border>
@@ -295,7 +295,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition/>
                                 </Grid.RowDefinitions>
-                                <Button x:Name="IncidentRawLogButton" Click="OpenEventLog_Click" HorizontalAlignment="Right" Margin="{DynamicResource SpacingFieldGap}" />
+                                <Button x:Name="IncidentRawLogButton" Click="OpenEventLog_Click" HorizontalAlignment="Right" Margin="0,0,0,8" />
                                 <ContentControl Grid.Row="1" x:Name="IncidentViewHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                             </Grid>
                         </TabItem>
@@ -419,7 +419,7 @@
                             </Grid>
                         </TabItem>
                         <TabItem x:Name="DiagnosticReportTab">
-                            <Grid Margin="{DynamicResource SpacingSectionStart}">
+                            <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
@@ -458,7 +458,7 @@
                         </TabItem>
                     </TabControl>
                 </Grid>
-<ScrollViewer x:Name="StatusPanel" presentation:ScrollWheelChaining.IsEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingInlineGap}">
+<ScrollViewer x:Name="StatusPanel" presentation:ScrollWheelChaining.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingInlineGap}">
  <StackPanel>
   <WrapPanel x:Name="HomeViewSwitcher" Margin="0,0,0,12">
    <Border Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" Padding="3">
@@ -964,7 +964,7 @@
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="*" />
                                         </Grid.RowDefinitions>
-                                        <TabPanel IsItemsHost="True" Margin="{DynamicResource SpacingFieldGap}"
+                                        <TabPanel IsItemsHost="True" Margin="0,0,0,8"
                                                   KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
                                         <Border x:Name="ToolsContentSurface" Grid.Row="1" Background="Transparent" Padding="0">
                                             <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
@@ -975,7 +975,7 @@
                             </TabControl.Template>
                             <TabItem x:Name="QualityToolsTab" Header="连通性">
 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Border Margin="{DynamicResource SpacingFieldGap}"><WrapPanel x:Name="QualityPageActions" AutomationProperties.Name="{Binding Header, ElementName=QualityToolsTab}">
+<Border Margin="0,0,0,8"><WrapPanel x:Name="QualityPageActions" AutomationProperties.Name="{Binding Header, ElementName=QualityToolsTab}">
                     <Button x:Name="QualityRunButton" Style="{StaticResource PrimaryButtonStyle}" Click="QualityRun_Click" Margin="{DynamicResource SpacingItemGap}" />
                     <Button x:Name="QualityCancelButton" Click="QualityCancel_Click" Margin="{DynamicResource SpacingItemGap}" />
 
@@ -1039,13 +1039,13 @@
 </TabItem>
                             <TabItem x:Name="SpeedToolsTab">
 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Border Margin="{DynamicResource SpacingFieldGap}"><ContentControl x:Name="SpeedPageActions" HorizontalContentAlignment="Stretch" /></Border>
+<Border Margin="0,0,0,8"><ContentControl x:Name="SpeedPageActions" HorizontalContentAlignment="Stretch" /></Border>
 <ContentControl Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"><views:SpeedTestView x:Name="SpeedView" ActionsHost="{Binding ElementName=SpeedPageActions}" /></ContentControl>
 </Grid>
 </TabItem>
                             <TabItem x:Name="WebsiteToolsTab">
 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Border Margin="{DynamicResource SpacingFieldGap}"><WrapPanel x:Name="WebsitePageActions" AutomationProperties.Name="{Binding Header, ElementName=WebsiteToolsTab}">
+<Border Margin="0,0,0,8"><WrapPanel x:Name="WebsitePageActions" AutomationProperties.Name="{Binding Header, ElementName=WebsiteToolsTab}">
                     <Button x:Name="WebsiteRunButton" Style="{StaticResource PrimaryButtonStyle}" Click="WebsiteRun_Click" Margin="{DynamicResource SpacingItemGap}" />
                     <Button x:Name="WebsiteAppleButton" Tag="https://www.apple.com/" Click="WebsitePreset_Click" Margin="{DynamicResource SpacingItemGap}" />
                     <Button x:Name="WebsiteGitHubButton" Tag="https://github.com/" Click="WebsitePreset_Click" Margin="{DynamicResource SpacingItemGap}" />
@@ -1091,7 +1091,7 @@
 </TabItem>
                             <TabItem x:Name="IpInfoToolsTab">
 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Border Margin="{DynamicResource SpacingFieldGap}"><WrapPanel x:Name="IpInfoPageActions" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}">
+<Border Margin="0,0,0,8"><WrapPanel x:Name="IpInfoPageActions" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}">
                     <Button x:Name="IpInfoRefreshButton" Style="{StaticResource PrimaryButtonStyle}" Click="IpInfoRefresh_Click" Margin="{DynamicResource SpacingItemGap}" />
                     <Button x:Name="IpInfoCancelButton" Click="IpInfoCancel_Click" Margin="{DynamicResource SpacingItemGap}" />
                 </WrapPanel></Border>
@@ -1307,19 +1307,19 @@
 
                             <Border x:Name="UpdateCard" Style="{DynamicResource SectionBorderStyle}">
                                 <StackPanel>
-                                    <Grid>
+                                    <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <WrapPanel VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}">
                                             <ui:SymbolIcon Symbol="ArrowSync24" Style="{DynamicResource SectionGlyphStyle}" />
                                             <TextBlock x:Name="UpdateTitleText" Style="{DynamicResource SectionTitleStyle}" Margin="{DynamicResource SpacingInlineGroupGap}" VerticalAlignment="Center" />
                                             <TextBlock x:Name="UpdateVersionText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                         </WrapPanel>
-                                        <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <Button x:Name="UpdateCheckButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateCheck_Click" />
                                             <Button x:Name="UpdateDownloadButton" Style="{StaticResource PrimaryButtonStyle}" Click="UpdateDownload_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingLeadingGap}" />
                                             <Button x:Name="UpdateCancelButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateCancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingLeadingGap}" />
                                             <Button x:Name="UpdateInstallButton" Style="{StaticResource PrimaryButtonStyle}" Click="UpdateInstall_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingLeadingGap}" />
-                                        </WrapPanel>
+                                        </StackPanel>
                                     </Grid>
                                     <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LiveSetting="Polite" />
                                     <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LabeledBy="{Binding ElementName=UpdateStatusText}" />
