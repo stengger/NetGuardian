@@ -220,8 +220,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeSpeedTest();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
-        ResetIpInfoUi();
-        ResetReportUi();
         RefreshConfiguration();
         RootNavigation.SelectPanel("StatusPanel");
         UpdateMonitorStatus();
@@ -2253,9 +2251,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ProfileEmptyText.Visibility = ProfileGrid.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentRecoveryEmpty.Visibility = RecoveryEventsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEventsEmptyText.Visibility = _recentEvents.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        WebsiteEmptyText.Visibility = _websiteRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        IpInfoEmptyText.Visibility = _ipInfoRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ReportEmptyText.Visibility = _reportRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DnsEmptyText.Visibility = _dnsRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AdapterEmptyText.Visibility = _adapterRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -2880,16 +2875,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         return $"{probes.Count(probe => probe.Ok)}/{probes.Count}";
-    }
-
-    private void ResetIpInfoUi()
-    {
-        IpInfoStatusText.Text = _localizer.T("NotChecked");
-    }
-
-    private void ResetReportUi()
-    {
-        ReportStatusText.Text = _localizer.T("NotChecked");
     }
 
     private static string FormatLatency(double? latencyMs)

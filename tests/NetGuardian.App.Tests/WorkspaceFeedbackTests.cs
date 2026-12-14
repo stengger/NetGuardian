@@ -88,7 +88,7 @@ public sealed class WorkspaceFeedbackTests
     }
 
     [Fact]
-    public void 未检查时只显示一个开始入口且没有空指标和表头()
+    public void 未检查时居中引导与页首操作同步且没有空指标和表头()
     {
         DesktopFixture.Run(window =>
         {
@@ -103,7 +103,15 @@ public sealed class WorkspaceFeedbackTests
             Assert.DoesNotContain(labels.T("NotChecked"), status.Text);
             DesktopFixture.Layout(window, 1178, 758);
             Assert.True(run.IsVisible && run.Focusable && run.ActualHeight >= 32);
-            Assert.Null(window.FindName("QualityEmptyAction"));
+            var guide = (Button)window.FindName("QualityEmptyAction");
+            Assert.True(guide.IsVisible && guide.Focusable);
+            Assert.Equal(run.Content, guide.Content);
+            Assert.False(status.IsVisible);
+            Assert.False(((TextBlock)window.FindName("QualityStateText")).IsVisible);
+            var title = (TextBlock)window.FindName("QualityInitialTitle");
+            Assert.Equal(labels.T("NotChecked"), title.Text);
+            Assert.True(title.IsVisible);
+            Assert.Equal(System.Windows.Automation.AutomationLiveSetting.Polite, System.Windows.Automation.AutomationProperties.GetLiveSetting(title));
             Assert.False(((Button)window.FindName("QualityCancelButton")).IsVisible);
             DesktopFixture.Save(window, "quality-idle.png");
             AssertNoQualityResults(window);
@@ -121,7 +129,7 @@ public sealed class WorkspaceFeedbackTests
     [Theory]
     [InlineData("zh-CN")]
     [InlineData("en-US")]
-    public void 预览后取消或失败不显示旧结果或空表格(string language)
+    public void 预览后取消或失败显示状态与结果区且不沿用空报告提示(string language)
     {
         DesktopFixture.Run(window =>
         {
@@ -139,19 +147,27 @@ public sealed class WorkspaceFeedbackTests
             ApplyQuality(window, session, labels);
             window.UpdateLayout();
             Assert.Empty(status.Text);
-            AssertNoQualityResults(window);
+            AssertQualityInProgressOrStopped(window);
             session.Cancel(id);
             ApplyQuality(window, session, labels);
             window.UpdateLayout();
             Assert.Equal(labels.T("QualityCheckCancelledHint"), status.Text);
-            AssertNoQualityResults(window);
+            AssertQualityInProgressOrStopped(window);
             session.Fail(session.Begin(), "设备不可用");
             ApplyQuality(window, session, labels);
             window.UpdateLayout();
             Assert.Equal(labels.T("QualityCheckFailedHint") + " 设备不可用", status.Text);
-            AssertNoQualityResults(window);
+            AssertQualityInProgressOrStopped(window);
             Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);
         });
+    }
+
+    private static void AssertQualityInProgressOrStopped(Window window)
+    {
+        foreach (var name in new[] { "QualityStateText", "QualityReportSummary", "QualityProbeGrid" })
+            Assert.True(((FrameworkElement)window.FindName(name)).IsVisible, name);
+        Assert.False(((TextBlock)window.FindName("QualityEmptyText")).IsVisible);
+        Assert.False(((Border)window.FindName("QualityInitialState")).IsVisible);
     }
 
     private static void AssertNoQualityResults(Window window)
@@ -179,13 +195,13 @@ public sealed class WorkspaceFeedbackTests
             progress.Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, 1178, 758);
             DesktopFixture.Save(window, "checking.png");
-            AssertNoQualityResults(window);
+            AssertQualityInProgressOrStopped(window);
             Assert.False(((Button)window.FindName("QualityRunButton")).IsVisible);
             foreach (var name in new[] { "QualityStateText", "QualityStatusText", "QualityCancelButton" })
                 Assert.True(((FrameworkElement)window.FindName(name)).IsVisible, name);
             progress.Visibility = Visibility.Collapsed;
             window.UpdateLayout();
-            AssertNoQualityResults(window);
+            AssertQualityInProgressOrStopped(window);
             DesktopFixture.ShowQualityReport(window);
             window.UpdateLayout();
             Assert.True(((Button)window.FindName("QualityRunButton")).IsVisible);

@@ -293,7 +293,7 @@ public sealed class UiAuditCaptureTests
                     Ipv4 = "192.0.2.100", Gateway = "192.0.2.1", Servers = "2001:0db8:abcd:1234:5678:90ab:cdef:1234", DnsServers = "2001:0db8:abcd:1234:5678:90ab:cdef:1234", Source = "DHCP",
                     Value = "2001:0db8:abcd:1234:5678:90ab:cdef:1234"
                 }).ToArray();
-        foreach (var name in new[] { "DnsEmptyText", "AdapterEmptyText", "IpInfoEmptyText" })
+        foreach (var name in new[] { "DnsEmptyText", "AdapterEmptyText" })
             ((UIElement)window.FindName(name)).Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

@@ -429,23 +429,23 @@
                                 <StackPanel>
                                     <TextBlock x:Name="OperationsBundleStatusText" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingValidationGap}"
                                                Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" />
-                                    <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ScrollViewer x:Name="ReportStatusHost" Visibility="{Binding Text, ElementName=ReportStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <TextBlock x:Name="ReportStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
                                     </ScrollViewer>
                                     <ProgressBar x:Name="ReportActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
                                 </StackPanel>
                                 <Grid Grid.Row="1">
-                                    <DataGrid x:Name="ReportGrid" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                                    <DataGrid x:Name="ReportGrid" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn x:Name="ReportItemColumn" Binding="{Binding Item}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
                                             <DataGridTextColumn x:Name="ReportResultColumn" Binding="{Binding Result}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
                                             <DataGridTextColumn x:Name="ReportAdviceColumn" Binding="{Binding Advice}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
                                         </DataGrid.Columns>
                                     </DataGrid>
-                                    <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ReportEmptyText}">
-                                        <StackPanel>
+                                    <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ReportGrid, Converter={StaticResource InverseVisibility}}">
+                                        <StackPanel Visibility="{Binding Visibility, ElementName=ReportStatusHost, Converter={StaticResource InverseVisibility}}">
                                             <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
-                                            <TextBlock x:Name="ReportEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"  TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                                            <TextBlock x:Name="ReportEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
                                             <Button x:Name="ReportEmptyAction" Content="{Binding Content, ElementName=ReportRunButton}" IsEnabled="{Binding IsEnabled, ElementName=ReportRunButton}" ToolTip="{Binding ToolTip, ElementName=ReportRunButton}" Click="ReportRun_Click" HorizontalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
@@ -1017,11 +1017,21 @@
                                             <TextBlock x:Name="QualityToolsTitle" Visibility="Collapsed" />
                                             <ProgressBar x:Name="QualityActivityBar" IsIndeterminate="True" Height="3" Margin="{DynamicResource SpacingBlockGap}" Visibility="Collapsed" AutomationProperties.Name="{Binding Text, ElementName=QualityStateText}" />
                                         </StackPanel>
-                                        <ScrollViewer x:Name="QualityBodyScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingTrailingGroupGap}" presentation:ScrollWheelChaining.IsEnabled="True">
+                                        <Border Grid.Row="1" x:Name="QualityInitialState" Style="{StaticResource EmptyStateStyle}"
+                                                Visibility="{Binding Visibility, ElementName=QualityReportSummary, Converter={StaticResource InverseVisibility}}">
+                                            <StackPanel>
+                                                <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                                                <TextBlock x:Name="QualityInitialTitle" Text="{Binding Text, ElementName=QualityStateText}" TextAlignment="Center" FontWeight="SemiBold" FontSize="{DynamicResource FontSection}" Margin="{DynamicResource SpacingVerticalCompact}" AutomationProperties.LiveSetting="Polite" />
+                                                <TextBlock Text="{Binding Text, ElementName=QualityStatusText}" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingEmptyCaption}" />
+                                                <Button x:Name="QualityEmptyAction" Content="{Binding Content, ElementName=QualityRunButton}" IsEnabled="{Binding IsEnabled, ElementName=QualityRunButton}" ToolTip="{Binding ToolTip, ElementName=QualityRunButton}" Click="QualityRun_Click" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ScrollViewer x:Name="QualityBodyScrollViewer" Grid.Row="1" Visibility="{Binding Visibility, ElementName=QualityReportSummary}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingTrailingGroupGap}" presentation:ScrollWheelChaining.IsEnabled="True">
                                         <Grid>
-                                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <StackPanel Margin="{DynamicResource SpacingFieldGap}">
                                             <TextBlock x:Name="QualityStateText" FontSize="{DynamicResource FontStatus}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                            <TextBlock x:Name="QualityStatusText" TextWrapping="Wrap" Margin="{DynamicResource SpacingStatusBody}" />
                                             <StackPanel x:Name="QualityReportSummary" Visibility="Collapsed">
                                             <TextBlock x:Name="QualityPassedText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
                                         <TextBlock x:Name="QualityScopeText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SpacingBlockGap}" />
@@ -1046,7 +1056,7 @@
                                         </Border>
                                         </StackPanel>
                                         </StackPanel>
-                                        <Grid Grid.Row="1" Visibility="{Binding Visibility, ElementName=QualityReportSummary}">
+                                        <Grid Grid.Row="1">
                                         <Grid><DataGrid x:Name="QualityProbeGrid" MinHeight="100" ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="{Binding Text, ElementName=QualityToolsTitle}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                             <DataGrid.Columns>
                                                 <DataGridTextColumn x:Name="QualityProbeColumn" Binding="{Binding Name}" Width="2*" MinWidth="180" ElementStyle="{StaticResource GridTextStyle}" />
@@ -1060,7 +1070,6 @@
                  </StackPanel></Border></ContentControl></Grid>
 
                                         </Grid>
-                                        <TextBlock x:Name="QualityStatusText" TextWrapping="Wrap"  Grid.Row="2" />
                                         </Grid>
                                         </ScrollViewer>
                                     </Grid>
@@ -1087,9 +1096,9 @@
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Grid.Row="2">
-                                        <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="WebsiteStatusText" Margin="{DynamicResource SpacingBlockGap}" TextWrapping="Wrap" /></ScrollViewer>
+                                        <ScrollViewer x:Name="WebsiteStatusHost" Visibility="{Binding Text, ElementName=WebsiteStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="WebsiteStatusText" Margin="{DynamicResource SpacingBlockGap}" TextWrapping="Wrap" /></ScrollViewer>
                                         <ProgressBar x:Name="WebsiteActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" /></StackPanel>
-                                    <Grid Grid.Row="3"><DataGrid x:Name="WebsiteGrid" presentation:ResultTablePresentation.CompactColumns="0,3,4,6,7" AutomationProperties.Name="{Binding Header, ElementName=WebsiteToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                                    <Grid Grid.Row="3"><DataGrid x:Name="WebsiteGrid" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" presentation:ResultTablePresentation.CompactColumns="0,3,4,6,7" AutomationProperties.Name="{Binding Header, ElementName=WebsiteToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn x:Name="WebsiteTimeColumn" Binding="{Binding TimeText}" Width="160" MinWidth="160" ElementStyle="{StaticResource GridTextStyle}" />
                                             <DataGridTextColumn x:Name="WebsiteNameColumn" Binding="{Binding Name}" Width="140" MinWidth="140" ElementStyle="{StaticResource GridTextStyle}" />
@@ -1100,12 +1109,12 @@
                                             <DataGridTextColumn x:Name="WebsiteAddressColumn" Binding="{Binding Address}" Width="150" MinWidth="150" ElementStyle="{StaticResource GridTextStyle}" />
                                             <DataGridTextColumn x:Name="WebsiteDetailColumn" Binding="{Binding Detail}" Width="2*" MinWidth="200" ElementStyle="{StaticResource GridTextStyle}" />
                                         </DataGrid.Columns>
-                                    </DataGrid><Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=WebsiteEmptyText}"><StackPanel>
+                                    </DataGrid><Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=WebsiteGrid, Converter={StaticResource InverseVisibility}}"><StackPanel Visibility="{Binding Visibility, ElementName=WebsiteStatusHost, Converter={StaticResource InverseVisibility}}">
  <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
- <TextBlock x:Name="WebsiteEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"  TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+ <TextBlock x:Name="WebsiteEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
  <Button x:Name="WebsiteEmptyAction" Content="{Binding Content, ElementName=WebsiteRunButton}" IsEnabled="{Binding IsEnabled, ElementName=WebsiteRunButton}" ToolTip="{Binding ToolTip, ElementName=WebsiteRunButton}" Click="WebsiteRun_Click" HorizontalAlignment="Center" />
  </StackPanel></Border></Grid>
-                                    <StackPanel Grid.Row="4" Margin="{DynamicResource SpacingBlockStart}">
+                                    <StackPanel Grid.Row="4" Margin="{DynamicResource SpacingBlockStart}" Visibility="{Binding Visibility, ElementName=WebsiteGrid}">
                                         <TextBlock x:Name="WebsiteHistoryHintText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
 
                                     </StackPanel>
@@ -1115,16 +1124,16 @@
                                 <Grid>
                                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                     <StackPanel Grid.Row="1">
-                                        <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="IpInfoStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" /></ScrollViewer>
+                                        <ScrollViewer x:Name="IpInfoStatusHost" Visibility="{Binding Text, ElementName=IpInfoStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="IpInfoStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" /></ScrollViewer>
                                         <ProgressBar x:Name="IpInfoActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" /></StackPanel>
-                                    <Grid Grid.Row="2"><DataGrid x:Name="IpInfoGrid" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                                    <Grid Grid.Row="2"><DataGrid x:Name="IpInfoGrid" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn x:Name="IpInfoNameColumn" Binding="{Binding Name}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
                                             <DataGridTextColumn x:Name="IpInfoValueColumn" Binding="{Binding Value}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
                                         </DataGrid.Columns>
-                                    </DataGrid><Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=IpInfoEmptyText}"><StackPanel>
+                                    </DataGrid><Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=IpInfoGrid, Converter={StaticResource InverseVisibility}}"><StackPanel Visibility="{Binding Visibility, ElementName=IpInfoStatusHost, Converter={StaticResource InverseVisibility}}">
  <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
- <TextBlock Grid.Row="3" x:Name="IpInfoEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"  TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+ <TextBlock Grid.Row="3" x:Name="IpInfoEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
  <Button x:Name="IpInfoEmptyAction" Content="{Binding Content, ElementName=IpInfoRefreshButton}" IsEnabled="{Binding IsEnabled, ElementName=IpInfoRefreshButton}" ToolTip="{Binding ToolTip, ElementName=IpInfoRefreshButton}" Click="IpInfoRefresh_Click" HorizontalAlignment="Center" />
  </StackPanel></Border></Grid>
 

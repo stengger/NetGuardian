@@ -1,9 +1,11 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using NetGuardian.App.Presentation;
 using NetGuardian.App.Views;
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Models;
 using Xunit;
 
@@ -67,7 +69,7 @@ public sealed class IncidentPresentationTests
             var history = (TextBlock)view.FindName("HistoryHeading");
             var timeline = (TextBlock)view.FindName("TimelineHeading");
             Assert.True(history.IsVisible && timeline.IsVisible);
-            Assert.True(timeline.TranslatePoint(new(), window).Y > history.TranslatePoint(new(), window).Y + history.ActualHeight);
+            Assert.True(timeline.TranslatePoint(new(), window).X > history.TranslatePoint(new(), window).X + history.ActualWidth);
             if (!english) DesktopFixture.Save(window, "故障记录分区.png");
             Assert.Equal(english ? "Incident history" : "历史故障", ((TextBlock)view.FindName("HistoryHeading")).Text);
             Assert.Equal(english ? "Incident timeline" : "本次故障经过", ((TextBlock)view.FindName("TimelineHeading")).Text);
@@ -115,6 +117,7 @@ public sealed class IncidentPresentationTests
                 { RoutedEvent = Keyboard.KeyDownEvent });
             DesktopFixture.Layout(window, 1040, 660);
             Assert.Equal("第二条", view.SelectedIncidentId);
+            Assert.Contains("备用网络", ((ItemsControl)view.FindName("StepsList")).Items.Cast<string>().Single());
             Assert.Same(window.FindResource("RowSelectedBrush"), ((Border)((ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1)).Template
                 .FindName("IncidentRowSurface", (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1))).Background);
             list.SelectedIndex = 0;
@@ -151,92 +154,115 @@ public sealed class IncidentPresentationTests
     }
 
     [Theory]
-    [InlineData(1040, 660, false)]
-    [InlineData(960, 600, true)]
-    public void 历史列表尚未滚到底时滚轮也能直接查看经过并返回概览(int width, int height, bool english)
+    [InlineData("Dark", false)]
+    [InlineData("Dark", true)]
+    [InlineData("Light", false)]
+    [InlineData("Light", true)]
+    [InlineData("HighContrast", false)]
+    [InlineData("HighContrast", true)]
+    public void 故障列表与经过独立滚动且概览按视口折叠(string theme, bool english)
     {
         DesktopFixture.Run(window =>
         {
-            var (view, history, page, inner) = ShowLongHistory(window, width, height, english);
-            var timeline = (TextBlock)view.FindName("TimelineHeading");
-            var steps = (ItemsControl)view.FindName("StepsList");
-            var firstStep = (FrameworkElement)steps.ItemContainerGenerator.ContainerFromIndex(0);
-            var selected = view.SelectedIncidentId;
-            Assert.True(page.ScrollableHeight > 0);
-            Assert.True(inner.ScrollableHeight > 20);
-            var historyOffset = inner.VerticalOffset;
-
-            // 从真实列表项发出滚轮路由，确保内部滚动容器没有截走页面滚动。
-            var row = (ListBoxItem)history.ItemContainerGenerator.ContainerFromIndex(0);
-            Wheel(row, -120);
-            DesktopFixture.Layout(window, width, height);
-            Assert.True(page.VerticalOffset > 0, "历史列表仍有记录时，页面应立即向下滚动。");
-            Assert.Equal(historyOffset, inner.VerticalOffset);
-
-            for (var i = 0; i < 12 && firstStep.TranslatePoint(new(), page).Y + firstStep.ActualHeight > page.ViewportHeight; i++)
+            if (theme == "HighContrast") window.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
-                Wheel(row, -120);
+                Source = new Uri("pack://application:,,,/NetGuardian;component/Themes/Palette.HighContrast.xaml")
+            });
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            var labels = new Localizer();
+            labels.SetLanguage(english ? "en-US" : "zh-CN");
+            UiAuditCaptureTests.PopulateLabels(window, labels);
+            PanelNavigationPresenter.Show(window, "IncidentPanel", labels);
+            var view = new IncidentTimelineView();
+            ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
+            view.SetLanguage(english);
+            view.ShowIncidents(LongHistory());
+            var now = DateTimeOffset.Now;
+            view.ShowObservability(new(7, 2, 2, 99.55, 8.5, 12, 100, [new("Lab-5G", 2, 2, 8.5)]),
+                new(30, 3, 3, 99.82, 9, 12, 100, []), new(3, 38, 95, 88,
+                [new(now.AddMinutes(-10), 32, 8, 2, 86, "Lab-5G", true), new(now.AddMinutes(-5), 98, 10, 3, 88, "Lab-5G", true), new(now, 38, 14, 4, 90, "Lab-5G", true)]));
+            var history = (ListBox)view.FindName("HistoryList");
+            var timeline = (ScrollViewer)view.FindName("TimelineScroll");
+            var splitter = (GridSplitter)view.FindName("HistorySplitter");
+            var trends = (ScrollViewer)view.FindName("TrendDetails");
+            var toggle = (Button)view.FindName("TrendToggle");
+            var details = (Grid)view.FindName("HistoryDetails");
+            Assert.IsType<Grid>(view.Content);
+            Assert.True(double.IsPositiveInfinity(history.MaxHeight));
+            Assert.False(((Border)view.FindName("HistoryEmptyState")).IsVisible);
+            foreach (var (width, height) in new[] { (1178, 758), (1040, 660), (960, 500) })
+            {
+                DesktopFixture.Layout(window, width, height);
+                Assert.Equal(view.ActualHeight > 560, trends.IsVisible);
+                Assert.Equal(toggle.Content, AutomationProperties.GetName(toggle));
+                Assert.Equal(labels.T(trends.IsVisible ? "ObsCollapseTrends" : "ObsExpandTrends"), toggle.Content);
+                Assert.True(history.ActualHeight > 36 && timeline.ViewportHeight > 36);
+                var historyBounds = history.TransformToAncestor(view).TransformBounds(new Rect(history.RenderSize));
+                var timelineBounds = timeline.TransformToAncestor(view).TransformBounds(new Rect(timeline.RenderSize));
+                Assert.True(timelineBounds.Bottom <= view.ActualHeight + 1 && timelineBounds.Right <= view.ActualWidth + 1);
+                Assert.True(historyBounds.Top >= ((Border)view.FindName("ObservabilityCard")).ActualHeight);
+                if (view.ActualWidth >= 720)
+                {
+                    Assert.Equal(GridResizeDirection.Columns, splitter.ResizeDirection);
+                    Assert.True(timelineBounds.Left > historyBounds.Right);
+                }
+                else
+                {
+                    Assert.Equal(GridResizeDirection.Rows, splitter.ResizeDirection);
+                    Assert.True(timelineBounds.Top > historyBounds.Bottom);
+                }
+                DesktopFixture.Save(window, $"incidents-{theme}-{labels.Language}-{width}.png");
+                var inner = DesktopFixture.Descendants(history).OfType<ScrollViewer>().First();
+                Assert.True(inner.ScrollableHeight > 20 && timeline.ScrollableHeight > 20);
+                var first = (ListBoxItem)history.ItemContainerGenerator.ContainerFromIndex(0);
+                var surface = (Border)first.Template.FindName("IncidentRowSurface", first);
+                var right = surface.TranslatePoint(new Point(surface.ActualWidth, 0), history).X;
+                Assert.InRange(history.ActualWidth - right, 12, 16);
+                Wheel(first, -120);
+                DesktopFixture.Layout(window, width, height);
+                Assert.True(inner.VerticalOffset > 0);
+                Assert.Equal(0, timeline.VerticalOffset);
+                var offset = inner.VerticalOffset;
+                Wheel((ItemsControl)view.FindName("StepsList"), -120);
+                DesktopFixture.Layout(window, width, height);
+                Assert.Equal(offset, inner.VerticalOffset);
+                Assert.True(timeline.VerticalOffset > 0);
+                inner.ScrollToTop();
+                timeline.ScrollToTop();
                 DesktopFixture.Layout(window, width, height);
             }
-            var timelineY = timeline.TranslatePoint(new(), page).Y;
-            Assert.InRange(timelineY, 0, page.ViewportHeight - timeline.ActualHeight);
-            Assert.InRange(firstStep.TranslatePoint(new(), page).Y, 0, page.ViewportHeight - firstStep.ActualHeight);
-            Assert.Equal(historyOffset, inner.VerticalOffset);
-            Assert.Equal(selected, view.SelectedIncidentId);
-            DesktopFixture.Save(window, $"故障经过滚轮直达-{width}-{english}.png");
-
-            inner.ScrollToVerticalOffset(10);
-            DesktopFixture.Layout(window, width, height);
-            historyOffset = inner.VerticalOffset;
-            Assert.True(historyOffset > 0);
-            var pageOffset = page.VerticalOffset;
-            Wheel(inner, 120);
-            DesktopFixture.Layout(window, width, height);
-            Assert.True(page.VerticalOffset < pageOffset, "历史列表不在顶部时，页面也应优先向上滚动。");
-            Assert.Equal(historyOffset, inner.VerticalOffset);
-        });
+            var collapsedHeight = details.ActualHeight;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            DesktopFixture.Layout(window, 960, 500);
+            Assert.True(trends.IsVisible && details.ActualHeight < collapsedHeight);
+            Assert.True(details.ActualHeight >= 162 && timeline.ActualHeight > 0);
+            DesktopFixture.Save(window, $"incidents-expanded-{theme}-{labels.Language}-960.png");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            DesktopFixture.Layout(window, 960, 500);
+            Assert.Equal(collapsedHeight, details.ActualHeight);
+            DesktopFixture.Layout(window, 1178, 758);
+            Assert.False(trends.IsVisible);
+            timeline.ScrollToBottom();
+            window.UpdateLayout();
+            Assert.True(timeline.VerticalOffset > 0);
+            var item = (ListBoxItem)history.ItemContainerGenerator.ContainerFromIndex(1);
+            item.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Mouse.MouseDownEvent });
+            DesktopFixture.Layout(window, 1178, 758);
+            Assert.Equal("故障-1", view.SelectedIncidentId);
+            Assert.Contains("Lab-1", (string)((ItemsControl)view.FindName("StepsList")).Items[0]);
+            Assert.Equal(0, timeline.VerticalOffset);
+        }, theme == "Light" ? Wpf.Ui.Appearance.ApplicationTheme.Light : Wpf.Ui.Appearance.ApplicationTheme.Dark);
     }
 
-    [Theory]
-    [InlineData(-120)]
-    [InlineData(120)]
-    public void 页面到达边界后仍能用滚轮浏览历史记录(int delta)
+    private static IncidentSummary[] LongHistory() => Enumerable.Range(0, 60).Select(i =>
     {
-        DesktopFixture.Run(window =>
-        {
-            var (_, _, page, inner) = ShowLongHistory(window, 1040, 660, false);
-            inner.ScrollToVerticalOffset(10);
-            if (delta < 0) page.ScrollToBottom();
-            else page.ScrollToTop();
-            DesktopFixture.Layout(window, 1040, 660);
-            var pageOffset = page.VerticalOffset;
-            var historyOffset = inner.VerticalOffset;
-            Wheel(inner, delta);
-            DesktopFixture.Layout(window, 1040, 660);
-            Assert.Equal(pageOffset, page.VerticalOffset);
-            Assert.True(delta < 0 ? inner.VerticalOffset > historyOffset : inner.VerticalOffset < historyOffset);
-        });
-    }
-
-    private static (IncidentTimelineView View, ListBox History, ScrollViewer Page, ScrollViewer Inner) ShowLongHistory(
-        Window window, int width, int height, bool english)
-    {
-        var view = new IncidentTimelineView();
-        ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
-        DesktopFixture.ShowPage(window, "IncidentPanel");
-        view.SetLanguage(english);
-        view.ShowIncidents(Enumerable.Range(0, 60).Select(i =>
-        {
-            var incident = Incident($"故障-{i}", "实验室网络", IncidentOutcome.NaturalRecovery);
-            return incident with { Steps = Enumerable.Range(0, 30).Select(step =>
-                new IncidentStep($"步骤-{i}-{step}", incident.StartedAt.AddSeconds(step),
-                    IncidentStepKind.Failure, "后台守护", "session", "实验室网络")).ToArray() };
-        }).ToArray());
-        DesktopFixture.Layout(window, width, height);
-        var history = (ListBox)view.FindName("HistoryList");
-        return (view, history, DesktopFixture.Descendants(view).OfType<ScrollViewer>().First(),
-            DesktopFixture.Descendants(history).OfType<ScrollViewer>().First());
-    }
+        var incident = Incident($"故障-{i}", $"Lab-{i}", IncidentOutcome.NaturalRecovery);
+        return incident with { Steps = Enumerable.Range(0, 30).Select(step =>
+            new IncidentStep($"步骤-{i}-{step}", incident.StartedAt.AddSeconds(step),
+                IncidentStepKind.Failure, "后台守护", "session", $"Lab-{i}")).ToArray() };
+    }).ToArray();
 
     private static void Wheel(UIElement target, int delta)
     {

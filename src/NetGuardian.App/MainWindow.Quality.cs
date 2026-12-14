@@ -65,6 +65,7 @@ public partial class MainWindow
         var report = _qualitySession.Report;
         QualityScopeText.Text = report is not null && _qualitySession.PreviewOrigin is { } origin
             ? ConnectivityReportPresentation.Context(report, origin, _localizer) : T("QualityCheckScope");
+        var moveFocus = QualityEmptyAction.IsKeyboardFocused || QualityRunButton.IsKeyboardFocused || QualityCancelButton.IsKeyboardFocused;
         QualityRunButton.IsEnabled = !_qualitySession.IsBusy;
         QualityRunButton.Content = T(phase is QualityCheckPhase.Idle or QualityCheckPhase.Preview ? "RunQualityCheck" : "QualityCheckAgain");
         QualityCancelButton.Visibility = _qualitySession.IsBusy ? Visibility.Visible : Visibility.Collapsed;
@@ -95,11 +96,19 @@ public partial class MainWindow
                 _qualityRows.Add(new(LocalizeProbeName(probe.Name), T(probe.Ok ? "Pass" : "Fail"),
                     probe.LatencyMs is { } time && double.IsFinite(time) && time >= 0 ? $"{time:F0} ms" : "—", LocalizeProbeDetail(probe.Detail)));
         }
+        else if (phase != QualityCheckPhase.Idle)
+        {
+            QualityGatewayValue.Text = QualityDnsValue.Text = QualityHttpsValue.Text = "—";
+            QualityGatewaySamples.Text = QualityDnsSamples.Text = QualityHttpsSamples.Text = T("QualityNotMeasured");
+        }
+        if (moveFocus && phase == QualityCheckPhase.Running) QualityCancelButton.Focus();
+        if (moveFocus && !_qualitySession.IsBusy && !QualityEmptyAction.IsKeyboardFocused) QualityRunButton.Focus();
         var announcement = QualityStateText.Text + QualityStatusText.Text;
         if (_qualityAnnouncement != announcement)
         {
             _qualityAnnouncement = announcement;
-            var peer = UIElementAutomationPeer.FromElement(QualityStateText) ?? UIElementAutomationPeer.CreatePeerForElement(QualityStateText);
+            var liveRegion = phase == QualityCheckPhase.Idle ? QualityInitialTitle : QualityStateText;
+            var peer = UIElementAutomationPeer.FromElement(liveRegion) ?? UIElementAutomationPeer.CreatePeerForElement(liveRegion);
             peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
     }

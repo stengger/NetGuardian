@@ -7,6 +7,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Models;
@@ -103,8 +104,12 @@ public sealed class DesktopLayoutTests
                 ((DataGridColumn)window.FindName("WebsiteHttpColumn")).Header = "HTTP";
                 ((DataGridColumn)window.FindName("WebsiteAddressColumn")).Header = "IP";
             }
-            DesktopFixture.Layout(window, 1040, 660);
             var grid = (DataGrid)window.FindName(tool + "Grid");
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.False(grid.IsVisible);
+            grid.ItemsSource = new[] { new { Item = "DNS", Name = "DNS", Value = "1 ms", Result = "1 ms", Status = "OK" } };
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.True(grid.IsVisible);
             Assert.True(grid.ActualHeight >= 150, $"{tool} 结果表仅 {grid.ActualHeight} DIP");
             var bounds = cancel.TransformToAncestor(window).TransformBounds(new Rect(cancel.RenderSize));
             Assert.True(bounds.Bottom < 635 && bounds.Top > 0, $"取消按钮不可达：{bounds}");
@@ -266,8 +271,14 @@ public sealed class DesktopLayoutTests
             ((Button)window.FindName("QualityCancelButton")).Visibility = Visibility.Visible;
             ((ProgressBar)window.FindName("QualityActivityBar")).Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, width, height);
-            foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue", "QualityProbeGrid", "QualityRunButton" })
-                Assert.False(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            var running = new QualityCheckSession();
+            running.Begin();
+            QualityCheckPresentation.Apply(running, localizer, (FrameworkElement)window.FindName("QualityReportSummary"),
+                (TextBlock)window.FindName("QualityEmptyText"), (TextBlock)window.FindName("QualityStatusText"));
+            window.UpdateLayout();
+            foreach (var name in new[] { "QualityGatewayValue", "QualityDnsValue", "QualityHttpsValue", "QualityProbeGrid" })
+                Assert.True(((FrameworkElement)window.FindName(name)).IsVisible, name);
+            Assert.False(((Button)window.FindName("QualityRunButton")).IsVisible);
             var runningCancel = (FrameworkElement)window.FindName("QualityCancelButton");
             var runningBounds = runningCancel.TransformToAncestor(window).TransformBounds(new Rect(runningCancel.RenderSize));
             Assert.True(runningBounds.Top >= 0 && runningBounds.Bottom <= height - 20 && runningBounds.Height >= 25);

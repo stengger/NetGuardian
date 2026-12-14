@@ -21,6 +21,7 @@ public partial class IncidentTimelineView : UserControl
     private NetworkSlaSummary? _sla7;
     private NetworkSlaSummary? _sla30;
     private bool _refreshing;
+    private bool? _showTrends;
     private readonly RoutedUICommand _allLogsCommand;
     public string? SelectedIncidentId => (HistoryList.SelectedItem as Row)?.Incident.Id;
     public event RoutedEventHandler? OpenAllLogsRequested;
@@ -28,6 +29,7 @@ public partial class IncidentTimelineView : UserControl
     public IncidentTimelineView()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => UpdateViewport();
         // 与页外的“全部日志”按钮共享操作；保留键盘直接打开日志的入口。
         _allLogsCommand = new RoutedUICommand(_localizer.T("IncidentAllLogs"), "AllLogs", typeof(IncidentTimelineView));
         InputBindings.Add(new KeyBinding(_allLogsCommand, Key.L, ModifierKeys.Control));
@@ -47,6 +49,7 @@ public partial class IncidentTimelineView : UserControl
         HistoryHeading.Text = _localizer.T("IncidentHistory");
         TimelineHeading.Text = _localizer.T("IncidentTimeline");
         RawDetails.Header = _localizer.T("IncidentRawDetails");
+        UpdateTrendVisibility();
         ObservabilityHeading.Text = _localizer.T("ObservabilityHeading");
         Obs7dLabel.Text = _localizer.T("Obs7dLabel");
         Obs30dLabel.Text = _localizer.T("Obs30dLabel");
@@ -87,7 +90,7 @@ public partial class IncidentTimelineView : UserControl
             var rows = HistoryList.Items.Cast<Row>();
             HistoryList.SelectedItem = rows.FirstOrDefault(r => r.Incident.Id == wanted) ?? rows.FirstOrDefault();
             HistoryDetails.Visibility = incidents.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            EmptyText.Visibility = incidents.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            HistoryEmptyState.Visibility = incidents.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (selectId != null && HistoryList.SelectedItem != null) HistoryList.ScrollIntoView(HistoryList.SelectedItem);
         }
         finally { _refreshing = false; }
@@ -170,17 +173,47 @@ public partial class IncidentTimelineView : UserControl
         LatencyTrendLine.Points = pts;
     }
 
-    private void HistoryPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void UpdateViewport()
     {
-        if (e.Handled || e.Delta == 0 || Keyboard.Modifiers != ModifierKeys.None) return;
-        var page = IncidentPageScrollViewer;
-        if (e.Delta > 0 ? page.VerticalOffset <= 0 : page.VerticalOffset >= page.ScrollableHeight) return;
-        // 整页优先滚动，让故障经过可直接到达；页面到边界后仍可浏览历史列表。
-        e.Handled = true;
-        page.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
-        {
-            RoutedEvent = Mouse.MouseWheelEvent
-        });
+        UpdateTrendVisibility();
+        var stacked = ActualWidth < 720;
+        if (stacked == (HistorySplitter.ResizeDirection == GridResizeDirection.Rows)) return;
+
+        HistorySplitter.ResizeDirection = stacked ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+        Grid.SetColumn(HistorySplitter, stacked ? 0 : 1);
+        Grid.SetRow(HistorySplitter, stacked ? 1 : 0);
+        Grid.SetColumn(TimelineCard, stacked ? 0 : 2);
+        Grid.SetRow(TimelineCard, stacked ? 2 : 0);
+        HistoryColumn.MinWidth = stacked ? 0 : 240;
+        TimelineColumn.MinWidth = stacked ? 0 : 280;
+        HistoryColumn.Width = new GridLength(2, GridUnitType.Star);
+        DividerColumn.Width = new GridLength(stacked ? 0 : 18);
+        TimelineColumn.Width = stacked ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
+        HistoryRow.MinHeight = TimelineRow.MinHeight = stacked ? 72 : 0;
+        HistoryRow.Height = new GridLength(1, GridUnitType.Star);
+        DividerRow.Height = new GridLength(stacked ? 18 : 0);
+        TimelineRow.Height = stacked ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+    }
+
+    private void TrendToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _showTrends = TrendDetails.Visibility != Visibility.Visible;
+        UpdateTrendVisibility();
+    }
+
+    private void OverviewSummary_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTrendVisibility();
+
+    private void UpdateTrendVisibility()
+    {
+        var expanded = _showTrends ?? ActualHeight > 560;
+        TrendToggle.Content = _localizer.T(expanded ? "ObsCollapseTrends" : "ObsExpandTrends");
+        // 即使在小窗口手动展开，也给下方两个独立视口和分隔条留出空间。
+        const double minimumHistoryHeight = 72 * 2 + 18;
+        var padding = ObservabilityCard.Padding;
+        var border = ObservabilityCard.BorderThickness;
+        var inset = padding.Top + padding.Bottom + border.Top + border.Bottom + ObservabilityCard.Margin.Bottom;
+        TrendDetails.MaxHeight = Math.Max(0, ActualHeight - OverviewSummary.ActualHeight - inset - minimumHistoryHeight);
+        TrendDetails.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void HistorySelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -190,7 +223,12 @@ public partial class IncidentTimelineView : UserControl
 
     private void Render(bool resetRaw)
     {
-        if (resetRaw) { RawDetails.IsExpanded = false; RawText.Clear(); }
+        if (resetRaw)
+        {
+            RawDetails.IsExpanded = false;
+            RawText.Clear();
+            TimelineScroll.ScrollToTop();
+        }
         var incident = (HistoryList.SelectedItem as Row)?.Incident;
         CountsText.Text = incident is null ? "" : IncidentPresentation.Counts(incident, _english);
         StepsList.ItemsSource = incident?.Steps.Select(s => IncidentPresentation.Describe(s, _english));

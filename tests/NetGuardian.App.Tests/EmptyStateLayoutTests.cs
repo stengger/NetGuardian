@@ -94,29 +94,86 @@ public sealed class EmptyStateLayoutTests
     }
 
     [Theory]
-    [InlineData("Quality", "QualityPanel", "")]
-    [InlineData("Website", "ToolsPanel", "WebsiteToolsTab")]
-    [InlineData("IpInfo", "ToolsPanel", "IpInfoToolsTab")]
-    [InlineData("Report", "ReportsWorkspace", "DiagnosticReportTab")]
-    public void 空结果有可聚焦引导且跟随原操作禁用状态(string prefix, string page, string tab)
+    [InlineData("Quality", "QualityPanel", "", "RunQualityCheck")]
+    [InlineData("Website", "ToolsPanel", "WebsiteToolsTab", "Test")]
+    [InlineData("IpInfo", "ToolsPanel", "IpInfoToolsTab", "QueryPublicIpInfo")]
+    [InlineData("Report", "ReportsWorkspace", "DiagnosticReportTab", "RunDiagnosticReport")]
+    public void 空结果有可聚焦引导且跟随原操作禁用状态(string prefix, string page, string tab, string actionKey)
     {
         DesktopFixture.Run(window =>
         {
-            DesktopFixture.ShowPage(window, page);
-            if (tab.Length > 0) ((TabControl)window.FindName(page == "ReportsWorkspace" ? "ReportsTabs" : "ToolsTabControl")).SelectedItem = window.FindName(tab);
-            var message = (TextBlock)window.FindName(prefix + "EmptyText");
-            message.Text = "尚未检测。开始检查后显示结果。";
-            message.Visibility = Visibility.Visible;
+            var labels = new Localizer();
+            var session = new DiagnosticSession<string>();
+            var status = (TextBlock)window.FindName(prefix + "StatusText");
             var original = (Button)window.FindName(prefix == "IpInfo" ? "IpInfoRefreshButton" : prefix + "RunButton");
-            original.Content = "开始检查";
-            DesktopFixture.Layout(window, 1040, 660);
-            var guide = prefix == "Quality" ? original : Assert.IsType<Button>(window.FindName(prefix + "EmptyAction"));
-            if (prefix == "Quality") Assert.Null(window.FindName("QualityEmptyAction"));
-            Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
-            original.IsEnabled = false;
-            window.UpdateLayout();
-            Assert.False(guide.IsEnabled);
-            DesktopFixture.Save(window, $"empty-{prefix}.png");
+            var guide = (Button)window.FindName(prefix + "EmptyAction");
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            foreach (var language in new[] { "zh-CN", "en-US" })
+            {
+                labels.SetLanguage(language);
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                PanelNavigationPresenter.Show(window, page, labels);
+                if (tab.Length > 0) ((TabControl)window.FindName(page == "ReportsWorkspace" ? "ReportsTabs" : "ToolsTabControl")).SelectedItem = window.FindName(tab);
+                original.Content = labels.T(actionKey);
+                if (prefix == "Quality")
+                {
+                    ((TextBlock)window.FindName("QualityStateText")).Text = labels.T("NotChecked");
+                    QualityCheckPresentation.Apply(new(), labels, (FrameworkElement)window.FindName("QualityReportSummary"),
+                        (TextBlock)window.FindName("QualityEmptyText"), status);
+                }
+                else
+                {
+                    ((Button)window.FindName(prefix + "CancelButton")).Visibility = Visibility.Collapsed;
+                    if (prefix == "Website")
+                        foreach (var site in new[] { "Apple", "GitHub", "Google", "YouTube" })
+                            ((Button)window.FindName("Website" + site + "Button")).Content = site;
+                    status.Text = MainWindow.DiagnosticStatus(session, labels);
+                    ((TextBlock)window.FindName(prefix + "EmptyText")).Text = labels.T("No" + prefix + "Rows");
+                    Assert.Empty(status.Text);
+                }
+                DesktopFixture.Layout(window, 960, 500);
+                Assert.False(status.IsVisible);
+                if (prefix != "Quality") Assert.Equal(Visibility.Collapsed, ((ScrollViewer)status.Parent).Visibility);
+                Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
+                Assert.Equal(original.Content, guide.Content);
+                Assert.InRange(guide.TranslatePoint(new(), window).Y + guide.ActualHeight, 0, window.ActualHeight);
+                var state = (Border)((StackPanel)guide.Parent).Parent;
+                Assert.Equal(VerticalAlignment.Center, state.VerticalAlignment);
+                Assert.Equal(HorizontalAlignment.Center, state.HorizontalAlignment);
+                DesktopFixture.Save(window, $"empty-{prefix}-{language}.png");
+                original.IsEnabled = false;
+                window.UpdateLayout();
+                Assert.False(guide.IsEnabled);
+                original.IsEnabled = true;
+            }
+            if (prefix == "Quality") return;
+            var grid = (DataGrid)window.FindName(prefix + "Grid");
+            var activity = (ProgressBar)window.FindName(prefix + "Activity");
+            Assert.False(grid.IsVisible);
+            void Refresh()
+            {
+                status.Text = session.Result ?? MainWindow.DiagnosticStatus(session, labels);
+                activity.Visibility = session.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+                if (session.Result != null) grid.ItemsSource = new[] { new { Name = "DNS" } };
+                DesktopFixture.Layout(window, 960, 500);
+                Assert.True(status.IsVisible && status.ActualHeight > 0);
+                Assert.Equal(session.IsBusy, activity.IsVisible);
+                Assert.Equal(session.Result != null, grid.IsVisible);
+                Assert.False(guide.IsVisible);
+            }
+            session.RunAsync(_ =>
+            {
+                session.Cancel();
+                Refresh();
+                return Task.FromResult("取消");
+            }, Refresh).GetAwaiter().GetResult();
+            Assert.Equal(labels.T("DiagnosticCancelled"), status.Text);
+            session.RunAsync(_ => Task.FromException<string>(new Exception("离线")), Refresh).GetAwaiter().GetResult();
+            Assert.Contains("离线", status.Text);
+            session.RunAsync(_ => Task.FromResult("完成"), Refresh).GetAwaiter().GetResult();
+            Assert.Equal("完成", status.Text);
+            Assert.True(grid.ActualHeight > grid.ColumnHeaderHeight);
         });
     }
 

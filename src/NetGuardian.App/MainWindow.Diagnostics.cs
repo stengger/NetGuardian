@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Connectivity;
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Network;
 
@@ -75,13 +76,13 @@ public partial class MainWindow
             : _diagnosticSession.Result is { Ok: false } ? UiLogLevel.Warning : UiLogLevel.Information);
     }
 
-    private string DiagnosticStatus<T>(DiagnosticSession<T> session) where T : class => session.Phase switch
+    internal static string DiagnosticStatus<T>(DiagnosticSession<T> session, Localizer labels) where T : class => session.Phase switch
     {
-        DiagnosticPhase.Running => _localizer.T("Checking"),
-        DiagnosticPhase.Cancelling => _localizer.T("DiagnosticCancelling"),
-        DiagnosticPhase.Cancelled => _localizer.T("DiagnosticCancelled"),
-        DiagnosticPhase.Failed => $"{_localizer.T("DiagnosticFailed")} {session.Error}",
-        _ => _localizer.T("NotChecked")
+        DiagnosticPhase.Running => labels.T("Checking"),
+        DiagnosticPhase.Cancelling => labels.T("DiagnosticCancelling"),
+        DiagnosticPhase.Cancelled => labels.T("DiagnosticCancelled"),
+        DiagnosticPhase.Failed => $"{labels.T("DiagnosticFailed")} {session.Error}",
+        _ => string.Empty
     };
 
     private void RefreshWebsiteUi()
@@ -104,7 +105,7 @@ public partial class MainWindow
         SetDiagnosticActivity(WebsiteCancelButton, WebsiteActivity, _websiteSession.IsBusy, _websiteSession.Phase == DiagnosticPhase.Running);
         WebsiteStatusText.Text = _websiteSession.Result is { } result
             ? string.Format(_localizer.T("WebsiteTestDone"), result.Name, _localizer.T(result.Success ? "Pass" : "Fail"), FormatLatency(result.HttpLatencyMs))
-            : DiagnosticStatus(_websiteSession);
+            : DiagnosticStatus(_websiteSession, _localizer);
     }
 
     private void RefreshIpToolUi()
@@ -113,7 +114,7 @@ public partial class MainWindow
         IpInfoRefreshButton.IsEnabled = !_ipSession.IsBusy;
         SetDiagnosticActivity(IpInfoCancelButton, IpInfoActivity, _ipSession.IsBusy, _ipSession.Phase == DiagnosticPhase.Running);
         _ipInfoRows.Clear();
-        IpInfoStatusText.Text = DiagnosticStatus(_ipSession);
+        IpInfoStatusText.Text = DiagnosticStatus(_ipSession, _localizer);
         if (_ipSession.Result is { } info)
         {
             AddIpInfoRow("PublicIp", info.Ip);
@@ -151,7 +152,7 @@ public partial class MainWindow
         ReportRunButton.IsEnabled = !_diagnosticSession.IsBusy;
         SetDiagnosticActivity(ReportCancelButton, ReportActivity, _diagnosticSession.IsBusy, _diagnosticSession.Phase == DiagnosticPhase.Running);
         _reportRows.Clear();
-        ReportStatusText.Text = DiagnosticStatus(_diagnosticSession);
+        ReportStatusText.Text = DiagnosticStatus(_diagnosticSession, _localizer);
         if (_diagnosticSession.Result is { } report)
         {
             var summary = ConnectivityQualitySummary.From(report);

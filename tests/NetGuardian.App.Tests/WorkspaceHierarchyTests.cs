@@ -35,12 +35,12 @@ public sealed class WorkspaceHierarchyTests
                 ((TabItem)window.FindName(name)).Header = text.T(key);
             foreach (var key in new[] { "Item", "Result", "Advice" })
                 ((DataGridColumn)window.FindName($"Report{key}Column")).Header = text.T(key);
-            ((TextBlock)window.FindName("ReportStatusText")).Text = text.T("NotChecked");
+            var status = (TextBlock)window.FindName("ReportStatusText");
             var empty = (TextBlock)window.FindName("ReportEmptyText");
             empty.Text = text.T("NoReportRows");
-            empty.Visibility = Visibility.Visible;
             foreach (var busy in new[] { false, true })
             {
+                status.Text = busy ? text.T("Checking") : string.Empty;
                 run.IsEnabled = !busy;
                 cancel.Visibility = ((ProgressBar)window.FindName("ReportActivity")).Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
                 foreach (var index in new[] { 2, 0, 1, 2 })
@@ -60,8 +60,10 @@ public sealed class WorkspaceHierarchyTests
                     Assert.InRange(Math.Abs(action.Top - bundle.Top) + Math.Abs(action.Height - bundle.Height), 0, 1);
                     Assert.True(tab.Right < action.Left && action.Right < bundle.Left);
                     Assert.InRange(Math.Abs(bundle.Right - Bounds(window, "ReportsTabs").Right), 0, 1);
-                    Assert.InRange(Bounds(window, "ReportStatusText").Top - tab.Bottom, 0, 16);
-                    Assert.True(Bounds(window, "ReportGrid").Height >= 150);
+                    Assert.Equal(busy, status.IsVisible);
+                    Assert.Equal(!busy, empty.IsVisible);
+                    Assert.False(((DataGrid)window.FindName("ReportGrid")).IsVisible);
+                    if (busy) Assert.InRange(Bounds(window, "ReportStatusText").Top - tab.Bottom, 0, 16);
                 }
             }
         });
@@ -104,6 +106,11 @@ public sealed class WorkspaceHierarchyTests
                 Assert.True(button.Left > last.Right && button.Width > 0);
                 Assert.InRange(Math.Abs(button.Right - Bounds(window, "ReportsTabs").Right), 0, 1);
                 Assert.True(view.IsVisible && view.ActualHeight > 0);
+                var guide = (Border)view.FindName("HistoryEmptyState");
+                Assert.True(guide.IsVisible && guide.ActualHeight > 0);
+                Assert.False(((Grid)view.FindName("HistoryDetails")).IsVisible);
+                Assert.Equal(VerticalAlignment.Center, guide.VerticalAlignment);
+                Assert.InRange(guide.TranslatePoint(new(), view).Y + guide.ActualHeight, 0, view.ActualHeight + 1);
                 Assert.InRange(view.TranslatePoint(new Point(), window).Y - Math.Max(button.Bottom, first.Bottom), 0, 12);
                 DesktopFixture.Save(window, $"故障与可用率-{language}-{width}.png");
             }

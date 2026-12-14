@@ -1,5 +1,6 @@
 <UserControl x:Class="NetGuardian.App.Views.IncidentTimelineView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}"
              Foreground="{DynamicResource TextFillColorPrimaryBrush}">
@@ -10,14 +11,15 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="{DynamicResource StrokeControlThickness}" />
-            <Setter Property="Padding" Value="{DynamicResource SpacingControlPadding}" />
+            <Setter Property="Padding" Value="{DynamicResource WifiSelectionCompactPadding}" />
             <Setter Property="Margin" Value="0,3" />
+            <Setter Property="Width" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ListBox}}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="IncidentRowSurface" CornerRadius="{DynamicResource CornerCard}"
+                        <Border x:Name="IncidentRowSurface" Margin="0,0,14,0" CornerRadius="{DynamicResource CornerCard}"
                                 Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"
                                 SnapsToDevicePixels="True">
@@ -44,12 +46,19 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <ScrollViewer x:Name="IncidentPageScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-            <Border x:Name="ObservabilityCard" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
-                <StackPanel>
-                    <TextBlock x:Name="ObservabilityHeading" Style="{DynamicResource SectionTitleStyle}" />
-                    <Grid Margin="{DynamicResource SpacingFieldGap}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border x:Name="ObservabilityCard" Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="{DynamicResource SpacingBlockGap}">
+            <StackPanel>
+                <StackPanel x:Name="OverviewSummary" SizeChanged="OverviewSummary_SizeChanged">
+                    <DockPanel Margin="{DynamicResource SpacingVerticalCompact}">
+                        <Button DockPanel.Dock="Right" x:Name="TrendToggle" Click="TrendToggle_Click" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
+                        <TextBlock x:Name="ObservabilityHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
@@ -67,68 +76,93 @@
                             <TextBlock x:Name="Obs30dCoverageText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Margin="0,0,8,0">
-                            <TextBlock x:Name="ObsMttrLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="ObsMttrLabel" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="ObsMttrValue" Text="—" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="3">
-                            <TextBlock x:Name="ObsLongestLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="ObsLongestLabel" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock x:Name="ObsLongestValue" Text="— / —" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
-                    <TextBlock x:Name="ObsRecoveryOutcomesText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    <Grid Margin="{DynamicResource SpacingFieldGap}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.2*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                            <TextBlock x:Name="ObsTrendHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBlock x:Name="ObsTrendMetricsText" Text="—" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
-                            <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="{DynamicResource CornerCard}" Padding="6,4" MinHeight="64">
-                                <Canvas x:Name="LatencyTrendCanvas" Height="56" ClipToBounds="True" SizeChanged="LatencyTrendCanvas_SizeChanged">
-                                    <Polyline x:Name="LatencyTrendLine" Stroke="{DynamicResource AccentTextFillColorPrimaryBrush}" StrokeThickness="2" StrokeLineJoin="Round" />
-                                </Canvas>
-                            </Border>
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock x:Name="ObsWifiRankingHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                            <TextBlock x:Name="ObsWifiRankingText" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Grid>
                 </StackPanel>
-            </Border>
-            <TextBlock x:Name="EmptyText" TextWrapping="Wrap" />
-            <StackPanel x:Name="HistoryDetails" Visibility="Collapsed">
-                <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
-                    <StackPanel>
-                        <TextBlock x:Name="HistoryHeading" Style="{DynamicResource SectionTitleStyle}" />
-                        <ListBox x:Name="HistoryList"
-                                HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                MaxHeight="232" SelectionChanged="HistorySelectionChanged" PreviewMouseWheel="HistoryPreviewMouseWheel"
-                                Background="Transparent" BorderThickness="0" Padding="0"
-                                ItemContainerStyle="{StaticResource IncidentHistoryRowStyle}">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate><TextBlock Text="{Binding Title}" TextWrapping="Wrap" /></DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
+                <ScrollViewer x:Name="TrendDetails" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="{DynamicResource SpacingTrailingGroupGap}">
+                        <Grid Margin="{DynamicResource SpacingBlockStart}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.2*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                <TextBlock x:Name="ObsTrendHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBlock x:Name="ObsTrendMetricsText" Text="—" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="{DynamicResource CornerCard}" Padding="6,4" MinHeight="64">
+                                    <Canvas x:Name="LatencyTrendCanvas" Height="56" ClipToBounds="True" SizeChanged="LatencyTrendCanvas_SizeChanged">
+                                        <Polyline x:Name="LatencyTrendLine" Stroke="{DynamicResource AccentTextFillColorPrimaryBrush}" StrokeThickness="2" StrokeLineJoin="Round" />
+                                    </Canvas>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock x:Name="ObsWifiRankingHeading" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBlock x:Name="ObsWifiRankingText" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="ObsRecoveryOutcomesText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="{DynamicResource SpacingValidationGap}" />
                     </StackPanel>
-                </Border>
-                <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
-                    <StackPanel>
-                        <TextBlock x:Name="TimelineHeading" Style="{DynamicResource SectionTitleStyle}" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="1" x:Name="HistoryEmptyState" Style="{DynamicResource EmptyStateStyle}">
+            <StackPanel>
+                <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                <TextBlock x:Name="EmptyText" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingEmptyCaption}" />
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="1" x:Name="HistoryDetails" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="HistoryColumn" Width="2*" MinWidth="240" />
+                <ColumnDefinition x:Name="DividerColumn" Width="18" />
+                <ColumnDefinition x:Name="TimelineColumn" Width="3*" MinWidth="280" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="HistoryRow" Height="*" />
+                <RowDefinition x:Name="DividerRow" Height="0" />
+                <RowDefinition x:Name="TimelineRow" Height="0" />
+            </Grid.RowDefinitions>
+            <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="HistoryHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0" />
+                    <ListBox Grid.Row="1" x:Name="HistoryList" SelectionChanged="HistorySelectionChanged"
+                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.ScrollUnit="Pixel"
+                             Background="Transparent" BorderThickness="0" Padding="0"
+                             ItemContainerStyle="{StaticResource IncidentHistoryRowStyle}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate><TextBlock Text="{Binding Title}" TextWrapping="Wrap" /></DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+            <GridSplitter x:Name="HistorySplitter" Grid.Column="1" ResizeDirection="Columns" Style="{DynamicResource WifiWorkspaceSplitterStyle}" />
+            <Border x:Name="TimelineCard" Grid.Column="2" Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}">
+                <ScrollViewer x:Name="TimelineScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="{DynamicResource SpacingTrailingGroupGap}">
+                        <TextBlock x:Name="TimelineHeading" Style="{DynamicResource SectionTitleStyle}" Margin="{DynamicResource SpacingBlockGap}" />
                         <TextBlock x:Name="CountsText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingFieldGap}" />
                         <ItemsControl x:Name="StepsList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate><TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap" /></DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <Expander x:Name="RawDetails" Margin="{DynamicResource SpacingBlockStart}" Expanded="RawExpanded">
+                            <TextBox x:Name="RawText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" />
+                        </Expander>
                     </StackPanel>
-                </Border>
-                <Expander x:Name="RawDetails" Margin="0,8,0,0" Expanded="RawExpanded">
-                    <TextBox x:Name="RawText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="260"
-                            VerticalScrollBarVisibility="Auto" />
-                </Expander>
-            </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
 </UserControl>
