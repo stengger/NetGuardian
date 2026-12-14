@@ -48,7 +48,9 @@ internal static class HomeViewPresentation
         ((Button)window.FindName("MinimalStandardLink")).Content = localizer.T("HomeViewSwitchStandard");
         ((TextBlock)window.FindName("MinimalRingLabel")).Text = localizer.T("HomeViewProbes");
         ((Button)window.FindName("WifiMoreButton")).Content = localizer.T("WifiMore");
-        window.Resources["WifiModeConflictLabel"] = localizer.T("WifiModeConflict");
+        window.Resources["WifiModeHeaderLabel"] = localizer.T("WifiModeHeader");
+        window.Resources["WifiModeConflictLabel"] = localizer.T("WifiModeAction");
+        window.Resources["WifiModeConflictHint"] = localizer.T("WifiModeConflict");
         ((MenuItem)window.FindName("ForgetWifiMenuItem")).Header = localizer.T("ForgetWifi");
         ((MenuItem)window.FindName("ShowAllWifiProfilesMenuItem")).Header = localizer.T("ShowAllWifiProfiles");
     }

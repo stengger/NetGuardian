@@ -758,7 +758,7 @@
                                         <DataGridTemplateColumn x:Name="ProfileDragColumn" ClipboardContentBinding="{Binding DragHandle}" Width="24" MinWidth="24" IsReadOnly="True" HeaderStyle="{StaticResource WifiWorkspaceCenteredHeaderStyle}">
                                         <DataGridTemplateColumn.CellTemplate><DataTemplate><ui:SymbolIcon Symbol="ReOrderDotsVertical24" FontSize="16" Cursor="SizeAll" Foreground="{DynamicResource AccentTextBrush}" ToolTip="{DynamicResource TableDragLabel}" AutomationProperties.Name="{DynamicResource TableDragLabel}" /></DataTemplate></DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn x:Name="ProfileSsidColumn" ClipboardContentBinding="{Binding Ssid}" SortMemberPath="Ssid" Width="*" MinWidth="132"  IsReadOnly="True" CellTemplate="{StaticResource WifiWorkspaceSsidTemplate}" />
+                                        <DataGridTemplateColumn x:Name="ProfileSsidColumn" ClipboardContentBinding="{Binding Ssid}" SortMemberPath="Ssid" Width="*" MinWidth="180"  IsReadOnly="True" CellTemplate="{StaticResource WifiWorkspaceSsidTemplate}" />
                                         <DataGridTextColumn x:Name="ProfilePriorityColumn" Binding="{Binding Priority}" IsReadOnly="True" Width="56" MinWidth="56" ElementStyle="{StaticResource WifiNumericTextStyle}" HeaderStyle="{StaticResource WifiNumericHeaderStyle}" />
                                         <DataGridTemplateColumn x:Name="ProfileCredentialColumn" ClipboardContentBinding="{Binding CredentialSaved, Converter={StaticResource CredentialStatusConverter}}" IsReadOnly="True" Width="88" MinWidth="88" HeaderStyle="{StaticResource WifiWorkspaceCenteredHeaderStyle}">
                                             <DataGridTemplateColumn.CellTemplate>
@@ -773,12 +773,21 @@
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn x:Name="ProfileEnabledColumn" ClipboardContentBinding="{Binding ParticipatesInRecovery}" Width="104" MinWidth="104" HeaderStyle="{StaticResource WifiWorkspaceCenteredHeaderStyle}">
+                                        <DataGridTemplateColumn x:Name="ProfileEnabledColumn" ClipboardContentBinding="{Binding ParticipatesInRecovery}" Width="56" MinWidth="56">
+                                            <DataGridTemplateColumn.HeaderStyle>
+                                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource WifiWorkspaceCenteredHeaderStyle}">
+                                                    <Setter Property="Padding" Value="2,0" />
+                                                    <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
+                                                </Style>
+                                            </DataGridTemplateColumn.HeaderStyle>
+                                            <DataGridTemplateColumn.HeaderTemplate>
+                                                <DataTemplate><TextBlock Text="{DynamicResource WifiModeHeaderLabel}" ToolTip="{Binding}" /></DataTemplate>
+                                            </DataGridTemplateColumn.HeaderTemplate>
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <Grid>
                                                         <ui:ToggleSwitch x:Name="ModeToggle" IsChecked="{Binding ParticipatesInRecovery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, NotifyOnSourceUpdated=True}" AutomationProperties.Name="{Binding Ssid}" AutomationProperties.HelpText="{Binding Column.Header, RelativeSource={RelativeSource AncestorType=DataGridCell}}" HorizontalAlignment="Center" SourceUpdated="ProfileEnabledToggle_Changed" />
-                                                        <Button x:Name="ResolveMode" Visibility="Collapsed" Content="{DynamicResource WifiModeConflictLabel}" AutomationProperties.HelpText="{Binding Ssid}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="6,1" Click="ResolveWifiMode_Click" />
+                                                        <Button x:Name="ResolveMode" Visibility="Collapsed" Content="{DynamicResource WifiModeConflictLabel}" AutomationProperties.HelpText="{Binding Ssid}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" Padding="4,1" ToolTip="{DynamicResource WifiModeConflictHint}" Click="ResolveWifiMode_Click" />
                                                     </Grid>
                                                     <DataTemplate.Triggers>
                                                         <DataTrigger Binding="{Binding HasModeConflict}" Value="True">
