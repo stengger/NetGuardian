@@ -263,16 +263,31 @@
 
                 <Grid Grid.Row="2" Grid.ColumnSpan="2">
 
-                <Grid x:Name="ReportsWorkspace" Visibility="Collapsed">
-                    <TabControl x:Name="ReportsTabs" SelectedIndex="0" SelectionChanged="WorkspaceTab_Changed">
+                <Grid x:Name="ReportsWorkspace" Visibility="Collapsed" Grid.IsSharedSizeScope="True">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="ReportsActionColumn" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" SharedSizeGroup="ReportsHeaderRow" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TabControl x:Name="ReportsTabs" Grid.RowSpan="2" Grid.ColumnSpan="2" SelectedIndex="0" SelectionChanged="WorkspaceTab_Changed">
                         <TabControl.Template>
                             <ControlTemplate TargetType="TabControl">
                                 <Grid KeyboardNavigation.TabNavigation="Local">
                                     <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" SharedSizeGroup="ReportsHeaderRow" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
-                                    <TabPanel IsItemsHost="True" Margin="0,0,0,8" KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                    <Grid Margin="{DynamicResource SpacingBlockGap}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="ReportsActionColumn" />
+                                        </Grid.ColumnDefinitions>
+                                        <TabPanel IsItemsHost="True" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}"
+                                                  KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                    </Grid>
                                     <Border x:Name="ReportsContentSurface" Grid.Row="1" Background="Transparent" Padding="0">
                                         <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" KeyboardNavigation.TabIndex="2" KeyboardNavigation.TabNavigation="Local" />
                                     </Border>
@@ -281,12 +296,7 @@
                         </TabControl.Template>
                         <TabItem x:Name="IncidentsReportTab">
                             <Grid x:Name="IncidentPanel">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition/>
-                                </Grid.RowDefinitions>
-                                <Button x:Name="IncidentRawLogButton" Click="OpenEventLog_Click" HorizontalAlignment="Right" Margin="0,0,0,8" />
-                                <ContentControl Grid.Row="1" x:Name="IncidentViewHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                                <ContentControl x:Name="IncidentViewHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                             </Grid>
                         </TabItem>
                         <TabItem x:Name="LogsReportTab">
@@ -447,6 +457,9 @@
                             </Grid>
                         </TabItem>
                     </TabControl>
+                    <Button x:Name="IncidentRawLogButton" Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingBlockGap}"
+                            Visibility="{Binding IsSelected, ElementName=IncidentsReportTab, Converter={StaticResource BoolToVisibilityConverter}}"
+                            Click="OpenEventLog_Click" />
                 </Grid>
 <ScrollViewer x:Name="StatusPanel" presentation:ScrollWheelChaining.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingInlineGap}">
  <StackPanel>

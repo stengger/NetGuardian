@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
+using NetGuardian.App.Views;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Models;
 using Xunit;
@@ -10,6 +11,49 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class WorkspaceHierarchyTests
 {
+    [Theory]
+    [InlineData(1178, 758, "zh-CN")]
+    [InlineData(960, 500, "zh-CN")]
+    [InlineData(960, 500, "en-US")]
+    public void 全部日志与报告标签同排且仅故障页可见(double width, double height, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960; window.MinHeight = 500;
+            var text = new Localizer();
+            text.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, text);
+            PanelNavigationPresenter.Show(window, "IncidentPanel", text);
+            var view = new IncidentTimelineView();
+            view.SetLanguage(language == "en-US");
+            view.ShowIncidents([]);
+            view.ShowObservability(new(7, 0, 0, 100, 0, 0, 0, []), new(30, 0, 0, 100, 0, 0, 0, []), new(0, null, null, null, []));
+            ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
+            var tabs = (TabControl)window.FindName("ReportsTabs");
+            var logs = (Button)window.FindName("IncidentRawLogButton");
+            logs.Content = text.T("RawEventLog");
+            foreach (var (name, key) in new[] { ("IncidentsReportTab", "IncidentsReportTab"), ("LogsReportTab", "Log"), ("DiagnosticReportTab", "DiagnosticReportTab") })
+                ((TabItem)window.FindName(name)).Header = text.T(key);
+            foreach (var index in new[] { 0, 1, 2, 0 })
+            {
+                tabs.SelectedIndex = index;
+                DesktopFixture.Layout(window, width, height);
+                Assert.Equal(index == 0, logs.IsVisible);
+                if (index != 0) continue;
+                var first = Bounds(window, "IncidentsReportTab");
+                var last = Bounds(window, "DiagnosticReportTab");
+                var button = Bounds(window, "IncidentRawLogButton");
+                Assert.InRange(Math.Abs(first.Top - last.Top), 0, 1);
+                Assert.InRange(Math.Abs(button.Top + button.Height / 2 - first.Top - first.Height / 2), 0, 1);
+                Assert.True(button.Left > last.Right && button.Width > 0);
+                Assert.InRange(Math.Abs(button.Right - Bounds(window, "ReportsTabs").Right), 0, 1);
+                Assert.True(view.IsVisible && view.ActualHeight > 0);
+                Assert.InRange(view.TranslatePoint(new Point(), window).Y - Math.Max(button.Bottom, first.Bottom), 0, 12);
+                DesktopFixture.Save(window, $"故障与可用率-{language}-{width}.png");
+            }
+        });
+    }
+
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(1040, 660, "en-US")]
