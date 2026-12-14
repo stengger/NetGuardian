@@ -71,7 +71,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
         return SaveProfile(ssid, ssid, password, authentication);
     }
 
-    public bool SaveProfile(string profileName, string ssid, string? password, string authentication)
+    public bool SaveProfile(string profileName, string ssid, string? password, string authentication, bool automatic = false)
     {
         var openResult = WlanOpenHandle(WlanClientVersion, IntPtr.Zero, out _, out var handle);
         if (openResult != ErrorSuccess)
@@ -87,7 +87,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
                 return false;
             }
 
-            var xml = NetshWifiClient.BuildWlanProfileXml(profileName, ssid, password, authentication);
+            var xml = NetshWifiClient.BuildWlanProfileXml(profileName, ssid, password, authentication, automatic);
             var interfaceGuid = interfaces[0].InterfaceGuid;
 
             var result = WlanSetProfile(

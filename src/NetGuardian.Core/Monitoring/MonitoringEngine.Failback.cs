@@ -94,7 +94,8 @@ public sealed partial class MonitoringEngine
         string? currentSsid,
         CancellationToken cancellationToken)
     {
-        if (!policy.EnablePrimaryFailback || !IsMonitoring || string.IsNullOrWhiteSpace(currentSsid))
+        if (!policy.EnablePrimaryFailback || !IsMonitoring || string.IsNullOrWhiteSpace(currentSsid)
+            || !AllowsAutomaticConnection(currentSsid))
         {
             return;
         }

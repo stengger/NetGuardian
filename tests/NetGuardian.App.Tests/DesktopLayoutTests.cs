@@ -579,7 +579,7 @@ internal static class DesktopFixture
             ["PriorityListTitle"] = "PriorityList", ["PageTitleText"] = "AppTitle", ["HeaderStateText"] = "Ready",
             ["ScanButton"] = "Scan", ["AddSelectedButton"] = "AddSelected", ["SetPasswordButton"] = "SetPassword",
             ["ImportPasswordButton"] = "ImportPassword", ["AddManualButton"] = "AddManual", ["MoveUpButton"] = "MoveUp",
-            ["MoveDownButton"] = "MoveDown", ["RemoveButton"] = "Remove", ["ConnectButton"] = "Connect",
+            ["MoveDownButton"] = "MoveDown", ["RemoveButton"] = "RemoveFromRecovery", ["ConnectButton"] = "Connect",
             ["WifiSelectionText"] = "SelectWifiFirst", ["DragHintText"] = "DoubleClickWifiHint",
             ["ToolsTitle"] = "SystemNetworkTools",
             ["DnsPlanLabel"] = "DnsPlanLabel",
@@ -602,7 +602,7 @@ internal static class DesktopFixture
         ((ComboBoxItem)((ComboBox)window.FindName("DnsPresetComboBox")).Items[0]).Content = localizer.T("SelectDnsPlan");
         foreach (var (name, key) in new[] { ("DnsAdapterColumn", "Adapter"), ("DnsServersColumn", "DnsServersAll"), ("DnsSourceColumn", "Source"), ("DnsStatusColumn", "StatusColumn"), ("AdapterNameColumn", "Adapter"), ("AdapterTypeColumn", "Type"), ("AdapterStatusColumn", "StatusColumn"), ("AdapterIpv4Column", "IPv4"), ("AdapterGatewayColumn", "Gateway"), ("AdapterDnsColumn", "DnsServersAll") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-        foreach (var (name, key) in new[] { ("NearbySsidColumn", "Ssid"), ("NearbySignalColumn", "Signal"), ("NearbySecurityColumn", "Security"), ("NearbyPriorityColumn", "PriorityState"), ("ProfileSsidColumn", "Ssid"), ("ProfilePriorityColumn", "Priority"), ("ProfileCredentialColumn", "CredentialSaved"), ("ProfileEnabledColumn", "Enabled"), ("ProfileFailuresColumn", "Failures") })
+        foreach (var (name, key) in new[] { ("NearbySsidColumn", "Ssid"), ("NearbySignalColumn", "Signal"), ("NearbySecurityColumn", "Security"), ("NearbyPriorityColumn", "PriorityState"), ("ProfileSsidColumn", "Ssid"), ("ProfilePriorityColumn", "Priority"), ("ProfileCredentialColumn", "CredentialSaved"), ("ProfileEnabledColumn", "WifiRecoveryParticipation"), ("ProfileFailuresColumn", "Failures") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
         foreach (var (name, key) in new[] { ("StatusNavButton", "Status"), ("WifiNavButton", "Wifi"), ("ToolsNavButton", "DiagnosticsWorkspace"), ("AdapterNavButton", "ConfigurationWorkspace"), ("PolicyNavButton", "RecoveryWorkspace"), ("SettingsNavButton", "Settings"), ("CheckNowButton", "CheckNow"), ("MonitorToggleButton", "StartMonitor"), ("QualityToolsTab", "ConnectivityTab"), ("AdapterConfigTab", "AdapterOverview"), ("DnsConfigTab", "DnsTools"), ("HomeLogsButton", "IncidentAllLogs"), ("WeeklyIncidentsButton", "AllIncidents"), ("RecoveryLogsButton", "ViewRecoveryHistory"), ("SpeedToolsTab", "SpeedTools"), ("WebsiteToolsTab", "WebsiteTools"), ("IpInfoToolsTab", "IpInfoTools"), ("DiagnosticReportTab", "DiagnosticReportTab"), ("ReportsNavButton", "ReportsWorkspace"), ("IncidentsReportTab", "IncidentsReportTab"), ("LogsReportTab", "Log"), ("RevertPolicyButton", "RevertPolicy"), ("EditSelectedPortalButton", "SetPortalAuth") })
         {

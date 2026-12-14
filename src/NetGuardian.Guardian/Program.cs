@@ -103,7 +103,8 @@ using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), c
         deviceFailures.RecordRecoveryAttempt),
     networkChanges: new NetworkChangeSource(),
     portalAuthenticator: portalAuthenticator,
-    portalCredentials: portalCredentials);
+    portalCredentials: portalCredentials,
+    isExcluded: ssid => Volatile.Read(ref settings).ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal));
 journal.ObserveIncidents(engine, "后台守护");
 engine.CheckCompleted += (_, e) =>
 {

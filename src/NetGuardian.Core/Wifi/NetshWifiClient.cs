@@ -579,7 +579,7 @@ public sealed partial class NetshWifiClient : IWifiClient
         return BuildWlanProfileXml(ssid, ssid, password, authentication);
     }
 
-    public static string BuildWlanProfileXml(string profileName, string ssid, string? password, string authentication)
+    public static string BuildWlanProfileXml(string profileName, string ssid, string? password, string authentication, bool automatic = false)
     {
         var escapedProfileName = SecurityElement.Escape(profileName) ?? profileName;
         var escapedSsid = SecurityElement.Escape(ssid) ?? ssid;
@@ -618,7 +618,7 @@ public sealed partial class NetshWifiClient : IWifiClient
                     </SSID>
                 </SSIDConfig>
                 <connectionType>ESS</connectionType>
-                <connectionMode>manual</connectionMode>
+                <connectionMode>{{(automatic ? "auto" : "manual")}}</connectionMode>
                 <MSM>
                     <security>
             {{security}}

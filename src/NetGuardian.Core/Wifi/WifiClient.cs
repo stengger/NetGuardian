@@ -105,6 +105,10 @@ public sealed class WifiClient : IWifiClient
         return _netsh.GetSavedPasswordAsync(ssid, cancellationToken);
     }
 
+    public Task<bool> SavePermanentProfileAsync(string name, string ssid, string? password, string authentication,
+        bool automatic, CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.SaveProfile(name, ssid, password, authentication, automatic), cancellationToken);
+
     public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
     {
         return SaveProfileAsync(ssid, ssid, password, authentication, cancellationToken);

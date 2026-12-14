@@ -25,6 +25,8 @@ public interface IWifiClient
     Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default);
     Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default);
     Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default);
+    Task<bool> SavePermanentProfileAsync(string name, string ssid, string? password, string authentication, bool automatic,
+        CancellationToken cancellationToken = default) => throw new NotSupportedException();
     Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default);
     Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default);
     Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default);

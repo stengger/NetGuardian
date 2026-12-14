@@ -3,7 +3,7 @@ using NetGuardian.Core.Settings;
 
 namespace NetGuardian.Core.Wifi;
 
-public sealed record SavedWifiProfile(string ProfileName, string Ssid, string Authentication = "");
+public sealed record SavedWifiProfile(string ProfileName, string Ssid, string Authentication = "", bool? AutoConnect = null);
 public sealed record SavedWifiProfileInventory(bool Success, IReadOnlyList<SavedWifiProfile> Profiles,
     string? Error = null, int SkippedCount = 0, string? Warning = null)
 {
@@ -30,6 +30,7 @@ public static class SavedWifiProfileImporter
         {
             var match = saved.FirstOrDefault(item => item.Ssid == profile.Ssid && item.ProfileName == profile.ConnectionProfileName)
                 ?? saved.FirstOrDefault(item => item.Ssid == profile.Ssid);
+            profile.WindowsAutoConnect = match?.AutoConnect;
             var available = match is not null;
             if ((available || inventory.IsComplete) && profile.CredentialSaved != available)
             { profile.CredentialSaved = available; changed = true; }
@@ -47,7 +48,7 @@ public static class SavedWifiProfileImporter
             settings.Profiles.Add(new WifiProfile
             {
                 Ssid = profile.Ssid, WindowsProfileName = profile.ProfileName,
-                Security = profile.Authentication, CredentialSaved = true,
+                Security = profile.Authentication, CredentialSaved = true, WindowsAutoConnect = profile.AutoConnect,
                 Priority = ++priority, Enabled = false, AutoConnect = false
             });
             added++;

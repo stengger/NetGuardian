@@ -98,13 +98,19 @@ public sealed partial class NativeWifiScanner : INativeWifiProfileReader
 
     private static SavedWifiProfile? ReadSavedProfile(IntPtr handle, Guid interfaceGuid, string name, out uint result)
     {
-        // 输入标志为 0，只提取配置元数据，无需请求明文密钥。
-        uint flags = 0;
+        var xml = ReadProfileXml(handle, interfaceGuid, name, out result, out _);
+        return xml is null ? null : ParseProfileXml(name, xml);
+    }
+
+    private static string? ReadProfileXml(IntPtr handle, Guid interfaceGuid, string name, out uint result, out uint flags)
+    {
+        // 不请求明文密钥。系统返回的受保护配置只在内存中处理。
+        flags = 0;
         result = WlanGetProfile(handle, ref interfaceGuid, name, IntPtr.Zero, out var xmlPointer, ref flags, out _);
         try
         {
             if (result != ErrorSuccess || Marshal.PtrToStringUni(xmlPointer) is not { } xml) return null;
-            return ParseProfileXml(name, xml);
+            return xml;
         }
         finally
         {
@@ -147,7 +153,13 @@ public sealed partial class NativeWifiScanner : INativeWifiProfileReader
             "WPA3ENT192" => "WPA3-Enterprise 192-bit",
             _ => authentication
         };
-        return new(profileName, ssid, displayAuthentication);
+        bool? automatic = root.Element(ns + "connectionMode")?.Value.Trim() switch
+        {
+            "auto" => true,
+            "manual" => false,
+            _ => null
+        };
+        return new(profileName, ssid, displayAuthentication, automatic);
     }
 
     private static string? DecodeProfileSsid(string? hex)

@@ -28,6 +28,8 @@ public partial class MainWindow
 
     private async Task ImportSavedWifiProfilesCoreAsync(CancellationToken cancellationToken)
     {
+        if (_isNetworkActionRunning) return;
+        var version = _wifiEditVersion;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         SavedWifiProfileInventory inventory;
@@ -57,10 +59,11 @@ public partial class MainWindow
         cancellationToken.ThrowIfCancellationRequested();
         if (_resourcesCleaned) return;
 
+        if (_isNetworkActionRunning || version != _wifiEditVersion) return;
         // 先保存独立快照，再发布给界面和监控，避免写入失败仍显示导入成功。
         var (snapshot, result) = WifiProfileImportTransaction.PrepareAndSave(
             _settings, _profiles, inventory, currentSsid, _store.Save);
-        if (!result.Changed) return;
+        // 仅系统连接模式变化时也要刷新，不需要写入本地配置。
         // 保留已有行的对象，避免正在编辑的弹窗持有被替换的网络记录。
         foreach (var imported in snapshot.Profiles.OrderBy(profile => profile.Priority))
         {
@@ -68,6 +71,7 @@ public partial class MainWindow
             if (existing is null) _profiles.Add(imported);
             else
             {
+                existing.WindowsAutoConnect = imported.WindowsAutoConnect;
                 existing.WindowsProfileName = imported.WindowsProfileName;
                 existing.CredentialSaved = imported.CredentialSaved;
                 existing.Security = imported.Security;

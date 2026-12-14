@@ -102,6 +102,26 @@ public sealed class WifiWorkspaceLayoutTests
     }
 
     [Fact]
+    public void 模式不一致显示同步入口且保留普通开关()
+    {
+        DesktopFixture.Run(window =>
+        {
+            Populate(window);
+            var grid = (DataGrid)window.FindName("ProfileGrid");
+            grid.ItemsSource = new[]
+            {
+                new WifiProfile { Ssid = "校园网", Priority = 1, CredentialSaved = true, AutoConnect = false, WindowsAutoConnect = true },
+                new WifiProfile { Ssid = "备用网络", Priority = 2, CredentialSaved = true, WindowsAutoConnect = true }
+            };
+            DesktopFixture.Layout(window, 1180, 758);
+            var resolve = Assert.Single(DesktopFixture.Descendants(grid).OfType<Button>(), b => b.Name == "ResolveMode" && b.IsVisible);
+            Assert.Equal("不同步", resolve.Content);
+            Assert.Single(DesktopFixture.Descendants(grid).OfType<Wpf.Ui.Controls.ToggleSwitch>(), t => t.IsVisible);
+            DesktopFixture.Save(window, "wifi-modes.png");
+        });
+    }
+
+    [Fact]
     public void 更多与过滤菜单绑定原入口和状态()
     {
         DesktopFixture.Run(window =>
@@ -115,7 +135,11 @@ public sealed class WifiWorkspaceLayoutTests
             Assert.Equal(source.Content, item.Header);
             source.IsEnabled = false; window.UpdateLayout(); Assert.False(item.IsEnabled);
             source.IsEnabled = true; window.UpdateLayout(); Assert.True(item.IsEnabled);
-            Assert.Equal(5, menu.Items.OfType<MenuItem>().Count());
+            Assert.Equal(6, menu.Items.OfType<MenuItem>().Count());
+            var forget = (MenuItem)window.FindName("ForgetWifiMenuItem");
+            Assert.Contains(forget, menu.Items.OfType<MenuItem>());
+            Assert.False(forget.IsEnabled);
+            Assert.Equal("忘记此网络", forget.Header);
             var showAll = menu.Items.OfType<MenuItem>().Last();
             Assert.True(showAll.IsCheckable);
             Assert.False(showAll.IsChecked);

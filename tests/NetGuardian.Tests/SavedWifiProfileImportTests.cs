@@ -9,6 +9,70 @@ namespace NetGuardian.Tests;
 
 public sealed class SavedWifiProfileImportTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 仅手动连接的网络即使已连接也不应被软重连(bool excluded)
+    {
+        var wifi = new FakeWifiClient { CurrentSsid = "校园网" };
+        var tester = new ScriptedTester((ssid, _) => Task.FromResult(new ConnectivityReport
+            { CurrentSsid = ssid, State = NetworkState.InternetIssue }));
+        var policy = new MonitorPolicy { ConsecutiveFailuresBeforeRecovery = 1,
+            EnableCurrentWifiReconnect = true, EnableAutoSwitch = false };
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => policy,
+            () => excluded ? [] : [new WifiProfile { Ssid = "校园网", AutoConnect = false, CredentialSaved = true }],
+            isExcluded: ssid => excluded && ssid == "校园网");
+        engine.Start();
+        await engine.CheckNowAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(wifi.ConnectAttempts);
+        Assert.Equal("校园网", wifi.CurrentSsid);
+    }
+
+    [Fact]
+    public void 扫描显示冲突但不改策略也不持久化系统模式()
+    {
+        var settings = new AppSettings();
+        var saved = new SavedWifiProfile("配置", "校园网", AutoConnect: true);
+        SavedWifiProfileImporter.Apply(settings, new(true, [saved]), null);
+        var profile = Assert.Single(settings.Profiles);
+        Assert.True(profile.HasModeConflict);
+        Assert.False(profile.ParticipatesInRecovery);
+        Assert.DoesNotContain("WindowsAutoConnect", System.Text.Json.JsonSerializer.Serialize(settings));
+        var result = SavedWifiProfileImporter.Apply(settings, new(true, [saved with { AutoConnect = false }]), null);
+        Assert.False(result.Changed);
+        Assert.False(profile.HasModeConflict);
+        Assert.False(profile.WindowsAutoConnect);
+    }
+
+    [Fact]
+    public void 系统配置只改连接模式且校验名称网络和策略范围()
+    {
+        const string xml = "<WLANProfile xmlns='urn:wlan'><name>配置</name><SSIDConfig><SSID><name>A&amp;B</name></SSID></SSIDConfig><connectionMode>auto</connectionMode><other>保留</other></WLANProfile>";
+        Assert.True(NativeWifiScanner.ValidateTarget("配置", "A&B", xml, 0));
+        var manual = NativeWifiScanner.WithConnectionMode(xml, false);
+        Assert.False(NativeWifiScanner.ValidateTarget("配置", "A&B", manual, 2));
+        Assert.Contains("<other>保留</other>", manual);
+        Assert.Throws<InvalidOperationException>(() => NativeWifiScanner.ValidateTarget("其他", "A&B", xml, 0));
+        Assert.Throws<InvalidOperationException>(() => NativeWifiScanner.ValidateTarget("配置", "其他", xml, 0));
+        Assert.Throws<InvalidOperationException>(() => NativeWifiScanner.ValidateTarget("配置", "A&B", xml, 1));
+        Assert.Contains("<connectionMode>manual</connectionMode>", NetshWifiClient.BuildWlanProfileXml("临时", "网络", null, "Open"));
+        Assert.Contains("<connectionMode>auto</connectionMode>", NetshWifiClient.BuildWlanProfileXml("正式", "网络", null, "Open", true));
+    }
+
+    [Fact]
+    public async Task 关闭自动连接仍能使用配置名手动连接()
+    {
+        var wifi = new FakeWifiClient();
+        wifi.ConnectSucceedsFor.Add("校园网");
+        var tester = new ScriptedTester((ssid, _) => Task.FromResult(new ConnectivityReport
+            { CurrentSsid = ssid, State = NetworkState.Healthy }));
+        var profile = new WifiProfile { Ssid = "校园网", WindowsProfileName = "配置", AutoConnect = false, CredentialSaved = true };
+        var result = await new ManualWifiConnector(wifi, tester).ConnectAsync(profile, new());
+        Assert.True(result.Connected);
+        Assert.Equal(("配置", "校园网"), Assert.Single(wifi.ProfileConnectAttempts));
+        Assert.False(profile.ParticipatesInRecovery);
+    }
+
     [Fact]
     public void 自动导入当前网络优先且重复执行不重复添加()
     {

@@ -13,12 +13,34 @@ public sealed class WifiProfile
     public bool Enabled { get; set; } = true;
     public bool AutoConnect { get; set; } = true;
 
+    // Windows 的当前模式仅作界面提示，不随旧配置写回系统。
+    [JsonIgnore]
+    public bool? WindowsAutoConnect { get; set; }
+
+    [JsonIgnore]
+    public bool HasModeConflict => WindowsAutoConnect is bool mode && mode != ParticipatesInRecovery;
+
     // 保留旧配置字段的含义，界面显式切换时同时更新两个字段。
     [JsonIgnore]
     public bool ParticipatesInRecovery
     {
         get => Enabled && AutoConnect;
-        set => Enabled = AutoConnect = value;
+        set
+        {
+            _previousMode = (Enabled, AutoConnect);
+            Enabled = AutoConnect = value;
+        }
+    }
+
+    private (bool Enabled, bool AutoConnect)? _previousMode;
+
+    // 双向绑定先提交到源。恢复原值，等 Windows 和本地配置都写入成功再发布。
+    public bool TakeRequestedMode()
+    {
+        var requested = ParticipatesInRecovery;
+        if (_previousMode is { } previous) (Enabled, AutoConnect) = previous;
+        _previousMode = null;
+        return requested;
     }
 
     [JsonIgnore]

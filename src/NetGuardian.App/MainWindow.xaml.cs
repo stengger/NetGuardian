@@ -167,7 +167,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 () => TimeSpan.FromMinutes(_settings.Policy.HighRiskCooldownMinutes)),
             networkChanges: new NetworkChangeSource(),
             portalAuthenticator: _portalAuthenticator,
-            portalCredentials: _portalCredentials)
+            portalCredentials: _portalCredentials,
+            isExcluded: ssid => _settings.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal))
         {
             WifiValidationTimeout = WifiValidationTimeout,
             WifiRestoreTimeout = WifiRestoreTimeout
@@ -383,7 +384,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             string.Format(_localizer.T("WifiProfileDeletedMessage"), DisplaySsid(removed.Ssid)),
             "Warning", _localizer.T("Undo"), () =>
         {
-            if (!_profiles.Contains(removed))
+            if (!_isNetworkActionRunning && !_profiles.Any(p => SsidEquals(p.Ssid, removed.Ssid)))
             {
                 var insertAt = Math.Clamp(originalIndex, 0, _profiles.Count);
                 _settings.ExcludedWifiSsids.RemoveAll(ssid => SsidEquals(ssid, removed.Ssid));
@@ -759,16 +760,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         });
     }
 
-    private void ProfileEnabledToggle_Changed(object sender, System.Windows.Data.DataTransferEventArgs e)
-    {
-        if (!IsLoaded)
-        {
-            return;
-        }
-
-        SaveSettings();
-        RefreshWifiWorkspaceSummary();
-    }
 
     private void RootNavigation_SelectionChanged(Wpf.Ui.Controls.NavigationView sender, RoutedEventArgs args)
     {
@@ -1259,7 +1250,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             CredentialSaved = true,
             Security = dialog.Authentication,
             Enabled = true,
-            AutoConnect = true
+            AutoConnect = true,
+            WindowsAutoConnect = true
         });
         _settings.ExcludedWifiSsids.RemoveAll(item => SsidEquals(item, ssid));
         RenumberProfiles();
@@ -1302,13 +1294,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        if (!await ValidateAndSaveWifiProfileAsync(ssid, dialog.Password, dialog.Authentication))
+        var name = SsidEquals(ssid, profile.Ssid) ? profile.ConnectionProfileName : ssid;
+        if (!await ValidateAndSaveWifiProfileAsync(ssid, dialog.Password, dialog.Authentication, name, profile.ParticipatesInRecovery))
         {
             return;
         }
 
         profile.Ssid = ssid;
-        profile.WindowsProfileName = ssid;
+        profile.WindowsProfileName = name;
+        profile.WindowsAutoConnect = profile.ParticipatesInRecovery;
         profile.Security = dialog.Authentication;
         profile.CredentialSaved = true;
         ProfileGrid.Items.Refresh();
@@ -1317,10 +1311,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         UpdateWifiSelectionUi();
     }
 
-    private Task<bool> ValidateAndSaveWifiProfileAsync(string ssid, string? password, string authentication) =>
-        RunExclusiveNetworkActionAsync(() => ValidateAndSaveWifiProfileCoreAsync(ssid, password, authentication));
+    private Task<bool> ValidateAndSaveWifiProfileAsync(string ssid, string? password, string authentication,
+        string? name = null, bool automatic = true) =>
+        RunExclusiveNetworkActionAsync(() => ValidateAndSaveWifiProfileCoreAsync(ssid, password, authentication, name ?? ssid, automatic));
 
-    private async Task<bool> ValidateAndSaveWifiProfileCoreAsync(string ssid, string? password, string authentication)
+    private async Task<bool> ValidateAndSaveWifiProfileCoreAsync(string ssid, string? password, string authentication,
+        string name, bool automatic)
     {
         var tempProfileName = $"NetGuardian-Verify-{Guid.NewGuid():N}";
         var previousSsid = await _wifi.GetCurrentSsidAsync();
@@ -1371,7 +1367,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 return false;
             }
 
-            var saved = await _wifi.SaveProfileAsync(ssid, password, authentication);
+            _wifiEditVersion++;
+            var saved = await _wifi.SavePermanentProfileAsync(name, ssid, password, authentication, automatic);
             if (!saved)
             {
                 SetWifiSelectionMessage(string.Format(_localizer.T("WifiCredentialSaveFailed"), ssid));
@@ -1677,7 +1674,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 _localizer.T("SelectedProfileWifi"),
                 _nearbySavedWifi.GetPriority(profile),
                 DisplaySsid(profile.Ssid),
-                profile.ParticipatesInRecovery ? _localizer.T("Enabled") : _localizer.T("Disabled"));
+                profile.HasModeConflict ? _localizer.T("WifiModeConflict") : _localizer.T(profile.ParticipatesInRecovery ? "Enabled" : "Disabled"));
             SetWifiSelectionVisual(true);
         }
         else
@@ -1693,6 +1690,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SelectedPortalStatusText.Text = SelectedPortalPresentation.Status(actions.ConnectTarget, _localizer);
         EditSelectedPortalButton.Content = _localizer.T(actions.ConnectTarget?.PortalAuth is null ? "SetPortalAuth" : "EditPortalAuth");
         RemoveButton.IsEnabled = !_isNetworkActionRunning && hasProfile;
+        ForgetWifiMenuItem.IsEnabled = !_isNetworkActionRunning && profile is { CredentialSaved: true };
+        ProfileGrid.IsEnabled = !_isNetworkActionRunning;
         ConnectButton.IsEnabled = actions.CanConnect;
         ConnectButton.ToolTip = _localizer.T(_isNetworkActionRunning ? "ManualNetworkRunning"
             : actions.ConnectTarget is null ? "SelectProfileFirst"
@@ -2058,7 +2057,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AddManualButton.Content = _localizer.T("AddManual");
         MoveUpButton.Content = _localizer.T("MoveUp");
         MoveDownButton.Content = _localizer.T("MoveDown");
-        RemoveButton.Content = _localizer.T("Remove");
+        RemoveButton.Content = _localizer.T("RemoveFromRecovery");
         SetPasswordButton.Content = _localizer.T("SetPassword");
         ImportPasswordButton.Content = _localizer.T("ImportPassword");
         ConfigurePortalAuthButton.Content = _localizer.T("ConfigurePortalAuth");

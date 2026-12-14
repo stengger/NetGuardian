@@ -22,6 +22,7 @@ public sealed partial class MonitoringEngine : IDisposable
     private readonly IHighRiskRecoveryService _highRisk;
     private readonly Func<MonitorPolicy> _policyProvider;
     private readonly Func<IEnumerable<WifiProfile>> _profilesProvider;
+    private readonly Func<string, bool>? _isExcluded;
     private readonly TimeProvider _time;
     private readonly INetworkChangeSource? _networkChanges;
     private readonly IPortalAuthenticator? _portalAuthenticator;
@@ -54,7 +55,8 @@ public sealed partial class MonitoringEngine : IDisposable
         INetworkChangeSource? networkChanges = null,
         IPortalAuthenticator? portalAuthenticator = null,
         IPortalCredentialStore? portalCredentials = null,
-        Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? wiredInternetProbe = null)
+        Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? wiredInternetProbe = null,
+        Func<string, bool>? isExcluded = null)
     {
         _wifi = wifi;
         _tester = tester;
@@ -62,6 +64,7 @@ public sealed partial class MonitoringEngine : IDisposable
         _highRisk = highRiskService ?? new HighRiskRecoveryService(commands);
         _policyProvider = policyProvider;
         _profilesProvider = profilesProvider;
+        _isExcluded = isExcluded;
         _time = timeProvider ?? TimeProvider.System;
         _networkChanges = networkChanges;
         _portalAuthenticator = portalAuthenticator;
@@ -503,7 +506,8 @@ public sealed partial class MonitoringEngine : IDisposable
             }
         }
 
-        if (!skipCurrentReconnect && policy.EnableCurrentWifiReconnect && !string.IsNullOrWhiteSpace(currentSsid) && !IsSsidCoolingDown(currentSsid))
+        if (!skipCurrentReconnect && policy.EnableCurrentWifiReconnect && !string.IsNullOrWhiteSpace(currentSsid)
+            && AllowsAutomaticConnection(currentSsid) && !IsSsidCoolingDown(currentSsid))
         {
             attempted = true;
             Raise(EngineEventKind.RecoveryReconnectCurrent, currentSsid);
@@ -659,6 +663,9 @@ public sealed partial class MonitoringEngine : IDisposable
         else _failedSsids[ssid] = _time.GetUtcNow().AddSeconds(Math.Max(0, policy.RecoveryCooldownSeconds));
     }
 
+    private bool AllowsAutomaticConnection(string ssid) => _isExcluded?.Invoke(ssid) != true
+        && !_profilesProvider().Any(p => RecoveryPlanner.SsidEquals(p.Ssid, ssid) && !p.ParticipatesInRecovery);
+
     private async Task<bool> ConnectAndValidateAsync(
         MonitorPolicy policy,
         string ssid,
@@ -669,6 +676,7 @@ public sealed partial class MonitoringEngine : IDisposable
     {
         token.ThrowIfCancellationRequested();
         _lastValidationReport = null;
+        if (!AllowsAutomaticConnection(ssid)) return false;
         // 已启动的连接操作必须收尾后才释放检查控制权，避免停止后延迟切网。
         var profile = _profilesProvider().FirstOrDefault(item => RecoveryPlanner.SsidEquals(item.Ssid, ssid));
         using var deadline = new CancellationTokenSource(timeout);

@@ -157,7 +157,7 @@ public sealed class SmallWorkAreaTests
             {
                 "ScanButton" => "Scan", "AddSelectedButton" => "AddSelected", "SetPasswordButton" => "SetPassword",
                 "ImportPasswordButton" => "ImportPassword", "AddManualButton" => "AddManual", "MoveUpButton" => "MoveUp",
-                "MoveDownButton" => "MoveDown", "RemoveButton" => "Remove", _ => "Connect"
+                "MoveDownButton" => "MoveDown", "RemoveButton" => "RemoveFromRecovery", _ => "Connect"
             });
         foreach (var (name, key) in new[] { ("PageTitleText", "Wifi"), ("NearbyNetworksTitle", "NearbyNetworks"),
             ("PriorityListTitle", "PriorityList"), ("CurrentWifiSelectionText", "SelectWifiFirst"),
@@ -166,7 +166,7 @@ public sealed class SmallWorkAreaTests
         foreach (var (name, key) in new[] { ("NearbySsidColumn", "Ssid"), ("NearbySignalColumn", "Signal"),
             ("NearbySecurityColumn", "Security"), ("NearbyPriorityColumn", "PriorityState"), ("ProfileSsidColumn", "Ssid"),
             ("ProfilePriorityColumn", "Priority"), ("ProfileCredentialColumn", "CredentialSaved"),
-            ("ProfileEnabledColumn", "Enabled"), ("ProfileFailuresColumn", "Failures") })
+            ("ProfileEnabledColumn", "WifiRecoveryParticipation"), ("ProfileFailuresColumn", "Failures") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
         var current = CurrentWifiPresentation.Create(new WifiConnectionInfo(true, true, "Redmi_9F56_8B311 5g",
             SignalPercent: 90, Authentication: "WPA2-Personal", Encryption: "CCMP", Ipv4: "192.168.31.89"), localizer);
@@ -190,7 +190,7 @@ public sealed class SmallWorkAreaTests
             Assert.Equal(0, actions.ScrollableWidth);
             var more = (Button)window.FindName("WifiMoreButton");
             Assert.True(more.IsVisible);
-            Assert.Equal(5, more.ContextMenu.Items.OfType<MenuItem>().Count());
+            Assert.Equal(6, more.ContextMenu.Items.OfType<MenuItem>().Count());
             Assert.True(more.ContextMenu.Items.OfType<MenuItem>().Last().IsCheckable);
             actions.ScrollToRightEnd(); window.UpdateLayout();
             var connect = (FrameworkElement)window.FindName("ConnectButton");
