@@ -15,6 +15,62 @@ public sealed class WorkspaceHierarchyTests
     [InlineData(1178, 758, "zh-CN")]
     [InlineData(960, 500, "zh-CN")]
     [InlineData(960, 500, "en-US")]
+    public void 综合报告操作与标签同排且生成时可取消(double width, double height, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960; window.MinHeight = 500;
+            var text = new Localizer();
+            text.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, text);
+            PanelNavigationPresenter.Show(window, "ReportToolsTab", text);
+            var tabs = (TabControl)window.FindName("ReportsTabs");
+            var run = (Button)window.FindName("ReportRunButton");
+            var cancel = (Button)window.FindName("ReportCancelButton");
+            var export = (Button)window.FindName("ExportDiagnosticBundleButton");
+            run.Content = text.T("RunDiagnosticReport");
+            cancel.Content = text.T("Cancel");
+            export.Content = text.T("ExportDiagnosticBundleButton");
+            foreach (var (name, key) in new[] { ("IncidentsReportTab", "IncidentsReportTab"), ("LogsReportTab", "Log"), ("DiagnosticReportTab", "DiagnosticReportTab") })
+                ((TabItem)window.FindName(name)).Header = text.T(key);
+            foreach (var key in new[] { "Item", "Result", "Advice" })
+                ((DataGridColumn)window.FindName($"Report{key}Column")).Header = text.T(key);
+            ((TextBlock)window.FindName("ReportStatusText")).Text = text.T("NotChecked");
+            var empty = (TextBlock)window.FindName("ReportEmptyText");
+            empty.Text = text.T("NoReportRows");
+            empty.Visibility = Visibility.Visible;
+            foreach (var busy in new[] { false, true })
+            {
+                run.IsEnabled = !busy;
+                cancel.Visibility = ((ProgressBar)window.FindName("ReportActivity")).Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var index in new[] { 2, 0, 1, 2 })
+                {
+                    tabs.SelectedIndex = index;
+                    DesktopFixture.Layout(window, width, height);
+                    Assert.Equal(index == 2, export.IsVisible);
+                    Assert.Equal(index == 2 && busy, cancel.IsVisible);
+                    Assert.Equal(index == 2 && !busy, run.IsVisible);
+                    if (index != 2) continue;
+                    var tab = Bounds(window, "DiagnosticReportTab");
+                    var action = Bounds(window, busy ? cancel.Name : run.Name);
+                    var bundle = Bounds(window, export.Name);
+                    DesktopFixture.Save(window, $"综合报告-{language}-{width}-{busy}.png");
+                    Assert.InRange(Math.Abs(tab.Top - Bounds(window, "IncidentsReportTab").Top), 0, 1);
+                    Assert.InRange(Math.Abs(action.Top + action.Height / 2 - tab.Top - tab.Height / 2), 0, 1);
+                    Assert.InRange(Math.Abs(action.Top - bundle.Top) + Math.Abs(action.Height - bundle.Height), 0, 1);
+                    Assert.True(tab.Right < action.Left && action.Right < bundle.Left);
+                    Assert.InRange(Math.Abs(bundle.Right - Bounds(window, "ReportsTabs").Right), 0, 1);
+                    Assert.InRange(Bounds(window, "ReportStatusText").Top - tab.Bottom, 0, 16);
+                    Assert.True(Bounds(window, "ReportGrid").Height >= 150);
+                }
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(1178, 758, "zh-CN")]
+    [InlineData(960, 500, "zh-CN")]
+    [InlineData(960, 500, "en-US")]
     public void 全部日志与报告标签同排且仅故障页可见(double width, double height, string language)
     {
         DesktopFixture.Run(window =>

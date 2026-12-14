@@ -422,23 +422,17 @@
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <WrapPanel x:Name="ReportPageActions" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}">
-                                    <Button x:Name="ReportRunButton" Style="{StaticResource PrimaryButtonStyle}" Click="ReportRun_Click" Margin="{DynamicResource SpacingItemGap}" />
-                                    <Button x:Name="ReportCancelButton" Click="ReportCancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingItemGap}" />
-                                    <Button x:Name="ExportDiagnosticBundleButton" Style="{StaticResource SecondaryButtonStyle}" Click="ExportDiagnosticBundle_Click" Margin="{DynamicResource SpacingLeadingGap}" />
-                                </WrapPanel>
-                                <StackPanel Grid.Row="1">
-                                    <TextBlock x:Name="OperationsBundleStatusText" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingValidationGap}" />
+                                <StackPanel>
+                                    <TextBlock x:Name="OperationsBundleStatusText" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingValidationGap}"
+                                               Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" />
                                     <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <TextBlock x:Name="ReportStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
                                     </ScrollViewer>
                                     <ProgressBar x:Name="ReportActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
                                 </StackPanel>
-                                <Grid Grid.Row="2">
+                                <Grid Grid.Row="1">
                                     <DataGrid x:Name="ReportGrid" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn x:Name="ReportItemColumn" Binding="{Binding Item}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
@@ -449,7 +443,7 @@
                                     <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ReportEmptyText}">
                                         <StackPanel>
                                             <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
-                                            <TextBlock Grid.Row="3" x:Name="ReportEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"  TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                                            <TextBlock x:Name="ReportEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"  TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
                                             <Button x:Name="ReportEmptyAction" Content="{Binding Content, ElementName=ReportRunButton}" IsEnabled="{Binding IsEnabled, ElementName=ReportRunButton}" ToolTip="{Binding ToolTip, ElementName=ReportRunButton}" Click="ReportRun_Click" HorizontalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
@@ -457,9 +451,17 @@
                             </Grid>
                         </TabItem>
                     </TabControl>
-                    <Button x:Name="IncidentRawLogButton" Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingBlockGap}"
-                            Visibility="{Binding IsSelected, ElementName=IncidentsReportTab, Converter={StaticResource BoolToVisibilityConverter}}"
-                            Click="OpenEventLog_Click" />
+                    <Grid Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingBlockGap}">
+                        <Button x:Name="IncidentRawLogButton" Visibility="{Binding IsSelected, ElementName=IncidentsReportTab, Converter={StaticResource BoolToVisibilityConverter}}"
+                                Click="OpenEventLog_Click" />
+                        <StackPanel x:Name="ReportPageActions" Orientation="Horizontal" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}"
+                                    Visibility="{Binding IsSelected, ElementName=DiagnosticReportTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Button x:Name="ReportRunButton" Style="{StaticResource PrimaryButtonStyle}" Click="ReportRun_Click"
+                                    Visibility="{Binding Visibility, ElementName=ReportActivity, Converter={StaticResource InverseVisibility}}" />
+                            <Button x:Name="ReportCancelButton" Click="ReportCancel_Click" Visibility="Collapsed" />
+                            <Button x:Name="ExportDiagnosticBundleButton" Style="{StaticResource SecondaryButtonStyle}" Click="ExportDiagnosticBundle_Click" Margin="{DynamicResource SpacingLeadingGap}" />
+                        </StackPanel>
+                    </Grid>
                 </Grid>
 <ScrollViewer x:Name="StatusPanel" presentation:ScrollWheelChaining.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingInlineGap}">
  <StackPanel>

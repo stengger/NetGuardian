@@ -2020,7 +2020,7 @@ public sealed class Localizer
             ["RemoteAlertsDisabled"] = "Disabled (supports Generic Webhook / WeCom / Feishu / DingTalk with offline queue)",
             ["RemoteAlertsSummary"] = "Enabled · {0} · {1} · {2} pending offline",
             ["ConfigureAlertsButton"] = "Configure alerts",
-            ["ExportDiagnosticBundleButton"] = "Export diagnostic bundle (.zip)",
+            ["ExportDiagnosticBundleButton"] = "Export bundle (.zip)",
             ["DiagnosticBundleExportSuccess"] = "Exported sanitized diagnostic bundle: {0} ({1} files, portal credentials excluded)",
             ["DiagnosticBundleExportFailed"] = "Diagnostic bundle export failed: {0}",
             ["NotificationDialogTitle"] = "Configure remote alert notifications",
