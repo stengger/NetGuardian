@@ -401,10 +401,14 @@ public partial class MainWindow
 
     private void ExportDiagnosticBundle_Click(object sender, RoutedEventArgs e)
     {
+        var choice = new DiagnosticBundleExportDialog(_localizer) { Owner = this };
+        if (choice.ShowDialog() != true) return;
+        var mode = choice.SelectedMode;
+        var label = _localizer.T(mode == DiagnosticExportMode.Detailed ? "DiagnosticDetailed" : "DiagnosticPrivacy");
         var dlg = new SaveFileDialog
         {
-            Filter = "Zip Archive (*.zip)|*.zip",
-            FileName = $"NetGuardian-Diagnostic-{DateTimeOffset.Now:yyyyMMdd-HHmm}.zip",
+            Filter = _localizer.T("DiagnosticZipFilter"),
+            FileName = $"NetGuardian-Diagnostic-{mode}-{DateTimeOffset.Now:yyyyMMdd-HHmm}.zip",
             DefaultExt = ".zip"
         };
         if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FileName))
@@ -415,14 +419,14 @@ public partial class MainWindow
         try
         {
             var dataDir = Path.GetDirectoryName(_store.Path);
-            var result = DiagnosticBundleExporter.Export(dlg.FileName, _settings, dataDir);
-            var msg = string.Format(_localizer.T("DiagnosticBundleExportSuccess"), result.OutputZipPath, result.FileCount);
+            var result = DiagnosticBundleExporter.Export(dlg.FileName, _settings, dataDir, mode: mode);
+            var msg = string.Format(_localizer.T("DiagnosticBundleExportSuccess"), label, result.FileCount, result.OutputZipPath);
             OperationsBundleStatusText.Text = msg;
             ShowFeedback(_localizer.T("ExportDiagnosticBundleButton"), msg, FeedbackSeverity.Success);
         }
         catch (Exception ex)
         {
-            var msg = string.Format(_localizer.T("DiagnosticBundleExportFailed"), ex.Message);
+            var msg = string.Format(_localizer.T("DiagnosticBundleExportFailed"), label, ex.Message);
             OperationsBundleStatusText.Text = msg;
             ShowFeedback(_localizer.T("ExportDiagnosticBundleButton"), msg, FeedbackSeverity.Danger);
         }
