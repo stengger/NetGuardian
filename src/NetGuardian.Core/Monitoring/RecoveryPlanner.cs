@@ -76,6 +76,12 @@ public static class RecoveryPlanner
         return RecoveryDecision.Proceed;
     }
 
+    /// <summary>仅在完整恢复冷却内复扫，是否能发出请求仍取决于本次候选。</summary>
+    internal static bool ShouldRetryBackupSwitch(RecoveryDecision decision, MonitorPolicy policy,
+        DateTimeOffset? lastSwitchAt, DateTimeOffset now, TimeSpan interval) =>
+        decision.Kind == RecoveryDecisionKind.CooldownActive && policy.EnableAutoSwitch
+        && lastSwitchAt is { } last && now - last >= interval && !policy.IsRecoverySuppressed(now, out _);
+
     /// <summary>
     /// Orders the Wi-Fi profiles eligible for auto-switch: enabled, auto-connect,
     /// with saved credentials, excluding the currently connected SSID, by priority.

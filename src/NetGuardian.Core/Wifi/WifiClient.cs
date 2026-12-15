@@ -153,6 +153,11 @@ public sealed class WifiClient : IWifiClient
             }
             nativeFailure = $"原生 WLAN 请求未接受，错误码：{_nativeConnector.LastNativeError?.ToString() ?? "未提供"}";
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LastConnectionFailure = _nativeConnector.LastConnectionFailure;
+            throw;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             nativeFailure = $"原生 WLAN 请求异常：{ex.Message}";

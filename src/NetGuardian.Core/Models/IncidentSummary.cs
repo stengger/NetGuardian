@@ -17,6 +17,7 @@ public sealed record IncidentStep(string Id, DateTimeOffset At, IncidentStepKind
     bool AfterAction = false, int MaxSilenceSeconds = 0)
 {
     [JsonIgnore] public string? RawLog { get; init; }
+    public WifiSwitchSummary? WifiSwitch { get; init; }
 }
 
 public sealed record IncidentSummary(string Id, DateTimeOffset StartedAt, DateTimeOffset? EndedAt,

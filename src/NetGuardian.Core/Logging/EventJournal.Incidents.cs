@@ -18,7 +18,8 @@ public sealed partial class EventJournal
         var session = Guid.NewGuid().ToString("N");
         var healthy = false;
         var observing = 0;
-        void Write(IncidentStepKind kind, string? target, string? detail, ConnectivityReport? report, bool afterAction)
+        void Write(IncidentStepKind kind, string? target, string? detail, ConnectivityReport? report, bool afterAction,
+            WifiSwitchSummary? wifiSwitch = null)
         {
             lock (_syncRoot)
             {
@@ -38,11 +39,11 @@ public sealed partial class EventJournal
                 healthy = kind == IncidentStepKind.PublicVerified;
                 var now = _time.GetLocalNow();
                 var step = new IncidentStep(Guid.NewGuid().ToString("N"), now, kind, actor, session, target, detail,
-                    report?.Probes, afterAction, engine.ObservationBudgetSeconds);
+                    report?.Probes, afterAction, engine.ObservationBudgetSeconds) { WifiSwitch = wifiSwitch };
                 Append(new JournalRecord { Timestamp = now, Type = "incident", Incident = step });
             }
         }
-        engine.IncidentObserved += Write;
+        engine.IncidentObserved += (kind, target, detail, report, afterAction) => Write(kind, target, detail, report, afterAction);
         engine.ProfileRecoveryResult += (_, e) =>
         {
             // 成功在相同接口的公网复测点已经入账，失败仍需记录命令拒绝、超时等结果。
@@ -56,6 +57,11 @@ public sealed partial class EventJournal
             }
             if (e.Kind == EngineEventKind.MonitorStopped && Volatile.Read(ref observing) == 0) return;
             string? Arg(int n) => e.Args.Count > n ? e.Args[n]?.ToString() : null;
+            if (e.Kind == EngineEventKind.RecoveryWifiSwitchSummary && e.Args.ElementAtOrDefault(6) is WifiSwitchSummary summary)
+            {
+                Write(IncidentStepKind.ActionResult, null, summary.ToString(), null, false, summary);
+                return;
+            }
             (IncidentStepKind? Kind, string? Target, string? Detail) entry = e.Kind switch
             {
                 EngineEventKind.MonitorStarted => (IncidentStepKind.Boundary, null, "监控开始"),

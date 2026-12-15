@@ -269,9 +269,15 @@ public sealed class PortalRecoveryEngineTests
             SsidPollInterval = TimeSpan.FromMilliseconds(10)
         };
 
+        var successes = 0;
+        var notifications = 0;
+        engine.ProfileRecoveryResult += (_, e) => { if (e.Succeeded) successes++; };
+        engine.EngineEvent += (_, e) => { if (e.Kind == EngineEventKind.RecoveryWifiConnected) notifications++; };
         engine.Start();
         await engine.CheckNowAsync();
 
+        Assert.Equal(1, successes);
+        Assert.Equal(1, notifications);
         Assert.Equal(1, auth.AuthCalls);
         Assert.Equal("CampusBackup", wifi.CurrentSsid);
         Assert.Equal(0, engine.FailureStreak);

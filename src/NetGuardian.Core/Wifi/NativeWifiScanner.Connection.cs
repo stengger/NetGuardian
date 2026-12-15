@@ -48,14 +48,14 @@ public sealed partial class NativeWifiScanner
                     if (attempt.Completion.IsCompleted && QueryInterfaceState(handle, interfaceGuid) is 0 or 1 or 2 or 4) return;
                     var disconnectGuid = interfaceGuid;
                     var disconnectResult = WlanDisconnect(handle, ref disconnectGuid, IntPtr.Zero);
-                    while (true)
+                    var stopped = await WaitForDisconnectAsync(() =>
                     {
                         var state = QueryInterfaceState(handle, interfaceGuid);
-                        if (state is 0 or 4
-                            || (disconnectResult != ErrorSuccess && attempt.Completion.IsCompleted && state is 1 or 2)) return;
-                        // 未知或仍在连接的状态不能证明异步请求结束，继续持锁等待系统确认。
-                        await Task.Delay(250).ConfigureAwait(false);
-                    }
+                        return state is 0 or 4
+                            || (disconnectResult != ErrorSuccess && attempt.Completion.IsCompleted && state is 1 or 2);
+                    }, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    if (!stopped)
+                        LastConnectionFailure = $"无线连接取消收尾超时，接口状态未确认（断开返回码 {disconnectResult}）。";
                 }
                 try
                 {
@@ -75,12 +75,12 @@ public sealed partial class NativeWifiScanner
                     if (outcome?.Connected == true) return true;
                     if (outcome is null)
                     {
-                        LastConnectionFailure = "Windows 无线连接超时，已停止本次连接请求。";
+                        LastConnectionFailure ??= "Windows 无线连接超时，已停止本次连接请求。";
                         return false;
                     }
                     if (QueryInterfaceState(handle, interfaceGuid) is not (0 or 1 or 2 or 4))
                         StopAndWaitAsync().GetAwaiter().GetResult();
-                    LastConnectionFailure = DescribeConnectionFailure(outcome.ReasonCode);
+                    LastConnectionFailure = DescribeConnectionFailure(outcome.ReasonCode) + LastConnectionFailure;
                     return false;
                 }
                 finally
@@ -94,13 +94,28 @@ public sealed partial class NativeWifiScanner
         finally { WlanCloseHandle(handle, IntPtr.Zero); }
     }
 
+    // 清理阶段不能使用已取消的连接令牌，也不能因驱动长期处于中间态而无限持锁。
+    internal static async Task<bool> WaitForDisconnectAsync(Func<bool> stopped, TimeSpan timeout)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!stopped())
+        {
+            var remaining = timeout - started.Elapsed;
+            if (remaining <= TimeSpan.Zero) return false;
+            await Task.Delay(remaining < TimeSpan.FromMilliseconds(250) ? remaining : TimeSpan.FromMilliseconds(250))
+                .ConfigureAwait(false);
+        }
+        return true;
+    }
+
     public static string DescribeConnectionFailure(uint reasonCode)
     {
-        if (reasonCode == 0) return "Windows 未能完成本次无线连接。";
+        if (reasonCode == 0) return "Windows 未能完成本次无线连接（原因码 0）。";
         var text = new StringBuilder(1024);
         return WlanReasonCodeToString(reasonCode, (uint)text.Capacity, text, IntPtr.Zero) == ErrorSuccess
             && !string.IsNullOrWhiteSpace(text.ToString())
-            ? text.ToString().Trim() : $"Windows 无线连接失败，原因码：{reasonCode}。";
+            ? $"Windows 无线连接失败（原因码 {reasonCode}）：{text.ToString().Trim()}"
+            : $"Windows 无线连接失败（原因码 {reasonCode}）。";
     }
 
     private static uint? QueryInterfaceState(IntPtr handle, Guid interfaceGuid)

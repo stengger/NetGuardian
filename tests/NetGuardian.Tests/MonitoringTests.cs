@@ -365,6 +365,7 @@ internal sealed class FakeCommandRunner : ISystemCommandRunner
 
 internal sealed class FakeWifiClient : IWifiClient
 {
+    public string? LastConnectionFailure { get; set; }
     public List<(string ProfileName, string Ssid)> ProfileConnectAttempts { get; } = [];
     public string? CurrentSsid { get; set; }
     public HashSet<string> ConnectSucceedsFor { get; } = new(StringComparer.OrdinalIgnoreCase);

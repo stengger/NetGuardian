@@ -5,6 +5,12 @@ namespace NetGuardian.Core.Monitoring;
 
 public sealed partial class MonitoringEngine
 {
+    private const int MaxWifiSwitchRequests = 6;
+    private static readonly TimeSpan FastRejectionLimit = TimeSpan.FromSeconds(2);
+    private readonly HashSet<string> _handledBackupSsids = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingBackupSsids = new(StringComparer.Ordinal);
+    private DateTimeOffset? _lastBackupSwitchAt;
+    internal TimeSpan BackupSwitchRetryInterval { get; set; } = TimeSpan.FromSeconds(30);
     private const int MaxWifiSwitchAttempts = 3;
     private static readonly TimeSpan RecentWifiLifetime = TimeSpan.FromMinutes(15);
     private readonly Dictionary<string, DateTimeOffset> _recentVerifiedWifi = new(StringComparer.Ordinal);
@@ -47,65 +53,205 @@ public sealed partial class MonitoringEngine
         return scan;
     }
 
-    private async Task<(bool Attempted, bool Connected)> TrySwitchWifiAsync(
-        MonitorPolicy policy,
-        string? currentSsid,
-        CancellationToken token,
-        HashSet<string>? portalAttempted = null,
-        DateTimeOffset? roundDeadline = null)
+    private void ResetBackupRetry()
     {
-        var scan = await ScanRecoveryWifiAsync(token);
+        _handledBackupSsids.Clear();
+        _pendingBackupSsids.Clear();
+        _lastBackupSwitchAt = null;
+    }
+
+    private bool CanSwitchNow()
+    {
+        var latest = _policyProvider();
+        return IsMonitoring && latest.EnableAutoSwitch && !latest.IsRecoverySuppressed(_time.GetLocalNow(), out _);
+    }
+
+    private sealed class SwitchAttempt
+    {
+        public string Stage { get; set; } = "连接请求";
+        public bool Rejected { get; set; }
+        public bool PortalReported { get; set; }
+        public string? Error { get; set; }
+        public string Probe { get; set; } = "未执行";
+    }
+
+    private static string Brief(string value, int limit = 120)
+    {
+        var line = value.ReplaceLineEndings(" ").Replace('|', '｜');
+        return line.Length <= limit ? line : line[..limit] + "…";
+    }
+
+    private async Task<(bool Attempted, bool Connected)> TrySwitchWifiAsync(
+        MonitorPolicy policy, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
+        DateTimeOffset roundDeadline, bool retry = false)
+    {
+        var started = _time.GetUtcNow();
+        var switchDeadline = started.Add(WifiSwitchBudget);
+        if (roundDeadline < switchDeadline) switchDeadline = roundDeadline;
+        TimeSpan Remaining() => switchDeadline - _time.GetUtcNow();
+        var budget = switchDeadline - started;
+        using var window = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (budget <= TimeSpan.Zero) window.Cancel();
+        else window.CancelAfter(budget);
         var profiles = _profilesProvider().ToArray();
-        var visible = scan.Networks.Where(network => network.IsConnectable).Select(network => network.Ssid).ToHashSet(StringComparer.Ordinal);
-        var ready = scan.Status == WifiScanStatus.Completed
-            ? RecoveryPlanner.OrderSwitchCandidates(profiles, currentSsid, visible)
-            : RecoveryPlanner.OrderSwitchCandidates(profiles, currentSsid)
-                .Where(profile => WasRecentlyVerified(profile.Ssid) && !IsSsidCoolingDown(profile.Ssid))
-                .Take(1).ToArray();
-        var deferPreviousFailures = ready.Any(profile => !_previousSwitchFailures.Contains(profile.Ssid) && !IsSsidCoolingDown(profile.Ssid));
-        var tried = 0;
+        var scanResult = "扫描未完成";
+        var visible = 0;
+        var fallback = 0;
+        var cooling = 0;
+        var deferred = 0;
+        var excluded = profiles.Length;
+        var validations = 0;
+        var requests = 0;
+        var limited = false;
+        var reason = "候选耗尽";
+        var connected = false;
         var failed = new HashSet<string>(StringComparer.Ordinal);
-        var reason = ready.Count == 0 ? "无合格候选" : "候选耗尽";
-        var scanResult = scan.Status switch
+        var details = new List<string>();
+        var pending = new Queue<WifiProfile>();
+        var signals = new Dictionary<string, int>(StringComparer.Ordinal);
+        void Detail(WifiProfile profile, string status)
         {
-            WifiScanStatus.Completed => "扫描完成",
-            WifiScanStatus.TimedOut => "扫描超时",
-            _ => "扫描失败"
-        };
-        var started = _time.GetTimestamp();
+            var signal = signals.TryGetValue(profile.Ssid, out var strength) ? $"{strength}%" : "未知";
+            details.Add($"{Brief(profile.Ssid, 32)}(优先级 {profile.Priority}，信号 {signal}) {status}");
+        }
+
         try
         {
+            window.Token.ThrowIfCancellationRequested();
+            var scan = await ScanRecoveryWifiAsync(window.Token);
+            scanResult = scan.Status switch
+            {
+                WifiScanStatus.Completed => "扫描完成",
+                WifiScanStatus.TimedOut => "扫描超时",
+                _ => "扫描失败"
+            };
+            var completed = scan.Status == WifiScanStatus.Completed;
+            if (completed)
+            {
+                foreach (var network in scan.Networks.Where(n => n.IsConnectable))
+                    signals[network.Ssid] = Math.Max(network.SignalPercent, signals.GetValueOrDefault(network.Ssid));
+            }
+            // 原网络可能已被上一候选替换，不能把它当作新出现的备用热点。
+            if (!string.IsNullOrWhiteSpace(currentSsid)) _handledBackupSsids.Add(currentSsid);
+            var candidates = RecoveryPlanner.OrderSwitchCandidates(profiles, currentSsid,
+                    completed ? signals.Keys.ToHashSet(StringComparer.Ordinal) : null)
+                .Where(p => _isExcluded?.Invoke(p.Ssid) != true)
+                .DistinctBy(p => p.Ssid, StringComparer.Ordinal);
+            // 复扫失败不能证明有新热点。续试时只允许上次可见且未试的近期成功项回退。
+            if (!completed)
+                candidates = candidates.Where(p => WasRecentlyVerified(p.Ssid) && !IsSsidCoolingDown(p.Ssid)
+                    && !_handledBackupSsids.Contains(p.Ssid) && (!retry || _pendingBackupSsids.Contains(p.Ssid))).Take(1);
+            var ready = candidates.ToArray();
+            if (completed) visible = ready.Length;
+            else fallback = ready.Length;
+            excluded -= ready.Length;
+            var defer = !retry && ready.Any(p => !_previousSwitchFailures.Contains(p.Ssid) && !IsSsidCoolingDown(p.Ssid));
             foreach (var profile in ready)
             {
-                token.ThrowIfCancellationRequested();
-                if (tried >= MaxWifiSwitchAttempts) { reason = "已达单轮尝试上限"; break; }
-                var remaining = WifiSwitchBudget - _time.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero) { reason = "切换预算耗尽"; break; }
-                if (IsSsidCoolingDown(profile.Ssid) || (deferPreviousFailures && _previousSwitchFailures.Contains(profile.Ssid)))
+                if (IsSsidCoolingDown(profile.Ssid))
                 {
-                    reason = "候选耗尽，含冷却或上一轮失败项";
+                    cooling++;
+                    if (details.Count < 4) Detail(profile, "冷却");
+                }
+                else if (_handledBackupSsids.Contains(profile.Ssid) || (defer && _previousSwitchFailures.Contains(profile.Ssid)))
+                {
+                    deferred++;
+                    if (details.Count < 4) Detail(profile, "上轮已处理");
+                }
+                else pending.Enqueue(profile);
+            }
+            if (completed)
+            {
+                _pendingBackupSsids.Clear();
+                _pendingBackupSsids.UnionWith(pending.Select(p => p.Ssid));
+            }
+            if (pending.Count == 0) reason = completed ? "无可尝试候选" : "无可用近期验证记录";
+
+            while (pending.TryPeek(out var profile))
+            {
+                window.Token.ThrowIfCancellationRequested();
+                if (Remaining() <= TimeSpan.Zero || requests >= MaxWifiSwitchRequests || validations >= MaxWifiSwitchAttempts)
+                {
+                    limited = true;
+                    reason = Remaining() <= TimeSpan.Zero ? "切换预算耗尽"
+                        : requests >= MaxWifiSwitchRequests ? "已达单轮请求上限" : "已达单轮验证上限";
+                    break;
+                }
+                var ssid = profile.Ssid;
+                if (!CanSwitchNow()) { reason = "监控或自动切换已暂停"; break; }
+                if (!_profilesProvider().Any(p => p.Ssid == ssid && p.IsRecoveryCandidate) || !AllowsAutomaticConnection(ssid))
+                {
+                    pending.Dequeue();
+                    if (details.Count < 4) Detail(profile, "配置已变更");
                     continue;
                 }
-                // 后台可能已热加载新设置，发出请求前再次核对恢复开关与凭据。
-                if (!_profilesProvider().Any(item => item.Ssid == profile.Ssid && item.IsRecoveryCandidate)) continue;
-                tried++;
+                Raise(EngineEventKind.RecoverySwitchWifi, ssid);
+                window.Token.ThrowIfCancellationRequested();
+                if (!CanSwitchNow()) { reason = "监控或自动切换已暂停"; break; }
+                var remaining = Remaining();
+                if (remaining <= TimeSpan.Zero) { limited = true; reason = "切换预算耗尽"; break; }
                 var timeout = remaining < WifiValidationTimeout ? remaining : WifiValidationTimeout;
-                Raise(EngineEventKind.RecoverySwitchWifi, profile.Ssid);
-                var connected = await TryRecoveryStepAsync(
-                    () => ConnectAndValidateAsync(policy, profile.Ssid, timeout, token, portalAttempted, roundDeadline), token);
-                RecordProfileResult(policy, profile.Ssid, connected);
-                ProfileRecoveryResult?.Invoke(this, new ProfileRecoveryResultEventArgs(profile.Ssid, connected));
+                var attempt = new SwitchAttempt();
+                var before = _time.GetUtcNow();
+                pending.Dequeue();
+                requests++;
+                _pendingBackupSsids.Remove(ssid);
+                _handledBackupSsids.Add(ssid);
+                try
+                {
+                    connected = await ConnectAndValidateAsync(policy, ssid, timeout, window.Token, portalAttempted,
+                        switchDeadline, attempt);
+                }
+                catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    attempt.Error = _wifi.LastConnectionFailure ?? "切换预算耗尽";
+                }
+                catch (OperationCanceledException)
+                {
+                    attempt.Error = _wifi.LastConnectionFailure ?? "取消或超时";
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    attempt.Error = ex.Message;
+                    Raise(EngineEventKind.CheckError, ex.Message);
+                }
+                finally
+                {
+                    var elapsed = _time.GetUtcNow() - before;
+                    if (!attempt.Rejected || elapsed >= FastRejectionLimit) validations++;
+                    var error = attempt.Error is null ? "" : $"，{Brief(attempt.Error)}";
+                    Detail(profile, $"{attempt.Stage}{(connected ? "成功" : "失败")}，{elapsed.TotalMilliseconds:F0} ms，公网 {attempt.Probe}{error}");
+                }
+                // 门户复测通过时认证流程已通知订阅者，避免重复累计成功。
+                if (!attempt.PortalReported)
+                {
+                    RecordProfileResult(policy, ssid, connected);
+                    ProfileRecoveryResult?.Invoke(this, new ProfileRecoveryResultEventArgs(ssid, connected));
+                }
                 if (connected)
                 {
                     reason = "已验证公网恢复";
                     _failureStreak = _failedRecoveryRounds = 0;
-                    Raise(EngineEventKind.RecoveryWifiConnected, profile.Ssid);
+                    ResetBackupRetry();
+                    _previousSwitchFailures.Clear();
+                    if (!attempt.PortalReported) Raise(EngineEventKind.RecoveryWifiConnected, ssid);
                     return (true, true);
                 }
-                failed.Add(profile.Ssid);
-                if (_time.GetElapsedTime(started) >= WifiSwitchBudget) { reason = "切换预算耗尽"; break; }
+                failed.Add(ssid);
+                token.ThrowIfCancellationRequested();
+                if (window.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
+                {
+                    limited = true;
+                    reason = "切换预算耗尽";
+                    break;
+                }
             }
-            return (tried > 0, false);
+        }
+        catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            limited = true;
+            reason = "切换预算耗尽";
         }
         catch (OperationCanceledException)
         {
@@ -114,10 +260,24 @@ public sealed partial class MonitoringEngine
         }
         finally
         {
-            _previousSwitchFailures.Clear();
-            if (reason != "已验证公网恢复") _previousSwitchFailures.UnionWith(failed);
-            Raise(EngineEventKind.RecoveryWifiSwitchSummary, scanResult, profiles.Length, ready.Count, profiles.Length - tried, tried, reason);
+            if (!connected)
+            {
+                _lastBackupSwitchAt = _time.GetLocalNow();
+                if (!retry) _previousSwitchFailures.Clear();
+                _previousSwitchFailures.UnionWith(failed);
+            }
+            var truncated = limited ? pending.Count : 0;
+            foreach (var profile in pending.Take(3)) Detail(profile, $"未试（{reason}）");
+            if (details.Count < visible + fallback) details.Add($"另 {visible + fallback - details.Count} 条");
+            var other = profiles.Length - excluded - cooling - deferred - requests - truncated;
+            var summary = new WifiSwitchSummary(retry, scanResult, profiles.Length, visible, fallback, requests,
+                cooling, deferred, excluded, truncated, other, reason, (long)(_time.GetUtcNow() - started).TotalMilliseconds,
+                Math.Max(0, (long)Remaining().TotalMilliseconds), string.Join("；", details));
+            // 保留历史六个位置参数，新增结构化摘要供日志与界面使用。
+            Raise(EngineEventKind.RecoveryWifiSwitchSummary, scanResult, profiles.Length, visible + fallback,
+                summary.Skipped, requests, reason, summary);
         }
+        return (requests > 0, false);
     }
 
     private bool WasRecentlyVerified(string ssid) => _recentVerifiedWifi.TryGetValue(ssid, out var verifiedAt)

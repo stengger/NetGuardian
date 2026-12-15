@@ -223,7 +223,7 @@ public sealed class UnattendedEngineTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task 恢复只尝试当前扫描确认的网络且最多三个(bool hasVisible)
+    public async Task 恢复只验证当前扫描确认的网络且最多三个(bool hasVisible)
     {
         var profiles = Enumerable.Range(1, 57).Select(i => new WifiProfile
         {
@@ -233,6 +233,8 @@ public sealed class UnattendedEngineTests
             Task.FromResult<IReadOnlyList<WifiNetwork>>(hasVisible
                 ? [.. new[] { 2, 4, 53, 54, 55, 56, 57 }.Select(i => new WifiNetwork($"WiFi-{i}", 80, "", "", true, i != 4))]
                 : []) };
+        // 让请求实际进入公网验证，快速拒绝另由请求上限测试覆盖。
+        wifi.ConnectSucceedsFor.UnionWith(profiles.Select(p => p.Ssid));
         using var engine = new MonitoringEngine(wifi,
             new ScriptedTester((ssid, _) => Task.FromResult(Report(ssid, NetworkState.InternetIssue))),
             new FakeCommandRunner(), Policy, () => profiles);

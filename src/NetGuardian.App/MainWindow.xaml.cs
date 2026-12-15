@@ -1015,7 +1015,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 Log(string.Format(_localizer.T("RecoverySwitchWifi"), args[0]), source: UiLogSource.Recovery);
                 break;
             case EngineEventKind.RecoveryWifiSwitchSummary:
-                EngineLog(string.Format(_localizer.T("RecoveryWifiSwitchSummary"), args[0], args[1], args[2], args[3], args[4], args[5]));
+                EngineLog(args.ElementAtOrDefault(6) is WifiSwitchSummary summary
+                    ? summary.Format(_localizer.T("RecoveryWifiSwitchDetails"), _localizer.T(summary.Retry ? "BackupRetry" : "BackupSwitch"))
+                    : string.Format(_localizer.T("RecoveryWifiSwitchSummary"), args[0], args[1], args[2], args[3], args[4], args[5]));
                 break;
             case EngineEventKind.RecoveryWifiConnected:
             {
