@@ -40,6 +40,7 @@ public sealed partial class MonitoringEngine : IDisposable
     private ITimer? _timer;
     private int _failureStreak;
     private DateTimeOffset? _lastRecoveryAttemptAt;
+    private DateTimeOffset? _lastAdapterEnableAttemptAt;
     private int _failedRecoveryRounds;
     private DateTimeOffset? _lastHighRiskAt;
     private bool _disposed;
@@ -86,7 +87,10 @@ public sealed partial class MonitoringEngine : IDisposable
     /// <summary>Polling interval while waiting for an SSID to appear.</summary>
     public TimeSpan SsidPollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Pause after enabling the Wi-Fi adapter before re-reading diagnostics.</summary>
+    /// <summary>自动启用尝试的独立冷却，不占用常规恢复轮次。</summary>
+    public TimeSpan AdapterEnableCooldown { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>等待设备状态稳定后复核启用结果。</summary>
     public TimeSpan AdapterEnableSettleDelay { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Pause after a high-risk action before probing connectivity again.</summary>
@@ -257,18 +261,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 if (report?.Ok != true)
                 {
                     var wifiDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(probeToken).WaitAsync(probeToken);
+                    wifiDiagnostics = await EnableWifiIfNeededAsync(wifiDiagnostics, probeToken);
                     adapterName = wifiDiagnostics.AdapterName;
-                    if (IsMonitoring && RecoveryPlanner.ShouldTryEnableWifi(policy, wifiDiagnostics))
-                    {
-                        Raise(EngineEventKind.TryingEnableWifiAdapter, adapterName ?? "Wi-Fi");
-                        probeToken.ThrowIfCancellationRequested();
-                        var enabled = await _wifi.TryEnableWifiAdapterAsync(adapterName, probeToken).WaitAsync(probeToken);
-                        Raise(enabled ? EngineEventKind.WifiAdapterEnabled : EngineEventKind.WifiAdapterEnableFailed);
-                        if (!enabled && _wifi.LastAdapterEnableFailure is { } failure)
-                            Raise(EngineEventKind.CheckError, failure);
-                        await DelayAsync(AdapterEnableSettleDelay, probeToken);
-                        wifiDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(probeToken).WaitAsync(probeToken);
-                    }
                     report = await CheckWifiAsync(policy, wifiDiagnostics, probeToken);
                 }
             }
@@ -845,9 +839,6 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(cancellationToken).WaitAsync(cancellationToken);
-        if (beforeConnection.Connected && !string.IsNullOrWhiteSpace(beforeConnection.AdapterName))
-            diagnostics = diagnostics with { AdapterName = beforeConnection.AdapterName };
-
         var retest = await ProbeAsync(policy, diagnostics, cancellationToken, beforeConnection);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -889,12 +880,80 @@ public sealed partial class MonitoringEngine : IDisposable
         return (true, false);
     }
 
+    private async Task<WifiAdapterDiagnostics> EnableWifiIfNeededAsync(WifiAdapterDiagnostics before, CancellationToken token)
+    {
+        var target = before.DeviceInstanceId ?? before.AdapterName;
+        if (!IsMonitoring || string.IsNullOrWhiteSpace(target)) return before;
+        bool Allowed()
+        {
+            var policy = _policyProvider();
+            return RecoveryPlanner.ShouldTryEnableWifi(policy, before) && !policy.IsRecoverySuppressed(_time.GetLocalNow(), out _);
+        }
+
+        if ((_lastAdapterEnableAttemptAt is { } last && _time.GetLocalNow() - last < AdapterEnableCooldown)
+            || !Allowed()) return before;
+        Raise(EngineEventKind.TryingEnableWifiAdapter, target);
+        token.ThrowIfCancellationRequested();
+        // 通知订阅方期间可能暂停恢复或撤销授权，跳过时不占用冷却。
+        if (!IsMonitoring || !Allowed()) return before;
+        _lastAdapterEnableAttemptAt = _time.GetLocalNow();
+        string? failure;
+        WifiAdapterDiagnostics after;
+        try
+        {
+            var accepted = await _wifi.TryEnableWifiAdapterAsync(target, token).WaitAsync(token);
+            failure = accepted ? null : _wifi.LastAdapterEnableFailure ?? "启用命令未成功。";
+            await DelayAsync(AdapterEnableSettleDelay, token);
+            after = await _wifi.GetAdapterDiagnosticsAsync(before.DeviceInstanceId, token).WaitAsync(token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Raise(EngineEventKind.WifiAdapterEnableFailed, target, $"启用或复核异常，{ex.Message}");
+            throw;
+        }
+        token.ThrowIfCancellationRequested();
+        var verification = VerifyAdapterEnable(before, after);
+        if (failure is null && verification is null)
+        {
+            Raise(EngineEventKind.WifiAdapterEnabled, target);
+        }
+        else
+        {
+            var reason = string.Join(" ", new[] { failure, verification }.OfType<string>());
+            Raise(EngineEventKind.WifiAdapterEnableFailed, target, reason);
+            Raise(EngineEventKind.CheckError, failure ?? verification);
+        }
+        return after;
+    }
+
+    private static string? VerifyAdapterEnable(WifiAdapterDiagnostics before, WifiAdapterDiagnostics after)
+    {
+        if (!after.AdapterPresent) return "复核未找到无线网卡。";
+        if (after.ProblemCode is > 0) return $"复核仍有 PnP 代码 {after.ProblemCode}。";
+        var sameTarget = before.DeviceInstanceId is { } instanceId
+            ? string.Equals(instanceId, after.DeviceInstanceId, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(before.AdapterName, after.AdapterName, StringComparison.OrdinalIgnoreCase);
+        if (!sameTarget)
+            return "复核的无线接口与启用目标不一致。";
+        if (after.AdapterEnabled == false) return "复核时接口管理状态仍为禁用。";
+        if (after.AdapterEnabled is null) return $"复核时接口管理状态未知。{after.Detail}";
+        if (after.HardwareRadioOn == false) return "复核时硬件无线电关闭。";
+        if (after.SoftwareRadioOn == false) return "复核时软件无线电仍关闭。";
+        if (before.SoftwareRadioOn == false && after.SoftwareRadioOn is null) return "复核时软件无线电状态未知。";
+        return null;
+    }
+
     private async Task<ConnectivityReport> CheckWifiAsync(MonitorPolicy policy, WifiAdapterDiagnostics diagnostics,
         CancellationToken token, WifiConnectionInfo? connection = null)
     {
         connection ??= await _wifi.GetConnectionInfoAsync(token).WaitAsync(token);
-        if (connection.Connected && !string.IsNullOrWhiteSpace(connection.AdapterName))
-            diagnostics = diagnostics with { AdapterName = connection.AdapterName };
+        if (connection.ReadSucceeded && connection.Connected && !string.IsNullOrWhiteSpace(connection.AdapterName)
+            && !string.Equals(connection.AdapterName, diagnostics.AdapterName, StringComparison.OrdinalIgnoreCase))
+        {
+            // 两次读取间活动接口可能变化，不能把原接口的故障码或无线电状态套到新接口。
+            diagnostics = new(connection.AdapterName, true, true, null, null, "已连接",
+                "活动接口已变化，原接口的无线电及设备状态不适用。", AdapterEnabled: true);
+        }
         var ssid = connection.ReadSucceeded && connection.Connected ? connection.Ssid : null;
         return await _tester.RunFullCheckAsync(policy, ssid, diagnostics, token).WaitAsync(token);
     }

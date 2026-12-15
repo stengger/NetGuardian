@@ -57,20 +57,32 @@ public sealed class ConnectivityTester
         cancellationToken.ThrowIfCancellationRequested();
         var probes = new List<ConnectivityProbe>();
         var started = DateTimeOffset.Now;
-        if (wifiDiagnostics?.ProblemCode is > 0)
-        {
-            probes.Add(new ConnectivityProbe("无线设备状态", false, null, wifiDiagnostics.Detail));
-            return Report(NetworkState.AdapterFault, currentSsid, null, null, probes, wifiDiagnostics.Detail);
-        }
-        var wifi = _environment.Capture(wifiDiagnostics?.AdapterName);
+        var wifi = wifiDiagnostics?.ProblemCode is > 0
+            ? new NetworkSnapshot(wifiDiagnostics.AdapterName, wifiDiagnostics.AdapterPresent, false, null, null)
+            : _environment.Capture(wifiDiagnostics?.AdapterName);
         var adapterName = wifiDiagnostics?.AdapterName ?? wifi.AdapterName;
         var adapterPresent = wifiDiagnostics?.AdapterPresent ?? wifi.AdapterPresent;
+        var wifiUp = wifiDiagnostics?.AdapterUp ?? wifi.AdapterUp;
+        var enabled = wifiDiagnostics?.ProblemCode == 22 ? false : wifiDiagnostics?.AdapterEnabled;
+        static string Radio(bool? on) => on switch { true => "开启", false => "关闭", null => "未知" };
+        var management = enabled switch { true => "已启用", false => "已禁用", null => "未知" };
+        var status = $"管理状态：{management}，链路：{(wifiUp ? "已连接" : "未连接")}，"
+            + $"硬件无线电：{Radio(wifiDiagnostics?.HardwareRadioOn)}，软件无线电：{Radio(wifiDiagnostics?.SoftwareRadioOn)}";
+        if (!string.IsNullOrWhiteSpace(wifiDiagnostics?.State)) status += $"，接口状态：{wifiDiagnostics.State}";
+        if (!string.IsNullOrWhiteSpace(wifiDiagnostics?.Detail)) status += $"。{wifiDiagnostics.Detail}";
 
         probes.Add(new ConnectivityProbe("Wi-Fi adapter", adapterPresent, null, adapterName ?? "No Wi-Fi adapter detected"));
-        if (!adapterPresent)
+        probes.Add(new ConnectivityProbe("Wi-Fi status", wifiUp && enabled != false, null, status));
+        if (wifiDiagnostics?.ProblemCode is > 0)
         {
-            return Report(NetworkState.WifiDisabled, currentSsid, null, null, probes, "No Wi-Fi adapter detected.");
+            probes.Add(new ConnectivityProbe("无线设备状态", false, null, $"PnP 代码 {wifiDiagnostics.ProblemCode}，{wifiDiagnostics.Detail}"));
+            if (wifiDiagnostics.ProblemCode != 22)
+                return Report(NetworkState.AdapterFault, currentSsid, null, null, probes, wifiDiagnostics.Detail);
         }
+        if (enabled == false)
+            return Report(NetworkState.WifiDisabled, currentSsid, null, null, probes, "Wi-Fi adapter is disabled.");
+        if (!adapterPresent)
+            return Report(NetworkState.Disconnected, currentSsid, null, null, probes, "No Wi-Fi adapter detected.");
 
         if (wifiDiagnostics?.HardwareRadioOn == false)
         {
@@ -82,13 +94,6 @@ public sealed class ConnectivityTester
         {
             probes.Add(new ConnectivityProbe("Wi-Fi software radio", false, null, "Off"));
             return Report(NetworkState.WifiDisabled, currentSsid, null, null, probes, "Wi-Fi software radio is off.");
-        }
-
-        var wifiUp = wifiDiagnostics?.AdapterUp ?? wifi.AdapterUp;
-        probes.Add(new ConnectivityProbe("Wi-Fi status", wifiUp, null, wifiDiagnostics?.State ?? (wifi.AdapterUp ? "启用" : "禁用")));
-        if (!wifiUp)
-        {
-            return Report(NetworkState.WifiDisabled, currentSsid, null, null, probes, "Wi-Fi adapter is disabled.");
         }
 
         probes.Add(new ConnectivityProbe("Wi-Fi connection", !string.IsNullOrWhiteSpace(currentSsid), null, currentSsid ?? "Wi-Fi is not connected"));

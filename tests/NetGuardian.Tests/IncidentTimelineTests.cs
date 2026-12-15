@@ -174,6 +174,23 @@ public sealed class IncidentTimelineTests : IDisposable
         Assert.Empty(new IncidentHistoryReader([_directory]).Read());
     }
 
+    [Fact]
+    public async Task 复核失败的事件持久化目标和具体原因()
+    {
+        _policy.EnableWifiAdapterAutoEnable = true;
+        _policy.ConsecutiveFailuresBeforeRecovery = 3;
+        _wifi.Diagnostics = new("WLAN", true, false, true, false, "disconnected", "", AdapterEnabled: true);
+        using var engine = Engine("后台");
+        engine.AdapterEnableSettleDelay = TimeSpan.Zero;
+        await engine.CheckNowAsync();
+        var steps = File.ReadLines(Assert.Single(Directory.GetFiles(_directory, "events-*.jsonl")))
+            .Select(line => System.Text.Json.JsonSerializer.Deserialize<JournalRecord>(line)?.Incident)
+            .OfType<IncidentStep>();
+        var result = Assert.Single(steps, step => step.Kind == IncidentStepKind.ActionResult);
+        Assert.Equal("WLAN", result.Target);
+        Assert.Contains("软件无线电仍关闭", result.Detail);
+    }
+
     private sealed class Clock : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 11, 22, 1, 0, 0, TimeSpan.Zero);

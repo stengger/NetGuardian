@@ -71,19 +71,24 @@ public class RecoveryPlannerTests
     }
 
     [Theory]
-    [InlineData(true, true, true, true, false)]   // adapter up, all radios on -> no
-    [InlineData(false, true, true, true, true)]   // adapter down -> yes
-    [InlineData(true, false, true, true, false)]  // policy disabled -> no
-    [InlineData(false, true, false, true, false)] // hardware radio off -> no
-    [InlineData(true, true, true, false, true)]   // software radio off -> yes
+    [InlineData(true, true, true, true, true, false)]
+    [InlineData(false, false, true, true, true, true)]
+    [InlineData(true, true, false, true, true, false)]
+    [InlineData(false, false, false, true, true, false)]
+    [InlineData(false, false, true, false, true, false)]
+    [InlineData(true, true, true, true, false, true)]
+    [InlineData(true, false, true, true, false, true)]
+    [InlineData(true, false, true, true, true, false)]
+    [InlineData(null, false, true, true, false, false)]
+    [InlineData(null, false, true, true, true, false)]
     public void ShouldTryEnableWifi_FollowsPolicyAndRadioState(
-        bool adapterUp, bool policyEnabled, bool hardwareOn, bool softwareOn, bool expected)
+        bool? enabled, bool adapterUp, bool policyEnabled, bool hardwareOn, bool softwareOn, bool expected)
     {
         var policy = new MonitorPolicy { EnableWifiAdapterAutoEnable = policyEnabled };
         var diagnostics = new WifiAdapterDiagnostics(
             "Wi-Fi", AdapterPresent: true, AdapterUp: adapterUp,
             HardwareRadioOn: hardwareOn, SoftwareRadioOn: softwareOn,
-            State: "connected", Detail: "");
+            State: adapterUp ? "connected" : "disconnected", Detail: "", AdapterEnabled: enabled);
 
         Assert.Equal(expected, RecoveryPlanner.ShouldTryEnableWifi(policy, diagnostics));
     }
@@ -322,12 +327,14 @@ internal sealed class FakeConnectivityTester : IConnectivityTester
 {
     public NetworkState NextState { get; set; } = NetworkState.Healthy;
     public bool ThrowOnCheck { get; set; }
+    public WifiAdapterDiagnostics? LastDiagnostics { get; private set; }
     public HashSet<string> HealthySsids { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<ConnectivityReport> RunFullCheckAsync(
         MonitorPolicy policy, string? currentSsid, WifiAdapterDiagnostics? wifiDiagnostics = null,
         CancellationToken cancellationToken = default)
     {
+        LastDiagnostics = wifiDiagnostics;
         if (ThrowOnCheck)
         {
             throw new InvalidOperationException("probe failure");
@@ -364,8 +371,17 @@ internal sealed class FakeWifiClient : IWifiClient
     public List<string> ConnectAttempts { get; } = [];
     public Func<CancellationToken, Task<IReadOnlyList<WifiNetwork>>>? ScanHandler { get; set; }
     public Func<string?>? ReadCurrentSsid { get; set; }
+    public string? ConnectedAdapterName { get; set; }
+
+    public async Task<WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default)
+    {
+        var ssid = await GetCurrentSsidAsync(cancellationToken);
+        return new(true, !string.IsNullOrWhiteSpace(ssid), ssid, ConnectedAdapterName);
+    }
+
     public Func<string, CancellationToken, Task<bool>>? ConnectHandler { get; set; }
     public WifiAdapterDiagnostics? Diagnostics { get; set; }
+    public Func<WifiAdapterDiagnostics>? ReadDiagnostics { get; set; }
     public List<string?> AdapterEnableAttempts { get; } = [];
     public bool AdapterEnableSucceeds { get; set; } = true;
     public string? LastAdapterEnableFailure { get; set; }
@@ -380,10 +396,10 @@ internal sealed class FakeWifiClient : IWifiClient
         => Task.FromResult(ReadCurrentSsid is null ? CurrentSsid : ReadCurrentSsid());
 
     public Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default)
-        => Task.FromResult(Diagnostics ?? new WifiAdapterDiagnostics(
+        => Task.FromResult(ReadDiagnostics?.Invoke() ?? Diagnostics ?? new WifiAdapterDiagnostics(
             "Wi-Fi", AdapterPresent: true, AdapterUp: true,
             HardwareRadioOn: true, SoftwareRadioOn: true,
-            State: "connected", Detail: ""));
+            State: "connected", Detail: "", AdapterEnabled: true));
 
     public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<string>>([]);

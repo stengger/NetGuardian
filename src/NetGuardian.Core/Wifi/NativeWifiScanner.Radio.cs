@@ -7,6 +7,7 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
 {
     private const uint WlanOpcodeRadioState = 4;
     private const uint RadioOn = 1;
+    private const uint RadioOff = 2;
     public string? LastRadioFailure { get; private set; }
 
     public bool TryEnableSoftwareRadio(string adapterName, CancellationToken cancellationToken = default)
@@ -88,6 +89,8 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
         if (states.Count == 0) return "WLAN 未返回可用的无线电。";
         if (states.Any(state => state.HardwareState != RadioOn))
             return "Wi-Fi 硬件无线电关闭或状态未知，未尝试修改软件无线电。";
+        if (states.Any(state => state.SoftwareState is not (RadioOn or RadioOff)))
+            return "Wi-Fi 软件无线电状态未知，未修改无线电。";
         foreach (var state in states)
         {
             cancellationToken.ThrowIfCancellationRequested();

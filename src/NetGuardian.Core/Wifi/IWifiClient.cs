@@ -16,6 +16,9 @@ public interface IWifiClient
         return new(true, !string.IsNullOrWhiteSpace(ssid), ssid);
     }
     Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default);
+    /// <summary>启用 PnP 设备后的复核需要核对重新出现的接口所属实例。</summary>
+    Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(string? expectedInstanceId, CancellationToken cancellationToken) =>
+        GetAdapterDiagnosticsAsync(cancellationToken);
     Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default);
     Task<SavedWifiProfileInventory> GetSavedProfilesAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new SavedWifiProfileInventory(false, [], "当前无线客户端不支持读取已保存网络。"));

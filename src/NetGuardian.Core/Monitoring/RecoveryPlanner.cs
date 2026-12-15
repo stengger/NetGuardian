@@ -119,7 +119,7 @@ public static class RecoveryPlanner
         return currentProfile is null || currentProfile.Priority > primary.Priority ? primary : null;
     }
 
-    /// <summary>Whether the Wi-Fi adapter should be auto-enabled before probing.</summary>
+    /// <summary>只有明确的管理禁用或软件无线电关闭才允许自动启用。</summary>
     public static bool ShouldTryEnableWifi(MonitorPolicy policy, WifiAdapterDiagnostics diagnostics)
     {
         // 代码22表示设备被禁用；代码10等启动故障交由分级设备恢复处理。
@@ -134,7 +134,8 @@ public static class RecoveryPlanner
             return false;
         }
 
-        return !diagnostics.AdapterUp || diagnostics.SoftwareRadioOn == false;
+        return diagnostics.ProblemCode == 22 || diagnostics.AdapterEnabled == false
+            || (diagnostics.AdapterEnabled == true && diagnostics.SoftwareRadioOn == false);
     }
 
     /// <summary>

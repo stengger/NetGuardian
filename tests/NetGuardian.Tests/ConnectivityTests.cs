@@ -272,6 +272,39 @@ public sealed class ConnectivityTests
         }
     }
 
+    [Theory]
+    [InlineData(true, true, true, null, NetworkState.WifiDisconnected)]
+    [InlineData(null, null, null, null, NetworkState.WifiDisconnected)]
+    [InlineData(false, true, true, null, NetworkState.WifiDisabled)]
+    [InlineData(true, true, false, null, NetworkState.WifiDisabled)]
+    [InlineData(true, false, true, null, NetworkState.WifiDisabled)]
+    [InlineData(null, null, null, 22, NetworkState.WifiDisabled)]
+    [InlineData(false, null, null, 10, NetworkState.AdapterFault)]
+    public async Task 未连接时保留接口和无线电证据并区分禁用与故障(bool? enabled, bool? hardware, bool? software,
+        int? code, NetworkState expected)
+    {
+        var diagnostics = new WifiAdapterDiagnostics("WLAN", true, false, hardware, software, null, "诊断详情",
+            ProblemCode: code, AdapterEnabled: enabled);
+        var report = await Create(new FakeProbes()).RunFullCheckAsync(null, diagnostics);
+        Assert.Equal(expected, report.State);
+        var detail = Assert.Single(report.Probes, p => p.Name == "Wi-Fi status").Detail;
+        Assert.Contains("管理状态：" + (code == 22 || enabled == false ? "已禁用" : enabled == true ? "已启用" : "未知"), detail);
+        Assert.Contains("链路：未连接", detail);
+        Assert.Contains("硬件无线电：" + (hardware is null ? "未知" : hardware.Value ? "开启" : "关闭"), detail);
+        Assert.Contains("软件无线电：" + (software is null ? "未知" : software.Value ? "开启" : "关闭"), detail);
+        Assert.Contains("诊断详情", detail);
+        if (code.HasValue) Assert.Contains(report.Probes, p => p.Detail.Contains($"PnP 代码 {code}"));
+    }
+
+    [Fact]
+    public async Task 断开的链路不能证明管理禁用()
+    {
+        var tester = new ConnectivityTester(new MonitorPolicy(),
+            new FixedEnvironment(new("WLAN", true, false, null, null)), new FakeProbes());
+        var report = await tester.RunFullCheckAsync(null);
+        Assert.Equal(NetworkState.WifiDisconnected, report.State);
+    }
+
     [Fact]
     public async Task 驱动故障导致接口消失时仍报告设备异常()
     {

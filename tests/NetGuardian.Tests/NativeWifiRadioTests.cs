@@ -37,6 +37,14 @@ public sealed class NativeWifiRadioTests
     }
 
     [Fact]
+    public void 任一软件无线电状态未知时不写入任何PHY()
+    {
+        var failure = NativeWifiScanner.EnableSoftwareRadios([State(0, 2, 1), State(1, 0, 1)],
+            _ => throw new InvalidOperationException("不应写入"), CancellationToken.None);
+        Assert.Contains("软件无线电状态未知", failure);
+    }
+
+    [Fact]
     public void 已经开启的无线电不执行写操作()
     {
         Assert.Null(NativeWifiScanner.EnableSoftwareRadios([State(0, 1, 1)],

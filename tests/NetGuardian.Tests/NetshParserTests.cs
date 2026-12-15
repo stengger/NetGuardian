@@ -81,6 +81,55 @@ public class NetshParserTests
         }
     };
 
+    [Fact]
+    public void 查询失败时忽略残留的禁用或无线电信息()
+    {
+        var result = NetshWifiClient.ReadDiagnostics((5, "Name : WLAN\nState : disabled\nRadio status : Hardware Off"));
+        Assert.Null(result.AdapterEnabled);
+        Assert.Null(result.HardwareRadioOn);
+        Assert.Contains("退出码 5", result.Detail);
+    }
+
+    [Theory]
+    [InlineData("disconnected")]
+    [InlineData("已断开连接")]
+    [InlineData("associating")]
+    [InlineData("authenticating")]
+    [InlineData("discovering")]
+    [InlineData("正在关联")]
+    public void 活跃但未连接的接口保持管理启用(string state)
+    {
+        var result = NetshWifiClient.ParseInterfaceDiagnostics($"Name : WLAN\nState : {state}");
+        Assert.True(result.AdapterEnabled);
+        Assert.False(result.AdapterUp);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("拒绝访问")]
+    [InlineData("Name : WLAN\nState : unknown")]
+    [InlineData("State : disabled")]
+    public void 无法识别的接口信息保留原因且不判禁用(string output)
+    {
+        var result = NetshWifiClient.ParseInterfaceDiagnostics(output);
+        Assert.Null(result.AdapterEnabled);
+        Assert.Contains("未知", result.Detail);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 多接口只采用已连接网卡自己的字段(bool connectedFirst)
+    {
+        const string connected = "名称 : 主网卡\n状态 : 已连接\nSSID : Software Off\n无线电状态 : 硬件 打开\n";
+        const string other = "Name : WLAN\nState : disconnected\nRadio status : Hardware Off\n Software Off\n";
+        var result = NetshWifiClient.ParseInterfaceDiagnostics(connectedFirst ? connected + other : other + connected);
+        Assert.Equal("主网卡", result.AdapterName);
+        Assert.True(result.AdapterUp);
+        Assert.True(result.HardwareRadioOn);
+        Assert.Null(result.SoftwareRadioOn);
+    }
+
     [Theory]
     [MemberData(nameof(InterfaceDiagnosticsCases))]
     public void ParseInterfaceDiagnostics_HandlesEnglishAndChinese(
@@ -89,6 +138,7 @@ public class NetshParserTests
         var diagnostics = NetshWifiClient.ParseInterfaceDiagnostics(output);
         Assert.Equal(adapterName, diagnostics.AdapterName);
         Assert.True(diagnostics.AdapterPresent);
+        Assert.True(diagnostics.AdapterEnabled);
         Assert.Equal(adapterUp, diagnostics.AdapterUp);
         Assert.Equal(hardwareRadioOn, diagnostics.HardwareRadioOn);
         Assert.Equal(softwareRadioOn, diagnostics.SoftwareRadioOn);

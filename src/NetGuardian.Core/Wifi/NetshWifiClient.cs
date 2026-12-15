@@ -63,21 +63,35 @@ public sealed partial class NetshWifiClient : IWifiClient
         return info with { Ipv4 = ipv4 };
     }
 
-    public static WifiConnectionInfo ParseConnectionInfo(string output)
+    private static IEnumerable<Dictionary<string, string>> ParseInterfaces(string output)
     {
-        var interfaces = new List<Dictionary<string, string>>();
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? radioKey = null;
         foreach (var line in SplitLines(output))
         {
             var parts = line.TrimStart().Split(':', 2);
-            if (parts.Length != 2) continue;
+            if (parts.Length != 2)
+            {
+                // 无线电状态的第二行没有字段名，仅接收紧随该字段的续行。
+                if (radioKey is not null) fields[radioKey] += "\n" + line.Trim();
+                radioKey = null;
+                continue;
+            }
             var key = parts[0].Trim();
             if ((key.Equals("Name", StringComparison.OrdinalIgnoreCase) || key == "名称") && fields.Count > 0)
-            { interfaces.Add(fields); fields = new(StringComparer.OrdinalIgnoreCase); }
+            {
+                yield return fields;
+                fields = new(StringComparer.OrdinalIgnoreCase);
+            }
             fields[key] = ReadNameValue(parts[1]);
+            radioKey = key.Equals("Radio status", StringComparison.OrdinalIgnoreCase) || key == "无线电状态" ? key : null;
         }
-        interfaces.Add(fields);
-        var connections = interfaces.Select(values =>
+        yield return fields;
+    }
+
+    public static WifiConnectionInfo ParseConnectionInfo(string output)
+    {
+        var connections = ParseInterfaces(output).Select(values =>
         {
             string? ReadRaw(params string[] keys)
             {
@@ -128,24 +142,24 @@ public sealed partial class NetshWifiClient : IWifiClient
 
     public async Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default)
     {
-        var adapter = GetPrimaryWifiInterface();
         var result = await RunNetshAsync(["wlan", "show", "interfaces"], cancellationToken);
-        var parsed = ParseInterfaceDiagnostics(result.Output);
-        var adapterName = parsed.AdapterName ?? adapter?.Name;
-        var adapterPresent = adapter is not null || !string.IsNullOrWhiteSpace(parsed.AdapterName);
-        var adapterUp = adapter?.OperationalStatus == OperationalStatus.Up
-            || parsed.State?.Equals("connected", StringComparison.OrdinalIgnoreCase) == true
-            || parsed.State?.Equals("已连接", StringComparison.OrdinalIgnoreCase) == true;
+        cancellationToken.ThrowIfCancellationRequested();
+        var parsed = ReadDiagnostics(result);
+        if (parsed.AdapterPresent) return parsed;
 
-        return new WifiAdapterDiagnostics(
-            adapterName,
-            adapterPresent,
-            adapterUp,
-            parsed.HardwareRadioOn,
-            parsed.SoftwareRadioOn,
-            parsed.State,
-            result.ExitCode == 0 ? "" : "Wi-Fi diagnostics require administrator permission.");
+        // 接口运行状态只描述链路，不能据此断言管理状态或借用其他接口的开关。
+        var adapter = GetPrimaryWifiInterface();
+        return adapter is null ? parsed : parsed with
+        {
+            AdapterName = adapter.Name,
+            AdapterPresent = true,
+            AdapterUp = adapter.OperationalStatus == OperationalStatus.Up
+        };
     }
+
+    internal static WifiAdapterDiagnostics ReadDiagnostics((int ExitCode, string Output) result, string? target = null) =>
+        result.ExitCode == 0 ? ParseInterfaceDiagnostics(result.Output, target)
+            : new(null, false, false, null, null, null, $"netsh 查询无线接口失败（退出码 {result.ExitCode}），管理状态未知。");
 
     public async Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default)
     {
@@ -219,28 +233,34 @@ public sealed partial class NetshWifiClient : IWifiClient
             if (!enabled.Ok) LastAdapterEnableFailure = $"PnP 设备启用失败（退出码 {enabled.ExitCode}）：{enabled.Output}";
             return enabled.Ok;
         }
-        var name = string.IsNullOrWhiteSpace(adapterName) ? GetPrimaryWifiInterface()?.Name : adapterName.Trim();
-        if (string.IsNullOrWhiteSpace(name))
+        var target = string.IsNullOrWhiteSpace(adapterName) ? null : adapterName.Trim();
+        var query = await RunNetshAsync(["wlan", "show", "interfaces"], cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var diagnostics = ReadDiagnostics(query, target);
+        if (diagnostics.AdapterEnabled is null || diagnostics.AdapterName is not { } name)
         {
-            LastAdapterEnableFailure = "未找到可启用的 Wi-Fi 接口。";
+            LastAdapterEnableFailure = diagnostics.Detail;
             return false;
         }
-
-        var result = await RunNetshAsync(["interface", "set", "interface", $"name={name}", "admin=enabled"], cancellationToken);
-        if (result.ExitCode == 0)
+        if (diagnostics.HardwareRadioOn == false)
         {
-            await RunNetshAsync(["wlan", "set", "autoconfig", "enabled=yes", $"interface={name}"], cancellationToken);
+            LastAdapterEnableFailure = "硬件无线电已关闭，未修改无线接口。";
+            return false;
         }
-
-        // 管理状态已启用不等于软件无线电已打开；接口命令失败也必须尝试原生无线电恢复。
-        cancellationToken.ThrowIfCancellationRequested();
-        var radioEnabled = _radio.TryEnableSoftwareRadio(name, cancellationToken);
-        if (!radioEnabled)
+        if (diagnostics.AdapterEnabled == false)
         {
-            var interfaceFailure = result.ExitCode == 0 ? "" : $"接口启用失败（退出码 {result.ExitCode}）：{result.Output}；";
-            LastAdapterEnableFailure = interfaceFailure + (_radio.LastRadioFailure ?? "软件无线电启用失败。");
+            var result = await RunNetshAsync(["interface", "set", "interface", $"name={name}", "admin=enabled"], cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result.ExitCode != 0)
+            {
+                LastAdapterEnableFailure = $"接口启用失败（退出码 {result.ExitCode}）：{result.Output}";
+                return false;
+            }
         }
-        return radioEnabled;
+        if (diagnostics.SoftwareRadioOn != false) return true;
+        if (_radio.TryEnableSoftwareRadio(name, cancellationToken)) return true;
+        LastAdapterEnableFailure = _radio.LastRadioFailure ?? "软件无线电启用失败。";
+        return false;
     }
 
     public async Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default)
@@ -331,51 +351,51 @@ public sealed partial class NetshWifiClient : IWifiClient
         return null;
     }
 
-    public static WifiAdapterDiagnostics ParseInterfaceDiagnostics(string output)
+    public static WifiAdapterDiagnostics ParseInterfaceDiagnostics(string output) =>
+        ParseInterfaceDiagnostics(output, null);
+
+    private static WifiAdapterDiagnostics ParseInterfaceDiagnostics(string output, string? target)
     {
-        string? adapterName = null;
-        string? state = null;
-        bool? hardwareRadioOn = null;
-        bool? softwareRadioOn = null;
-
-        foreach (var rawLine in SplitLines(output))
+        WifiAdapterDiagnostics? best = null;
+        foreach (var fields in ParseInterfaces(output))
         {
-            var line = rawLine.Trim();
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
+            string? Read(string english, string chinese) =>
+                (fields.GetValueOrDefault(english) ?? fields.GetValueOrDefault(chinese))?.Trim();
 
-            if (line.Contains(':'))
-            {
-                var parts = line.Split(':', 2);
-                var key = parts[0].Trim();
-                var value = parts[1].Trim();
-                if (key.Equals("Name", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("名称", StringComparison.OrdinalIgnoreCase))
-                {
-                    adapterName = string.IsNullOrWhiteSpace(value) ? null : value;
-                }
-                else if (key.Equals("State", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("状态", StringComparison.OrdinalIgnoreCase))
-                {
-                    state = string.IsNullOrWhiteSpace(value) ? null : value;
-                }
-            }
+            var name = Read("Name", "名称");
+            if (string.IsNullOrWhiteSpace(name) || (target is not null &&
+                !name.Equals(target, StringComparison.OrdinalIgnoreCase))) continue;
 
-            hardwareRadioOn ??= ParseRadioFlag(line, "Hardware", "硬件");
-            softwareRadioOn ??= ParseRadioFlag(line, "Software", "软件");
+            var state = Read("State", "状态");
+            var normalized = state?.ToLowerInvariant();
+            var connected = normalized is "connected" or "已连接";
+            bool? enabled = normalized switch
+            {
+                "connected" or "已连接" or "disconnected" or "已断开连接" or "已断开"
+                    or "associating" or "authenticating" or "discovering" or "disconnecting"
+                    or "正在关联" or "正在进行身份验证" or "正在身份验证" or "正在发现" or "正在断开连接" => true,
+                "disabled" or "已禁用" or "禁用" => false,
+                _ => null
+            };
+            var radio = Read("Radio status", "无线电状态") ?? "";
+            var current = new WifiAdapterDiagnostics(name, true, connected,
+                ParseRadioFlag(radio, "Hardware", "硬件"), ParseRadioFlag(radio, "Software", "软件"),
+                state, enabled is null ? "无法解析无线接口状态，管理状态未知。" : "", AdapterEnabled: enabled);
+
+            // 优先已连接，其次选已启用且无需打开无线电的接口，字段始终取自同一段。
+            if (connected) return current;
+            if (best is null || Priority(current) > Priority(best)) best = current;
         }
 
-        return new WifiAdapterDiagnostics(
-            adapterName,
-            !string.IsNullOrWhiteSpace(adapterName),
-            state?.Equals("connected", StringComparison.OrdinalIgnoreCase) == true
-                || state?.Equals("已连接", StringComparison.OrdinalIgnoreCase) == true,
-            hardwareRadioOn,
-            softwareRadioOn,
-            state,
-            "");
+        return best ?? new(null, false, false, null, null, null, "未能识别目标无线接口，管理状态未知。");
+
+        static int Priority(WifiAdapterDiagnostics value) => value.AdapterEnabled switch
+        {
+            true when value.HardwareRadioOn != false && value.SoftwareRadioOn != false => 3,
+            true => 2,
+            false => 1,
+            null => 0
+        };
     }
 
     public static IReadOnlyList<WifiNetwork> ParseScanOutput(string output)
@@ -541,28 +561,9 @@ public sealed partial class NetshWifiClient : IWifiClient
 
     private static bool? ParseRadioFlag(string line, string englishKey, string chineseKey)
     {
-        if (!line.Contains(englishKey, StringComparison.OrdinalIgnoreCase)
-            && !line.Contains(chineseKey, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (line.Contains("On", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("打开", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("开启", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("启用", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (line.Contains("Off", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("关闭", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("禁用", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return null;
+        var match = Regex.Match(line, $@"(?:{englishKey}|{chineseKey})[ \t]*(on|off|打开|开启|启用|关闭|禁用)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return match.Success ? match.Groups[1].Value.ToLowerInvariant() is "on" or "打开" or "开启" or "启用" : null;
     }
 
     private static NetworkInterface? GetPrimaryWifiInterface()
@@ -647,6 +648,7 @@ public sealed partial class NetshWifiClient : IWifiClient
     }
 }
 
+/// <summary>AdapterUp 只表示链路已连接，AdapterEnabled 表示管理启用状态，未知时为 null。</summary>
 public sealed record WifiAdapterDiagnostics(
     string? AdapterName,
     bool AdapterPresent,
@@ -656,4 +658,5 @@ public sealed record WifiAdapterDiagnostics(
     string? State,
     string Detail,
     string? DeviceInstanceId = null,
-    int? ProblemCode = null);
+    int? ProblemCode = null,
+    bool? AdapterEnabled = null);

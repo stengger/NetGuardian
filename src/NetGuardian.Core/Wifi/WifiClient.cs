@@ -53,17 +53,29 @@ public sealed class WifiClient : IWifiClient
     public async Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default)
     {
         var result = await _netsh.GetAdapterDiagnosticsAsync(cancellationToken);
-        if (result.AdapterPresent && result.AdapterUp) return result;
-        var fault = await _deviceInspector.FindFaultAsync(cancellationToken);
+        if (result.AdapterPresent && result.AdapterEnabled != false) return result;
+        var fault = await _deviceInspector.FindFaultAsync(cancellationToken, result.AdapterName);
         return fault is null ? result : result with
         {
             // PnP仍报告物理设备存在；禁用后没有WLAN接口不等于设备消失。
             AdapterPresent = true,
             AdapterName = fault.InstanceId,
+            AdapterEnabled = fault.ProblemCode == 22 ? false : null,
+            AdapterUp = false,
+            State = fault.ProblemCode == 22 ? "已禁用" : "设备异常",
             DeviceInstanceId = fault.InstanceId,
             ProblemCode = fault.ProblemCode,
-            Detail = $"无线设备启动异常，设备管理器代码 {fault.ProblemCode}：{fault.Name}"
+            Detail = $"无线设备管理器代码 {fault.ProblemCode}：{fault.Name}"
         };
+    }
+
+    public async Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(string? expectedInstanceId, CancellationToken cancellationToken)
+    {
+        var current = await GetAdapterDiagnosticsAsync(cancellationToken);
+        if (expectedInstanceId is null || current.DeviceInstanceId is not null || current.AdapterEnabled != true
+            || string.IsNullOrWhiteSpace(current.AdapterName)) return current;
+        var instance = await _deviceInspector.FindInstanceAsync(current.AdapterName, cancellationToken);
+        return current with { DeviceInstanceId = instance };
     }
 
     public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default)
