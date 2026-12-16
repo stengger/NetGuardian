@@ -13,7 +13,7 @@ public static class ManualControlRequestStore
     {
         try
         {
-            var request = JsonSerializer.Deserialize<ManualControlRequest>(File.ReadAllText(PathFor(directory)));
+            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
             return request is not null && request.Id != Guid.Empty && request.ExpiresAt > now
                 && request.ExpiresAt <= now.AddMinutes(1) ? request : null;
         }
@@ -23,17 +23,26 @@ public static class ManualControlRequestStore
     public static void Write(string directory, ManualControlRequest request)
     {
         var path = PathFor(directory);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(request));
-        File.Move(temporary, path, true);
+        try
+        {
+            using var lease = AtomicStateFile.Acquire(path);
+            AtomicStateFile.Write(path, JsonSerializer.Serialize(request));
+        }
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+        {
+            throw AtomicStateFile.WriteError(path, ex);
+        }
     }
 
     public static void Remove(string directory, Guid id)
     {
         try
         {
-            var request = JsonSerializer.Deserialize<ManualControlRequest>(File.ReadAllText(PathFor(directory)));
-            if (request?.Id == id) File.Delete(PathFor(directory));
+            var path = PathFor(directory);
+            if (!File.Exists(path)) return;
+            using var lease = AtomicStateFile.Acquire(path);
+            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(path));
+            if (request?.Id == id) AtomicStateFile.Delete(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }
@@ -41,7 +50,8 @@ public static class ManualControlRequestStore
 
 public enum ManualControlFailure { Busy, UpgradeRequired, Unavailable, TimedOut }
 
-public sealed class ManualControlException(ManualControlFailure reason) : InvalidOperationException(reason.ToString())
+public sealed class ManualControlException(ManualControlFailure reason, string? detail = null)
+    : InvalidOperationException(detail is null ? reason.ToString() : $"{reason} {detail}")
 {
     public ManualControlFailure Reason { get; } = reason;
 }
@@ -65,14 +75,18 @@ public sealed class ManualNetworkAccess : IDisposable
         TimeSpan? timeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(directory);
         FileStream requestLease;
         try
         {
+            Directory.CreateDirectory(directory);
             requestLease = new FileStream(Path.Combine(directory, "manual-control.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
         }
-        catch (IOException) { throw new ManualControlException(ManualControlFailure.Busy); }
+        catch (IOException ex) when (AtomicStateFile.IsBusy(ex)) { throw new ManualControlException(ManualControlFailure.Busy); }
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+        {
+            throw new ManualControlException(ManualControlFailure.Unavailable, AtomicStateFile.Describe("manual-control.lock", ex));
+        }
         var access = new ManualNetworkAccess(directory, requestLease);
         try
         {
@@ -84,8 +98,12 @@ public sealed class ManualNetworkAccess : IDisposable
                 throw new ManualControlException(ManualControlFailure.Unavailable);
             if (status.ControlProtocolVersion < ManualControlRequestStore.ProtocolVersion)
                 throw new ManualControlException(ManualControlFailure.UpgradeRequired);
+            try { ManualControlRequestStore.Write(directory, new(access._id, DateTimeOffset.UtcNow.AddSeconds(20))); }
+            catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+            {
+                throw new ManualControlException(ManualControlFailure.Unavailable, AtomicStateFile.Describe("manual-control.json", ex));
+            }
             access._requested = true;
-            ManualControlRequestStore.Write(directory, new(access._id, DateTimeOffset.UtcNow.AddSeconds(20)));
             access._renewal = new Timer(_ => access.RenewRequest(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(40));

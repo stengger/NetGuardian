@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using NetGuardian.Core.Runtime;
 
@@ -20,29 +19,46 @@ public sealed class SettingsStore
     }
 
     public string Path { get; }
+    private string BackupPath => Path + ".bak";
 
-    // 热加载失败时保留内存中的有效配置，不能被默认空列表覆盖。
+    /// <summary>授权复核只读取主文件，失败时既不回退也不修复。</summary>
+    public bool TryLoadPrimary(out AppSettings settings)
+    {
+        lock (_syncRoot) return TryRead(Path, out settings, out _);
+    }
+
+    // 热加载遇到占用或权限异常时保留内存中的有效配置。
     public bool TryLoad(out AppSettings settings)
     {
-        lock (_syncRoot) return TryLoad(Path, out settings) || TryLoad(BackupPath, out settings);
+        lock (_syncRoot)
+            return TryRead(Path, out settings, out var unavailable)
+                || (unavailable is null && TryRead(BackupPath, out settings, out _));
     }
 
     public AppSettings Load()
     {
         lock (_syncRoot)
         {
-            if (TryLoad(Path, out var settings))
-            {
-                return settings;
-            }
+            if (TryRead(Path, out var settings, out var unavailable)) return settings;
+            if (!TryRead(BackupPath, out var backup, out _) || unavailable is not null) return backup;
 
-            if (TryLoad(BackupPath, out settings))
+            try
             {
-                SaveCore(settings, createBackup: false);
-                return settings;
+                using var lease = AtomicStateFile.Acquire(Path);
+                // 等待写锁期间另一实例可能已保存了新配置。
+                if (TryRead(Path, out settings, out unavailable)) return settings;
+                if (unavailable is null && TryRead(BackupPath, out var latest, out _))
+                {
+                    backup = latest;
+                    AtomicStateFile.Write(Path, JsonSerializer.Serialize(backup, JsonOptions));
+                }
             }
-
-            return new AppSettings();
+            catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+            {
+                // 只读目录也可以使用已验证的备份，不覆盖无法读取的主文件。
+                return TryLoadPrimary(out settings) ? settings : backup;
+            }
+            return backup;
         }
     }
 
@@ -50,12 +66,25 @@ public sealed class SettingsStore
     {
         lock (_syncRoot)
         {
-            SaveCore(settings, createBackup: true);
+            Normalize(settings);
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            try
+            {
+                using var lease = AtomicStateFile.Acquire(Path);
+                var valid = TryRead(Path, out _, out var unavailable);
+                if (unavailable is not null) throw unavailable;
+                AtomicStateFile.Write(Path, json, valid ? BackupPath : null);
+            }
+            catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+            {
+                throw AtomicStateFile.WriteError(Path, ex);
+            }
         }
     }
 
-    private void SaveCore(AppSettings settings, bool createBackup)
+    private static void Normalize(AppSettings settings)
     {
+        settings.ExcludedWifiSsids ??= [];
         settings.Policy.Normalize();
         settings.Notifications ??= new();
         settings.Notifications.Normalize();
@@ -67,68 +96,27 @@ public sealed class SettingsStore
             .ToList();
         foreach (var profile in settings.Profiles)
             profile.PortalAuth?.Normalize();
-
-        var directory = System.IO.Path.GetDirectoryName(Path);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var tempPath = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings, JsonOptions), Encoding.UTF8);
-            if (createBackup && File.Exists(Path))
-            {
-                File.Copy(Path, BackupPath, overwrite: true);
-            }
-
-            File.Move(tempPath, Path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
-        }
     }
 
-    private string BackupPath => Path + ".bak";
-
-    private static bool TryLoad(string path, out AppSettings settings)
+    private static bool TryRead(string path, out AppSettings settings, out Exception? unavailable)
     {
         settings = new AppSettings();
-        if (!File.Exists(path))
+        unavailable = null;
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<AppSettings>(AtomicStateFile.Read(path), JsonOptions);
+            if (loaded?.Policy is null || loaded.Profiles is null || loaded.Profiles.Any(profile => profile is null)) return false;
+            Normalize(loaded);
+            settings = loaded;
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
         {
             return false;
         }
-
-        try
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
         {
-            var json = File.ReadAllText(path, Encoding.UTF8);
-            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-            if (loaded?.Policy is null || loaded.Profiles is null || loaded.Profiles.Any(profile => profile is null)) return false;
-            settings = loaded;
-            settings.ExcludedWifiSsids ??= [];
-            settings.Policy.Normalize();
-            settings.Notifications ??= new();
-            settings.Notifications.Normalize();
-        settings.Notifications ??= new();
-        settings.Notifications.Normalize();
-            settings.LogRetentionDays = Math.Clamp(settings.LogRetentionDays, 1, 90);
-            settings.DeviceFailureMinutesBeforeRestart = Math.Clamp(settings.DeviceFailureMinutesBeforeRestart, 10, 24 * 60);
-            settings.Profiles = settings.Profiles
-                .Where(profile => !string.IsNullOrWhiteSpace(profile.Ssid))
-                .OrderBy(profile => profile.Priority)
-                .ToList();
-            foreach (var profile in settings.Profiles)
-                profile.PortalAuth?.Normalize();
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            settings = new AppSettings();
+            unavailable = ex;
             return false;
         }
     }

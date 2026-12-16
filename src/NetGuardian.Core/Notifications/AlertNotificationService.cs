@@ -20,10 +20,11 @@ public sealed class AlertNotificationService
         WriteIndented = true
     };
 
+    // 同一进程的短事务先排队，避免并发实例同时争抢跨进程锁耗尽重试次数。
+    private static readonly object QueueWrites = new();
     private readonly string _queueFilePath;
     private readonly ILogSink? _log;
     private readonly Func<NotificationChannelType, string, string, int, CancellationToken, Task<(bool Ok, string? Error)>> _transport;
-    private readonly object _queueLock = new();
 
     public AlertNotificationService(
         string? dataDirectory = null,
@@ -44,9 +45,11 @@ public sealed class AlertNotificationService
     /// <summary>读取当前持久化等待补发的通知队列快照。</summary>
     public IReadOnlyList<AlertNotificationMessage> GetPendingSnapshot()
     {
-        lock (_queueLock)
+        try { return LoadQueueUnsafe(); }
+        catch (Exception ex) when (IsQueueError(ex))
         {
-            return LoadQueueUnsafe();
+            ReportQueueError("读取失败", ex);
+            return [];
         }
     }
 
@@ -123,7 +126,14 @@ public sealed class AlertNotificationService
         var safeError = SanitizeError(error, settings.WebhookUrl);
         if (message.EventKind != AlertEventKind.Test)
         {
-            EnqueueUnsafeWithLock(message with { AttemptCount = message.AttemptCount + 1 }, settings.MaxQueuedItems);
+            try
+            {
+                EnqueueUnsafeWithLock(message with { AttemptCount = message.AttemptCount + 1 }, settings.MaxQueuedItems);
+            }
+            catch (Exception ex) when (IsQueueError(ex))
+            {
+                return new NotificationDispatchResult(false, false, ReportQueueError("发送失败且未入队", ex));
+            }
             _log?.Write($"[Notify] Send failed ({safeError}); queued {message.EventKind} for retry.");
             return new NotificationDispatchResult(false, true, safeError);
         }
@@ -170,19 +180,28 @@ public sealed class AlertNotificationService
             return 0;
         }
 
-        List<AlertNotificationMessage> snapshot;
-        lock (_queueLock)
+        // 补发租约跨越网络请求，写锁仅覆盖本地读改写，期间其他实例仍可入队。
+        FileStream flushLease;
+        try
         {
-            snapshot = LoadQueueUnsafe();
+            flushLease = File.Open(_queueFilePath + ".flush.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
-
+        catch (DirectoryNotFoundException) { return 0; }
+        catch (IOException ex) when (AtomicStateFile.IsBusy(ex)) { return 0; }
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+        {
+            ReportQueueError("获取补发锁失败", ex);
+            return 0;
+        }
+        using var lease = flushLease;
+        var snapshot = GetPendingSnapshot();
         if (snapshot.Count == 0)
         {
             return 0;
         }
 
-        var deliveredIds = new HashSet<string>(StringComparer.Ordinal);
-        var updatedAttempts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var delivered = new List<AlertNotificationMessage>();
+        AlertNotificationMessage? failed = null;
 
         foreach (var item in snapshot)
         {
@@ -195,77 +214,80 @@ public sealed class AlertNotificationService
             var (ok, _) = await _transport(settings.Channel, settings.WebhookUrl, payload, settings.TimeoutSeconds, cancellationToken);
             if (ok)
             {
-                deliveredIds.Add(item.Id);
+                delivered.Add(item);
             }
             else
             {
-                updatedAttempts[item.Id] = item.AttemptCount + 1;
+                failed = item;
                 // 如果刚刚首条补发即失败，说明链路尚未完全畅通，直接中止本次补发避免卡住主循环。
                 break;
             }
         }
 
-        if (deliveredIds.Count == 0 && updatedAttempts.Count == 0)
+        if (delivered.Count == 0 && failed is null)
         {
             return 0;
         }
 
-        lock (_queueLock)
+        try
         {
-            var latest = LoadQueueUnsafe();
-            var remaining = new List<AlertNotificationMessage>(latest.Count);
-            foreach (var item in latest)
+            lock (QueueWrites)
             {
-                if (deliveredIds.Contains(item.Id))
+                using var writeLease = AtomicStateFile.Acquire(_queueFilePath);
+                var latest = LoadQueueUnsafe();
+                // 一次确认仅移除一条匹配记录，不能连带删除同编号的未送达消息。
+                foreach (var item in delivered) latest.Remove(item);
+                if (failed is not null)
                 {
-                    continue;
+                    var index = latest.IndexOf(failed);
+                    if (index >= 0) latest[index] = failed with { AttemptCount = failed.AttemptCount + 1 };
                 }
-                if (updatedAttempts.TryGetValue(item.Id, out var attempts))
-                {
-                    remaining.Add(item with { AttemptCount = attempts });
-                }
-                else
-                {
-                    remaining.Add(item);
-                }
+                SaveQueueUnsafe(latest);
             }
-            SaveQueueUnsafe(remaining);
+        }
+        catch (Exception ex) when (IsQueueError(ex))
+        {
+            ReportQueueError($"补发已确认 {delivered.Count} 条，队列更新失败，后续可能重复发送", ex);
+            return delivered.Count;
         }
 
-        if (deliveredIds.Count > 0)
+        if (delivered.Count > 0)
         {
-            _log?.Write($"[Notify] Flushed {deliveredIds.Count} queued offline alert(s).");
+            _log?.Write($"[Notify] Flushed {delivered.Count} queued offline alert(s).");
         }
-        return deliveredIds.Count;
+        return delivered.Count;
     }
 
     private void EnqueueUnsafeWithLock(AlertNotificationMessage message, int maxItems)
     {
-        lock (_queueLock)
+        int dropped;
+        lock (QueueWrites)
+        using (AtomicStateFile.Acquire(_queueFilePath))
         {
             var items = LoadQueueUnsafe();
             items.Add(message);
-            if (items.Count > maxItems)
+            dropped = items.Count - maxItems;
+            if (dropped > 0)
             {
-                items.RemoveRange(0, items.Count - maxItems);
+                items.RemoveRange(0, dropped);
             }
             SaveQueueUnsafe(items);
         }
+        if (dropped > 0) _log?.Write($"[Notify] 队列已满，已移除最早的 {dropped} 条通知。");
     }
 
     private List<AlertNotificationMessage> LoadQueueUnsafe()
     {
-        if (!File.Exists(_queueFilePath))
-        {
-            return [];
-        }
-
         try
         {
-            var json = File.ReadAllText(_queueFilePath, Encoding.UTF8);
-            return JsonSerializer.Deserialize<List<AlertNotificationMessage>>(json, JsonOptions) ?? [];
+            var json = AtomicStateFile.Read(_queueFilePath);
+            var items = JsonSerializer.Deserialize<List<AlertNotificationMessage>>(json, JsonOptions);
+            if (items is null || items.Any(item => item is null || string.IsNullOrWhiteSpace(item.Id)
+                || item.Title is null || item.Body is null || item.CreatedAtUtc == default))
+                throw new JsonException();
+            return items;
         }
-        catch
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return [];
         }
@@ -273,34 +295,17 @@ public sealed class AlertNotificationService
 
     private void SaveQueueUnsafe(List<AlertNotificationMessage> items)
     {
-        var dir = Path.GetDirectoryName(_queueFilePath);
-        if (!string.IsNullOrWhiteSpace(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
+        if (items.Count == 0) AtomicStateFile.Delete(_queueFilePath);
+        else AtomicStateFile.Write(_queueFilePath, JsonSerializer.Serialize(items, JsonOptions));
+    }
 
-        if (items.Count == 0)
-        {
-            if (File.Exists(_queueFilePath))
-            {
-                File.Delete(_queueFilePath);
-            }
-            return;
-        }
+    private static bool IsQueueError(Exception ex) => AtomicStateFile.IsStorageError(ex) || ex is JsonException;
 
-        var tmp = _queueFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(items, JsonOptions), Encoding.UTF8);
-            File.Move(tmp, _queueFilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmp))
-            {
-                File.Delete(tmp);
-            }
-        }
+    private string ReportQueueError(string operation, Exception ex)
+    {
+        var message = $"{operation} {AtomicStateFile.Describe(_queueFilePath, ex)}";
+        _log?.Write($"[Notify] {message}");
+        return message;
     }
 
     private static string SanitizeError(string? error, string rawUrl)
