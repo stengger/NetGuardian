@@ -224,6 +224,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeSpeedTest();
         InitializeHostsInspector();
         InitializeMultiTargetDiagnostic();
+        InitializeUnattendedHealth();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
         RefreshConfiguration();
@@ -2075,6 +2076,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         QualityToolsTab.Header = _localizer.T("ConnectivityTab");
         MultiTargetToolsTab.Header = _localizer.T("MultiTargetTab");
         MultiTargetView.ApplyLocalization(_localizer);
+        UnattendedHealthToolsTab.Header = _localizer.T("HealthTab");
+        UnattendedHealthView.ApplyLocalization(_localizer);
+        OpenUnattendedHealthButton.Content = _localizer.T("HealthOpenFromPolicy");
         AdapterConfigTab.Header = _localizer.T("AdapterOverview");
         DnsConfigTab.Header = _localizer.T("DnsTools");
         HostsConfigTab.Header = _localizer.T("HostsTab");
@@ -3126,6 +3130,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _ipSession.Cancel();
         _diagnosticSession.Cancel();
         _multiTargetSession.Cancel();
+        _unattendedHealthSession.Cancel();
         _qualityCancellation?.Cancel();
         _immediateCheckCancellation?.Cancel();
         DisposeNotifyIcon();

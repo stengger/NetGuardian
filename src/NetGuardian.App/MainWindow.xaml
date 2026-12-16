@@ -816,7 +816,10 @@
                             <StackPanel>
                                 <TextBlock x:Name="PolicyTitle" Visibility="Collapsed" />                                <Border x:Name="GuardStatusCard" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingFieldGap}">
                                     <StackPanel>
-                                        <TextBlock x:Name="GuardStatusTitle" Style="{DynamicResource SectionTitleStyle}"/>
+                                        <DockPanel>
+                                            <Button x:Name="OpenUnattendedHealthButton" DockPanel.Dock="Right" Style="{StaticResource WorkspaceLinkStyle}" Click="OpenUnattendedHealth_Click" />
+                                            <TextBlock x:Name="GuardStatusTitle" Style="{DynamicResource SectionTitleStyle}"/>
+                                        </DockPanel>
                                         <ui:ToggleSwitch x:Name="ScheduledStartupCheckBox" MinHeight="{DynamicResource ToolbarControlHeight}" ContentTemplate="{StaticResource FormToggleLabelTemplate}" Checked="ScheduledStartup_Changed" Unchecked="ScheduledStartup_Changed" AutomationProperties.HelpText="{Binding Text, ElementName=ScheduledStartupStatusText}" />
                                         <TextBlock x:Name="ScheduledStartupStatusText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SettingsHelpInset}" />
                                     </StackPanel>
@@ -1141,6 +1144,9 @@
                             </TabItem>
                             <TabItem x:Name="MultiTargetToolsTab" Header="多目标">
                                 <views:MultiTargetDiagnosticView x:Name="MultiTargetView" />
+                            </TabItem>
+                            <TabItem x:Name="UnattendedHealthToolsTab" Header="无人值守">
+                                <views:UnattendedHealthView x:Name="UnattendedHealthView" />
                             </TabItem>
                         </TabControl>
                         <!-- 与模板共用表头高度和操作列宽度，按钮仍由窗口负责事件和本地化。 -->

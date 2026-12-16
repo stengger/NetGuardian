@@ -44,8 +44,8 @@ internal static class PanelNavigationPresenter
                 reportTab = "DiagnosticReportTab";
                 tag = "ReportsWorkspace";
                 break;
-            case "QualityPanel":
-                tools.SelectedItem = window.FindName("QualityToolsTab");
+            case "QualityPanel": case "MultiTargetToolsTab": case "UnattendedHealthToolsTab":
+                tools.SelectedItem = window.FindName(tag == "QualityPanel" ? "QualityToolsTab" : tag);
                 tag = "ToolsPanel";
                 break;
             case "NetworkPanel": case "DnsPanel": case "HostsConfigTab":

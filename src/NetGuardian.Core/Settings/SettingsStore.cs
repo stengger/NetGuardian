@@ -92,6 +92,21 @@ public sealed class SettingsStore
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(6)
             .ToList();
+        settings.WatchedRemoteApps = (settings.WatchedRemoteApps ?? [])
+            .Where(app => app is not null && !string.IsNullOrWhiteSpace(app.DisplayName)
+                && (!string.IsNullOrWhiteSpace(app.ServiceName) || !string.IsNullOrWhiteSpace(app.ProcessName)))
+            .Select(app => new WatchedRemoteAppConfig
+            {
+                Id = string.IsNullOrWhiteSpace(app.Id) ? app.DisplayName.Trim().ToLowerInvariant() : app.Id.Trim(),
+                DisplayName = app.DisplayName.Trim(),
+                ServiceName = string.IsNullOrWhiteSpace(app.ServiceName) ? null : app.ServiceName.Trim(),
+                ProcessName = string.IsNullOrWhiteSpace(app.ProcessName) ? null : app.ProcessName.Trim(),
+                Enabled = app.Enabled
+            })
+            .GroupBy(app => app.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .Take(16)
+            .ToList();
         settings.Policy.Normalize();
         settings.Notifications ??= new();
         settings.Notifications.Normalize();

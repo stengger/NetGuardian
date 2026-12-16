@@ -33,4 +33,14 @@ public sealed class AppSettings
     public List<WifiProfile> Profiles { get; set; } = [];
     public List<string> ExcludedWifiSsids { get; set; } = [];
     public List<string> CustomDiagnosticTargets { get; set; } = [];
+    public List<WatchedRemoteAppConfig> WatchedRemoteApps { get; set; } = [];
+}
+
+public sealed class WatchedRemoteAppConfig
+{
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string? ServiceName { get; set; }
+    public string? ProcessName { get; set; }
+    public bool Enabled { get; set; } = true;
 }
