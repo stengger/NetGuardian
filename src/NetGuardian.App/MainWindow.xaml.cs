@@ -225,6 +225,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeHostsInspector();
         InitializeMultiTargetDiagnostic();
         InitializeUnattendedHealth();
+        InitializeConfigSnapshots();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
         RefreshConfiguration();
@@ -780,6 +781,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         PanelNavigationPresenter.Show(this, sender == ToolsTabControl ? "ToolsPanel" : sender == ReportsTabs ? "ReportsWorkspace" : "ConfigurationWorkspace", _localizer);
         if (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible) RefreshProxyAndVpnBanners();
         if (HostsConfigTab.IsVisible && !_hostsLoadedOnce) _ = RefreshHostsInspectorAsync();
+        if (ConfigDiffTab.IsVisible) LoadConfigSnapshotsIfNeeded();
     }
 
     private Button? _metricReturnTarget;
@@ -837,6 +839,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (tag is "ConfigurationWorkspace" or "HostsConfigTab" && HostsConfigTab.IsVisible && !_hostsLoadedOnce)
         {
             _ = RefreshHostsInspectorAsync();
+        }
+        if (tag is "ConfigurationWorkspace" or "ConfigDiffTab" && ConfigDiffTab.IsVisible)
+        {
+            LoadConfigSnapshotsIfNeeded();
         }
     }
 
@@ -2083,6 +2089,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         DnsConfigTab.Header = _localizer.T("DnsTools");
         HostsConfigTab.Header = _localizer.T("HostsTab");
         HostsInspectorView.ApplyLocalization(_localizer);
+        ConfigDiffTab.Header = _localizer.T("ConfigDiffTab");
+        ConfigDiffView.ApplyLocalization(_localizer);
         RecentEventsTitle.Text = _localizer.T("RecentEvents");
         UpdateWeeklySummary();
         ScanButton.Content = _localizer.T("Scan");
@@ -3131,6 +3139,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _diagnosticSession.Cancel();
         _multiTargetSession.Cancel();
         _unattendedHealthSession.Cancel();
+        _configDiffSession.Cancel();
         _qualityCancellation?.Cancel();
         _immediateCheckCancellation?.Cancel();
         DisposeNotifyIcon();

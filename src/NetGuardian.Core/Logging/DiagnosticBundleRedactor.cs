@@ -160,6 +160,27 @@ internal sealed class DiagnosticBundleRedactor
             case JsonValueKind.String:
                 var value = element.GetString()!;
                 if (_privacy && field.Equals("allowedOrigin", StringComparison.OrdinalIgnoreCase)) RegisterOrigin(value);
+                if (_privacy && field.Equals("activeVpnInterfaces", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
+                {
+                    if (!_vpn.ContainsKey(value)) _identifiers = null;
+                    writer?.WriteStringValue(Map(_vpn, value, "VPN"));
+                    break;
+                }
+                if (_privacy && field.Equals("hostname", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
+                {
+                    if (IPAddress.TryParse(value, out var hostIp)) writer?.WriteStringValue(Address(hostIp));
+                    else
+                    {
+                        if (!_hosts.ContainsKey(value)) _identifiers = null;
+                        writer?.WriteStringValue(Map(_hosts, value, "Host"));
+                    }
+                    break;
+                }
+                if (_privacy && field.Equals("customDiagnosticTargets", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
+                {
+                    writer?.WriteStringValue(RedactTargetToken(value));
+                    break;
+                }
                 var ssid = field.Equals("excludedWifiSsids", StringComparison.OrdinalIgnoreCase)
                     || (field.EndsWith("ssid", StringComparison.OrdinalIgnoreCase) && !field.EndsWith("bssid", StringComparison.OrdinalIgnoreCase));
                 if (_privacy && ssid && value.Length != 0)
@@ -228,7 +249,11 @@ internal sealed class DiagnosticBundleRedactor
     private string Clean(string text, string field = "")
     {
         text = DiagnosticTextRedactor.Redact(text, _secrets);
-        if (field is "SystemProxyServer" or "SystemProxyOverride" or "AutoConfigUrl" or "LocalProxyEndpoint" or "RedactedValue")
+        if (field.Equals("SystemProxyServer", StringComparison.OrdinalIgnoreCase)
+            || field.Equals("SystemProxyOverride", StringComparison.OrdinalIgnoreCase)
+            || field.Equals("AutoConfigUrl", StringComparison.OrdinalIgnoreCase)
+            || field.Equals("LocalProxyEndpoint", StringComparison.OrdinalIgnoreCase)
+            || field.Equals("RedactedValue", StringComparison.OrdinalIgnoreCase))
         {
             return ProxyHost.Replace(text, m =>
             {
@@ -263,6 +288,25 @@ internal sealed class DiagnosticBundleRedactor
 
     private string Address(IPAddress address) => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
         ? Map(_ipv4, address.ToString(), "IP") : Map(_ipv6, address.ToString(), "IPv6");
+
+    private string RedactTargetToken(string value)
+    {
+        if (IPAddress.TryParse(value.Trim('[', ']'), out var ip)) return Address(ip);
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            var host = IPAddress.TryParse(uri.Host.Trim('[', ']'), out var uriIp)
+                ? Address(uriIp)
+                : RegisterAndMapHost(uri.Host);
+            return value.Replace(uri.Host, host, StringComparison.OrdinalIgnoreCase);
+        }
+        return RegisterAndMapHost(value);
+    }
+
+    private string RegisterAndMapHost(string host)
+    {
+        if (!_hosts.ContainsKey(host)) _identifiers = null;
+        return Map(_hosts, host, "Host");
+    }
 
     private static string Map(Dictionary<string, string> map, string value, string prefix)
     {

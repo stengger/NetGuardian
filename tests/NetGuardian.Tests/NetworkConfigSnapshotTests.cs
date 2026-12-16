@@ -1,0 +1,152 @@
+using System.IO.Compression;
+using NetGuardian.Core.Diagnostics;
+using NetGuardian.Core.Logging;
+using NetGuardian.Core.Network;
+using NetGuardian.Core.Settings;
+using Xunit;
+
+namespace NetGuardian.Tests;
+
+public sealed class NetworkConfigSnapshotTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ng_cfg_snap_" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDir))
+        {
+            Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SnapshotStore_PersistsPinnedBaselineAndEnforcesHistoryLimit()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var store = new NetworkConfigSnapshotStore(Path.Combine(_tempDir, "network-config-snapshots.json"));
+        var t0 = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+
+        store.SavePinnedBaseline(MakeSnapshot("base-1", t0, "健康基准", isPinned: true));
+        for (var i = 0; i < 14; i++)
+        {
+            store.AppendHistory(MakeSnapshot($"h-{i}", t0.AddMinutes(i + 1), $"历史-{i}", isPinned: false));
+        }
+
+        var loaded = store.Load();
+        Assert.NotNull(loaded.PinnedBaseline);
+        Assert.Equal("base-1", loaded.PinnedBaseline!.SnapshotId);
+        Assert.True(loaded.PinnedBaseline.IsPinnedBaseline);
+        Assert.Equal(NetworkConfigSnapshotStore.MaxHistoryCount, loaded.History.Count);
+        Assert.Equal("h-13", loaded.History[0].SnapshotId);
+        Assert.Equal("h-4", loaded.History[^1].SnapshotId);
+
+        store.ClearHistoryKeepPinned();
+        var afterClear = store.Load();
+        Assert.NotNull(afterClear.PinnedBaseline);
+        Assert.Empty(afterClear.History);
+    }
+
+    [Fact]
+    public void DiffCalculator_DetectsRouteDnsProxyVpnDriverHostsPowerAndServiceChanges()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero);
+        var baseline = MakeSnapshot("base", t0, "基线", isPinned: true);
+        var current = baseline with
+        {
+            SnapshotId = "now",
+            CapturedAtUtc = t0.AddHours(6),
+            DefaultRouteAdapterName = "WireGuard-Lab",
+            DefaultGateway = "10.8.0.1",
+            Adapters =
+            [
+                new AdapterConfigRecord("WLAN", "Up", "192.168.1.1", ["8.8.8.8"], true, 1500, 35, "23.90.0.1", "2026-11-01")
+            ],
+            ProxyAndVpn = new ProxyVpnSummaryRecord(true, "127.0.0.1:7890", null, ["HTTPS_PROXY"], ["WireGuard-Lab"]),
+            WifiTuningProperties = new Dictionary<string, string> { ["RoamingAggressiveness"] = "5. Highest" },
+            Hosts = new HostsSnapshotRecord(true, 1, "bbbb2222cccc3333", [new HostsMappingRecord("api.github.com", "127.0.0.1")]),
+            PowerAndServices = new PowerAndServicesRecord(1800, 3, true, [new ServiceStateRecord("WlanSvc", "Stopped", "Disabled")])
+        };
+
+        var diff = NetworkConfigDiffCalculator.Compare(baseline, current);
+
+        Assert.True(diff.HighImpactCount >= 7);
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldDefaultRoute");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldDnsServers");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldProxyEnabled");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldActiveVpns");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldDriverVersion");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldWifiProperty");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldHostsMappings");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldAcSleep");
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldServiceState");
+    }
+
+    [Fact]
+    public void DiffCalculator_IdenticalSnapshots_ReturnsZeroChanges()
+    {
+        var snap = MakeSnapshot("same", DateTimeOffset.UtcNow, "基线", isPinned: true);
+        var diff = NetworkConfigDiffCalculator.Compare(snap, snap);
+        Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void DiagnosticBundleExporter_IncludesAndRedactsConfigSnapshotsInPrivacyMode()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var store = new NetworkConfigSnapshotStore(Path.Combine(_tempDir, "network-config-snapshots.json"));
+        var snap = MakeSnapshot("base", DateTimeOffset.UtcNow, "基线", isPinned: true) with
+        {
+            DefaultGateway = "192.168.77.1",
+            ProxyAndVpn = new ProxyVpnSummaryRecord(true, "proxy.secret-lab.internal:8080", null, [], ["SecretLabVPN"]),
+            Hosts = new HostsSnapshotRecord(true, 1, "abc12345", [new HostsMappingRecord("gpu-node.secret-lab.internal", "10.66.77.88")])
+        };
+        store.SavePinnedBaseline(snap);
+
+        var settings = new AppSettings
+        {
+            CustomDiagnosticTargets = ["https://gpu-node.secret-lab.internal/health", "10.66.77.88"]
+        };
+
+        var zipPath = Path.Combine(_tempDir, "privacy.zip");
+        var proxy = new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], DateTimeOffset.UtcNow);
+        DiagnosticBundleExporter.Export(zipPath, settings, _tempDir, proxy, recentDays: 7, mode: DiagnosticExportMode.Privacy);
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        var entry = archive.GetEntry("diagnostics/network-config-snapshots.json");
+        Assert.NotNull(entry);
+        using var sr = new StreamReader(entry!.Open());
+        var snapshotJson = sr.ReadToEnd();
+
+        Assert.DoesNotContain("192.168.77.1", snapshotJson);
+        Assert.DoesNotContain("10.66.77.88", snapshotJson);
+        Assert.DoesNotContain("gpu-node.secret-lab.internal", snapshotJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("proxy.secret-lab.internal", snapshotJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SecretLabVPN", snapshotJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Host-", snapshotJson);
+        Assert.Contains("VPN-", snapshotJson);
+        Assert.Contains("IP-", snapshotJson);
+
+        using var settingsReader = new StreamReader(archive.GetEntry("settings.redacted.json")!.Open());
+        var settingsJson = settingsReader.ReadToEnd();
+        Assert.DoesNotContain("gpu-node.secret-lab.internal", settingsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("10.66.77.88", settingsJson);
+    }
+
+    private static NetworkConfigSnapshot MakeSnapshot(string id, DateTimeOffset at, string label, bool isPinned) =>
+        new(
+            SchemaVersion: 1,
+            SnapshotId: id,
+            CapturedAtUtc: at,
+            Label: label,
+            IsPinnedBaseline: isPinned,
+            DefaultRouteAdapterName: "WLAN",
+            DefaultGateway: "192.168.1.1",
+            Adapters:
+            [
+                new AdapterConfigRecord("WLAN", "Up", "192.168.1.1", ["223.5.5.5"], true, 1500, 35, "23.60.0.1", "2026-06-01")
+            ],
+            ProxyAndVpn: new ProxyVpnSummaryRecord(false, null, null, [], []),
+            WifiTuningProperties: new Dictionary<string, string> { ["RoamingAggressiveness"] = "3. Medium" },
+            Hosts: new HostsSnapshotRecord(true, 0, "aaaa1111bbbb2222", []),
+            PowerAndServices: new PowerAndServicesRecord(0, 0, false, [new ServiceStateRecord("WlanSvc", "Running", "Auto")]));
+}

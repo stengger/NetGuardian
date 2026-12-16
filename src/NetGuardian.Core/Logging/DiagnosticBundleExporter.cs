@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Notifications;
 using NetGuardian.Core.Optimization;
@@ -76,6 +77,7 @@ public static class DiagnosticBundleExporter
         };
         foreach (var name in new[] { OptimizationComparisonStore.FileName, AdapterTuningBackupStore.FileName })
             files.Add((Path.Combine(baseDir, name), $"optimization/{name}"));
+        files.Add((Path.Combine(baseDir, NetworkConfigSnapshotStore.FileName), $"diagnostics/{NetworkConfigSnapshotStore.FileName}"));
 
         var logsDir = Path.Combine(baseDir, "logs");
         try
@@ -217,7 +219,8 @@ public static class DiagnosticBundleExporter
                         p.PortalAuth.LastFailureSummary
                     }
             }),
-            excludedWifiSsids = settings.ExcludedWifiSsids
+            excludedWifiSsids = settings.ExcludedWifiSsids,
+            customDiagnosticTargets = settings.CustomDiagnosticTargets
         };
     }
 

@@ -48,12 +48,13 @@ internal static class PanelNavigationPresenter
                 tools.SelectedItem = window.FindName(tag == "QualityPanel" ? "QualityToolsTab" : tag);
                 tag = "ToolsPanel";
                 break;
-            case "NetworkPanel": case "DnsPanel": case "HostsConfigTab":
+            case "NetworkPanel": case "DnsPanel": case "HostsConfigTab": case "ConfigDiffTab":
                 config.SelectedItem = window.FindName(tag switch
                 {
                     "NetworkPanel" => "AdapterConfigTab",
                     "DnsPanel" => "DnsConfigTab",
-                    _ => "HostsConfigTab"
+                    "HostsConfigTab" => "HostsConfigTab",
+                    _ => "ConfigDiffTab"
                 });
                 tag = "ConfigurationWorkspace";
                 break;

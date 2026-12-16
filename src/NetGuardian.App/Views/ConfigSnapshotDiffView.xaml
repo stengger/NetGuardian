@@ -1,0 +1,89 @@
+<UserControl x:Class="NetGuardian.App.Views.ConfigSnapshotDiffView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
+             Focusable="False" UseLayoutRounding="True"
+             FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}">
+    <Border Style="{DynamicResource SectionBorderStyle}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Margin="{DynamicResource SpacingBlockGap}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}">
+                    <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="SaveBaselineButton" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveBaseline_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="CompareButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Compare_Click" />
+                </WrapPanel>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="{DynamicResource SpacingBlockGap}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="BaselineSelectLabel" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
+                <ComboBox x:Name="BaselineComboBox" Grid.Column="1" MinWidth="220" DisplayMemberPath="DisplayTitle" Margin="{DynamicResource SpacingInlineGap}" />
+                <Button x:Name="SaveHistoryButton" Grid.Column="2" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveHistory_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                <Button x:Name="ClearHistoryButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="ClearHistory_Click" />
+            </Grid>
+
+            <ProgressBar x:Name="ActivityBar" Grid.Row="2" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
+
+            <Border x:Name="SummaryBanner" Grid.Row="3" Visibility="Collapsed"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="{DynamicResource StrokeControlThickness}"
+                    CornerRadius="{DynamicResource CornerCard}"
+                    Padding="{DynamicResource SpacingCompactCardPadding}"
+                    Margin="{DynamicResource SpacingBlockGap}">
+                <StackPanel>
+                    <TextBlock x:Name="SummaryBannerTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SummaryBannerSubtitle" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Grid Grid.Row="4">
+                <DataGrid x:Name="DiffGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                          RowStyle="{DynamicResource GridRowStyle}" ColumnHeaderStyle="{DynamicResource GridHeaderStyle}"
+                          ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn x:Name="ImpactColumn" Binding="{Binding ImpactText}" Width="72" MinWidth="66" ElementStyle="{DynamicResource GridCenteredTextStyle}" HeaderStyle="{DynamicResource GridCenteredHeaderStyle}" />
+                        <DataGridTextColumn x:Name="CategoryColumn" Binding="{Binding CategoryText}" Width="110" MinWidth="96" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="TargetColumn" Binding="{Binding Target}" Width="120" MinWidth="100" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="FieldColumn" Binding="{Binding FieldText}" Width="120" MinWidth="100" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="BaselineColumn" Binding="{Binding BaselineValue}" Width="1.4*" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="CurrentColumn" Binding="{Binding CurrentValue}" Width="1.4*" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="HintColumn" Binding="{Binding HintText}" Width="1.6*" MinWidth="150" ElementStyle="{DynamicResource GridTextStyle}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <Border x:Name="EmptyState" Style="{DynamicResource EmptyStateStyle}" Visibility="Visible">
+                    <StackPanel>
+                        <ui:SymbolIcon Symbol="History24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                        <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <TextBlock x:Name="FooterFeedbackText" Grid.Row="5" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+    </Border>
+</UserControl>

@@ -38,7 +38,7 @@ public sealed class WorkspaceReorganizationTests
             window.MinWidth = 960; window.MinHeight = 500;
             var text = new Localizer(); text.SetLanguage(language);
             UiAuditCaptureTests.PopulateLabels(window, text);
-            Assert.Equal(new[] { "QualityToolsTab", "SpeedToolsTab", "WebsiteToolsTab", "IpInfoToolsTab" },
+            Assert.Equal(new[] { "QualityToolsTab", "SpeedToolsTab", "WebsiteToolsTab", "IpInfoToolsTab", "MultiTargetToolsTab", "UnattendedHealthToolsTab" },
                 ((TabControl)window.FindName("ToolsTabControl")).Items.Cast<TabItem>().Select(t => t.Name));
             Assert.Equal(new[] { "IncidentsReportTab", "LogsReportTab", "DiagnosticReportTab" },
                 ((TabControl)window.FindName("ReportsTabs")).Items.Cast<TabItem>().Select(t => t.Name));
