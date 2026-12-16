@@ -85,6 +85,13 @@ public sealed class SettingsStore
     private static void Normalize(AppSettings settings)
     {
         settings.ExcludedWifiSsids ??= [];
+        settings.CustomDiagnosticTargets = (settings.CustomDiagnosticTargets ?? [])
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .Select(item => item.Trim())
+            .Where(item => item.Length <= 253)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(6)
+            .ToList();
         settings.Policy.Normalize();
         settings.Notifications ??= new();
         settings.Notifications.Normalize();

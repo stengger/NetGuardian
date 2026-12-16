@@ -74,6 +74,7 @@ public partial class HostsInspectorView : UserControl
 
     private void RenderCurrent()
     {
+        if (!IsInitialized || EntriesGrid is null || EmptyState is null) return;
         _rows.Clear();
         if (_report is null)
         {

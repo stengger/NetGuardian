@@ -32,4 +32,5 @@ public sealed class AppSettings
     public NotificationSettings Notifications { get; set; } = new();
     public List<WifiProfile> Profiles { get; set; } = [];
     public List<string> ExcludedWifiSsids { get; set; } = [];
+    public List<string> CustomDiagnosticTargets { get; set; } = [];
 }

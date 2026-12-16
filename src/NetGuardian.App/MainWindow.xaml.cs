@@ -223,6 +223,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ResetQualityUi();
         InitializeSpeedTest();
         InitializeHostsInspector();
+        InitializeMultiTargetDiagnostic();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
         RefreshConfiguration();
@@ -2072,6 +2073,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         RecentRecoveryTitle.Text = _localizer.T("RecentRecovery");
         RecentRecoveryEmpty.Text = _localizer.T("NoRecoveryHistory");
         QualityToolsTab.Header = _localizer.T("ConnectivityTab");
+        MultiTargetToolsTab.Header = _localizer.T("MultiTargetTab");
+        MultiTargetView.ApplyLocalization(_localizer);
         AdapterConfigTab.Header = _localizer.T("AdapterOverview");
         DnsConfigTab.Header = _localizer.T("DnsTools");
         HostsConfigTab.Header = _localizer.T("HostsTab");
@@ -3122,6 +3125,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _websiteSession.Cancel();
         _ipSession.Cancel();
         _diagnosticSession.Cancel();
+        _multiTargetSession.Cancel();
         _qualityCancellation?.Cancel();
         _immediateCheckCancellation?.Cancel();
         DisposeNotifyIcon();

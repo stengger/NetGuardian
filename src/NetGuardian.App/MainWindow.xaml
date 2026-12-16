@@ -1139,6 +1139,9 @@
 
                                 </Grid>
                             </TabItem>
+                            <TabItem x:Name="MultiTargetToolsTab" Header="多目标">
+                                <views:MultiTargetDiagnosticView x:Name="MultiTargetView" />
+                            </TabItem>
                         </TabControl>
                         <!-- 与模板共用表头高度和操作列宽度，按钮仍由窗口负责事件和本地化。 -->
                         <Grid Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingBlockGap}">
