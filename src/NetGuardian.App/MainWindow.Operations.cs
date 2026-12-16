@@ -399,36 +399,48 @@ public partial class MainWindow
         }
     }
 
-    private void ExportDiagnosticBundle_Click(object sender, RoutedEventArgs e)
+    private async void ExportDiagnosticBundle_Click(object sender, RoutedEventArgs e)
     {
-        var choice = new DiagnosticBundleExportDialog(_localizer) { Owner = this };
-        if (choice.ShowDialog() != true) return;
-        var mode = choice.SelectedMode;
-        var label = _localizer.T(mode == DiagnosticExportMode.Detailed ? "DiagnosticDetailed" : "DiagnosticPrivacy");
-        var dlg = new SaveFileDialog
-        {
-            Filter = _localizer.T("DiagnosticZipFilter"),
-            FileName = $"NetGuardian-Diagnostic-{mode}-{DateTimeOffset.Now:yyyyMMdd-HHmm}.zip",
-            DefaultExt = ".zip"
-        };
-        if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FileName))
-        {
-            return;
-        }
+        if (_resourcesCleaned || _isExiting || !ExportDiagnosticBundleButton.IsEnabled) return;
+        ExportDiagnosticBundleButton.IsEnabled = false;
+        var label = _localizer.T("DiagnosticPrivacy");
 
         try
         {
+            var choice = new DiagnosticBundleExportDialog(_localizer) { Owner = this };
+            if (choice.ShowDialog() != true || _resourcesCleaned || _isExiting) return;
+            var mode = choice.SelectedMode;
+            if (mode == DiagnosticExportMode.Detailed) label = _localizer.T("DiagnosticDetailed");
+            var dlg = new SaveFileDialog
+            {
+                Filter = _localizer.T("DiagnosticZipFilter"),
+                FileName = $"NetGuardian-Diagnostic-{mode}-{DateTimeOffset.Now:yyyyMMdd-HHmm}.zip",
+                DefaultExt = ".zip"
+            };
+            if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FileName)
+                || _resourcesCleaned || _isExiting) return;
+
+            // 在 UI 线程固定导出参数和完整设置副本，后台不访问对话框或绑定对象。
+            var path = dlg.FileName;
             var dataDir = Path.GetDirectoryName(_store.Path);
-            var result = DiagnosticBundleExporter.Export(dlg.FileName, _settings, dataDir, mode: mode);
+            var snapshot = System.Text.Json.JsonSerializer.Deserialize<NetGuardian.Core.Settings.AppSettings>(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(_settings))!;
+            var result = await Task.Run(() => DiagnosticBundleExporter.Export(path, snapshot, dataDir, mode: mode));
+            if (_resourcesCleaned || _isExiting) return;
             var msg = string.Format(_localizer.T("DiagnosticBundleExportSuccess"), label, result.FileCount, result.OutputZipPath);
             OperationsBundleStatusText.Text = msg;
             ShowFeedback(_localizer.T("ExportDiagnosticBundleButton"), msg, FeedbackSeverity.Success);
         }
         catch (Exception ex)
         {
+            if (_resourcesCleaned || _isExiting) return;
             var msg = string.Format(_localizer.T("DiagnosticBundleExportFailed"), label, ex.Message);
             OperationsBundleStatusText.Text = msg;
             ShowFeedback(_localizer.T("ExportDiagnosticBundleButton"), msg, FeedbackSeverity.Danger);
+        }
+        finally
+        {
+            if (!_resourcesCleaned) ExportDiagnosticBundleButton.IsEnabled = true;
         }
     }
 }

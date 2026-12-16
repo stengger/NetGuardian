@@ -1157,44 +1157,58 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             summary.OutageEpisodes, summary.RecoverySuccesses, summary.RecoveryAttempts);
     }
 
-    private void ExportLogs_Click(object sender, RoutedEventArgs e)
+    private async void ExportLogs_Click(object sender, RoutedEventArgs e)
     {
+        if (_exportingLogs || _resourcesCleaned) return;
+        _exportingLogs = true;
+        ExportLogsButton.IsEnabled = false;
         try
         {
-            using var dialog = new Forms.FolderBrowserDialog
-            {
-                ShowNewFolderButton = true
-            };
-            if (dialog.ShowDialog() != Forms.DialogResult.OK)
-            {
-                return;
-            }
+            var choice = new LogExportDialog(_localizer) { Owner = this };
+            if (choice.ShowDialog() != true || _resourcesCleaned) return;
+            var picker = new Microsoft.Win32.OpenFolderDialog { Title = _localizer.T("LogExportChoose") };
+            if (picker.ShowDialog(this) != true || _resourcesCleaned) return;
 
-            var sourceDirectories = new[] { _fileLog is FileLogSink sink ? sink.Directory : null, _journal.Directory }
-                .Where(directory => !string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-                .Select(directory => directory!)
-                .Distinct(StringComparer.OrdinalIgnoreCase);
+            ExportLogsButton.Content = _localizer.T("LogExportBusy");
+            var parent = picker.FolderName;
+            var sources = LogSources();
+            var options = choice.Options;
+            var language = new Localizer();
+            language.SetLanguage(_localizer.Language);
+            var result = await Task.Run(() => EventLogExporter.Export(parent, sources, options, language, DateTimeOffset.Now));
+            if (_resourcesCleaned) return;
 
-            var copied = 0;
-            foreach (var directory in sourceDirectories)
-            {
-                foreach (var pattern in new[] { "app-*.log", "events-*.jsonl", "crash.log" })
+            var message = EventLogExporter.Summary(result, _localizer) + Environment.NewLine + result.Folder;
+            var severity = result.Failed > 0 && result.Copied == 0 ? FeedbackSeverity.Danger
+                : result.Failed > 0 || result.InvalidRecords > 0 ? FeedbackSeverity.Warning
+                : result.Copied == 0 ? FeedbackSeverity.Info : FeedbackSeverity.Success;
+            RootSnackbar.ShowMessage(_localizer.T("ExportLogs"), message, severity.ToString(),
+                _localizer.T("LogExportOpen"), () =>
                 {
-                    foreach (var file in Directory.EnumerateFiles(directory, pattern))
+                    try
                     {
-                        File.Copy(file, System.IO.Path.Combine(dialog.SelectedPath, System.IO.Path.GetFileName(file)), overwrite: true);
-                        copied++;
+                        if (!Directory.Exists(result.Folder)) throw new DirectoryNotFoundException();
+                        Process.Start(new ProcessStartInfo(result.Folder) { UseShellExecute = true })?.Dispose();
                     }
-                }
-            }
-
-            Log(copied > 0
-                ? string.Format(_localizer.T("ExportLogsDone"), dialog.SelectedPath)
-                : _localizer.T("ExportLogsNone"));
+                    catch (Exception)
+                    {
+                        ShowFeedback(_localizer.T("ExportLogs"), _localizer.T("LogExportOpenFailed"), FeedbackSeverity.Warning);
+                    }
+                });
         }
         catch (Exception ex)
         {
-            Log(string.Format(_localizer.T("ExportLogsFailed"), ex.Message));
+            if (!_resourcesCleaned)
+                ShowFeedback(_localizer.T("ExportLogs"), string.Format(_localizer.T("ExportLogsFailed"), ex.Message), FeedbackSeverity.Danger);
+        }
+        finally
+        {
+            _exportingLogs = false;
+            if (!_resourcesCleaned)
+            {
+                ExportLogsButton.Content = _localizer.T("ExportLogs");
+                ExportLogsButton.IsEnabled = true;
+            }
         }
     }
 

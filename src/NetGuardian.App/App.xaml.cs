@@ -225,6 +225,8 @@ public partial class App : Application
         }
     }
 
+    private static readonly CrashLogWriter CrashWriter = new();
+
     private static void WriteCrashLog(Exception exception)
     {
         try
@@ -232,10 +234,7 @@ public partial class App : Application
             var directory = Path.Combine(
                 NetGuardian.Core.Runtime.GuardianPaths.DefaultDirectory,
                 "logs");
-            Directory.CreateDirectory(directory);
-            File.AppendAllText(
-                Path.Combine(directory, "crash.log"),
-                $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}{Environment.NewLine}{exception}{Environment.NewLine}{Environment.NewLine}");
+            CrashWriter.Write(directory, exception, DateTimeOffset.Now);
         }
         catch
         {

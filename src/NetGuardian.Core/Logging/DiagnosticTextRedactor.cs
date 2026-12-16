@@ -6,6 +6,9 @@ namespace NetGuardian.Core.Logging;
 public static class DiagnosticTextRedactor
 {
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
+    // 覆盖普通 Windows 路径、日志内嵌 JSON 的双反斜杠及 file URI。
+    internal const string ProfilePath = @"(?i:(?<root>[a-z]:[\\/]+Users[\\/]+|/home/|/Users/)(?<user>[^\\/:*?""<>|\r\n]+))";
+    internal const string InterfaceGuid = @"(?i:(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f]))";
     internal const string MacToken =
         @"(?<![0-9a-f])(?<!\b[0-9a-f]{1,4}:)([0-9a-f]{2}(?<separator>[:-])[0-9a-f]{2}\k<separator>[0-9a-f]{2})(?:\k<separator>[0-9a-f]{2}){3}(?![0-9a-f:]|\.[0-9])";
     private static readonly Regex MacPattern = new(MacToken,

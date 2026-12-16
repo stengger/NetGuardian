@@ -10,9 +10,25 @@ namespace NetGuardian.Core.Logging;
 internal sealed class DiagnosticBundleRedactor
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
+    private const string Label = @"(?:ssid|wi-?fi|RecoverySwitchWifi|RecoveryReconnectCurrent|RecoveryWifiConnected|" +
+        @"RecoveryPortalAuth(?:Started|Completed|Paused)|PrimaryFailback(?:Started|Succeeded)|候选(?:网络)?)";
+    private const string LogPrefix = @"^(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?: [+-]\d\d:\d\d)?[ \t]+)?(?:\[[^\]\r\n]+\][ \t]+)?";
+    private const string Verification = @"[ \t]+(?:密码验证失败|密码已验证|password verification failed|password was verified)";
+    private const string Priority = @"[ \t]*[(（][ \t]*(?:优先级|priority)\b";
+    private const string Connected = @"(?:已通过|Internet access verified through)[ \t]+";
+    private const string Metadata = @"[ \t]+(?:[\w-]+[:=：]|v?\d+\.\d+\.\d+\b|\d{4}-\d\d-\d\d|\d+%|\d+ ms\b)";
+    // 日志中的名称可含空格。遇到下一字段、句末、参数分隔符或诊断数字即止，不跨行。
     private static readonly Regex SsidLabel = new(
-        @"(?i)(?<![a-z])(?:ssid|wi-?fi)\s*(?:[:=：·]\s*|(?=[“""]))(?:""(?<name>[^""\r\n]+)""|“(?<name>[^”\r\n]+)”|'(?<name>[^'\r\n]+)'|(?<name>[^\s,;，。；·""']+))",
-        RegexOptions.CultureInvariant, Timeout);
+        @"(?<![a-z])" + Label + @"[ \t]*(?:[:=：·][ \t]*|(?=[“""']))" +
+        @"(?:""(?<name>[^""\r\n]+)""|“(?<name>[^”\r\n]+)”|'(?<name>[^'\r\n]+)'|" +
+        @"(?<name>[^\r\n,;，。；·|]+?)(?=[ \t]*(?:\.?\r?$|[,;，。；·|])|" + Metadata + "|" + Priority + "))",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant, Timeout);
+    private static readonly Regex WifiMessage = new(
+        LogPrefix + @"(?<name>[^\r\n]{1,64}?)(?=" + Verification + ")|" +
+        Connected + @"(?<name>[^\r\n]{1,64}?)(?= 验证公网连接|\.\r?$)|" +
+        "(?:" + LogPrefix + @"|[；;。|][ \t]*|ms left\. [ \t]*)(?:" + Label + @"[ \t]*[:=：·][ \t]*)?" +
+        @"(?<name>[^；;。|\r\n]{1,64}?)(?=" + Priority + ")",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant, Timeout);
     private static readonly Regex ProxyHost = new(
         @"(?i)(?<prefix>^|[;,\s])(?<scheme>(?:[a-z0-9]+=(?!/))?(?:[a-z0-9+.-]+://)?)(?:[^;,\s/@]+@)?(?<host>\[[^\]]+\]|" +
         IPv6 + @"|[^;,\s/:?]+)",
@@ -30,6 +46,9 @@ internal sealed class DiagnosticBundleRedactor
     private readonly Dictionary<string, string> _ipv4 = [];
     private readonly Dictionary<string, string> _ipv6 = [];
     private readonly Dictionary<string, string> _hosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _vpn = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _users = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _interfaces = new(StringComparer.OrdinalIgnoreCase);
     private Regex? _identifiers;
 
     public DiagnosticBundleRedactor(AppSettings settings, DiagnosticExportMode mode)
@@ -37,7 +56,11 @@ internal sealed class DiagnosticBundleRedactor
         _privacy = mode == DiagnosticExportMode.Privacy;
         foreach (var profile in settings.Profiles)
         {
-            if (_privacy) RegisterWifi(profile.Ssid);
+            if (_privacy)
+            {
+                RegisterWifi(profile.Ssid);
+                RegisterOrigin(profile.PortalAuth?.AllowedOrigin);
+            }
             if (profile.PortalAuth?.CredentialId is { Length: > 0 } id) _secrets.Add(id);
         }
         if (_privacy)
@@ -100,16 +123,32 @@ internal sealed class DiagnosticBundleRedactor
             case JsonValueKind.Object:
                 writer?.WriteStartObject();
                 var incident = (element.TryGetProperty("Kind", out var kind) || element.TryGetProperty("kind", out kind))
-                    && kind.ValueKind == JsonValueKind.String && kind.GetString() is
-                        "Failure" or "PublicVerified" or "Inconclusive" or "SwitchAttempt" or "ReconnectAttempt" or "WifiAssociated";
+                    && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
+                var vpn = field.Equals("ActiveVpnInterfaces", StringComparison.OrdinalIgnoreCase);
                 foreach (var property in element.EnumerateObject())
                 {
                     writer?.WritePropertyName(property.Name);
                     if (DiagnosticTextRedactor.IsSensitiveKey(property.Name))
                         writer?.WriteStringValue("[已脱敏]");
+                    else if (_privacy && vpn && property.Name is "Name" or "name" or "Description" or "description"
+                        && property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() is { Length: > 0 } name)
+                    {
+                        if (!_vpn.ContainsKey(name)) _identifiers = null;
+                        var alias = Map(_vpn, name, "VPN");
+                        writer?.WriteStringValue(alias);
+                    }
                     else
-                        Visit(property.Value, incident && (property.NameEquals("Target") || property.NameEquals("target"))
-                            ? "ssid" : property.Name, writer);
+                    {
+                        var target = property.Name.Equals("Target", StringComparison.OrdinalIgnoreCase)
+                            && property.Value.ValueKind == JsonValueKind.String && incident switch
+                            {
+                                "Failure" or "PublicVerified" or "Inconclusive" or "SwitchAttempt" or "ReconnectAttempt"
+                                    or "WifiAssociated" or "RecoverySwitchWifi" => true,
+                                "ActionStarted" or "ActionResult" => property.Value.GetString() is not ("DNS" or "WlanService" or "Adapter"),
+                                _ => false
+                            };
+                        Visit(property.Value, target ? "ssid" : property.Name, writer);
+                    }
                 }
                 writer?.WriteEndObject();
                 break;
@@ -120,6 +159,7 @@ internal sealed class DiagnosticBundleRedactor
                 break;
             case JsonValueKind.String:
                 var value = element.GetString()!;
+                if (_privacy && field.Equals("allowedOrigin", StringComparison.OrdinalIgnoreCase)) RegisterOrigin(value);
                 var ssid = field.Equals("excludedWifiSsids", StringComparison.OrdinalIgnoreCase)
                     || (field.EndsWith("ssid", StringComparison.OrdinalIgnoreCase) && !field.EndsWith("bssid", StringComparison.OrdinalIgnoreCase));
                 if (_privacy && ssid && value.Length != 0)
@@ -127,8 +167,11 @@ internal sealed class DiagnosticBundleRedactor
                     RegisterWifi(value);
                     writer?.WriteStringValue(_wifi[value]);
                 }
-                else if (writer is null) DiscoverLabels(value);
-                else writer.WriteStringValue(Clean(value, field));
+                else
+                {
+                    if (_privacy) DiscoverLabels(value);
+                    writer?.WriteStringValue(Clean(value, field));
+                }
                 break;
             default:
                 if (writer is not null) element.WriteTo(writer);
@@ -139,6 +182,15 @@ internal sealed class DiagnosticBundleRedactor
     private void DiscoverLabels(string text)
     {
         foreach (Match match in SsidLabel.Matches(text)) RegisterWifi(match.Groups["name"].Value);
+        foreach (Match match in WifiMessage.Matches(text)) RegisterWifi(match.Groups["name"].Value);
+    }
+
+    private void RegisterOrigin(string? origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Host.Length == 0
+            || IPAddress.TryParse(uri.Host.Trim('[', ']'), out _) || _hosts.ContainsKey(uri.Host)) return;
+        Map(_hosts, uri.Host, "Host");
+        _identifiers = null;
     }
 
     private void RegisterWifi(string name)
@@ -154,14 +206,22 @@ internal sealed class DiagnosticBundleRedactor
     private Regex Identifiers()
     {
         // 一次匹配完成替换，防止短名称拆开长名称或二次替换刚生成的匿名标识。
-        // 纯数字名称只在结构化字段、明确标签或引号中替换，保留日期、版本、信号及耗时。
-        const string labeled = @"(?<=(?i:ssid|wi-?fi)[ \t]*[:=：·][ \t]*|[""“'])";
-        var names = _wifiSpellings.Keys.OrderByDescending(n => n.Length)
-            .Select(n => (n.All(char.IsDigit) ? labeled : "") + Regex.Escape(n));
+        // 数字、日期和版本形式的名称仅在明确的网络语境中替换。
+        const string labeled = @"(?<=(?i:" + Label + @"[ \t]*[:=：·][ \t]*|" + Connected + @")|[""“'])";
+        var names = _wifiSpellings.Keys.OrderByDescending(n => n.Length).Select(n =>
+        {
+            var escaped = Regex.Escape(n);
+            return n.All(c => char.IsDigit(c) || c is '.' or ':' or '-')
+                ? "(?:" + labeled + escaped + "|" + escaped + "(?=(?i:" + Verification + "|" + Priority + ")))"
+                : escaped;
+        });
         var wifi = _wifi.Count == 0 ? "" : @"(?<wifi>(?<![a-zA-Z0-9_])(?:" + string.Join("|", names) + @")(?![a-zA-Z0-9_]))|";
         var hosts = _hosts.Keys.OrderByDescending(n => n.Length).Select(Regex.Escape);
         var host = _hosts.Count == 0 ? "" : @"(?<host>(?i:(?<![a-z0-9_-])(?:" + string.Join("|", hosts) + @")(?![a-z0-9_-])))|";
-        return new Regex(host + wifi + $"(?<device>{Device})|(?<mac>(?i:{DiagnosticTextRedactor.MacToken}))|(?<ip>{IPv4}|{IPv6})",
+        var vpnNames = _vpn.Keys.OrderByDescending(n => n.Length).Select(Regex.Escape);
+        var vpn = _vpn.Count == 0 ? "" : @"(?<vpn>(?i:(?<![a-z0-9_-])(?:" + string.Join("|", vpnNames) + @")(?![a-z0-9_-])))|";
+        return new Regex(host + vpn + wifi + DiagnosticTextRedactor.ProfilePath + $"|(?<guid>{DiagnosticTextRedactor.InterfaceGuid})|" +
+            $"(?<device>{Device})|(?<mac>(?i:{DiagnosticTextRedactor.MacToken}))|(?<ip>{IPv4}|{IPv6})",
             RegexOptions.CultureInvariant, Timeout);
     }
 
@@ -187,8 +247,12 @@ internal sealed class DiagnosticBundleRedactor
         }
         if (!_privacy || field is "State" or "state" or "Type" or "type" or "Kind" or "kind" or "lastSeenReleaseNotesVersion")
             return text;
+        if (field is "Detail" or "detail" or "Details" or "details" && _wifi.TryGetValue(text, out var exact)) return exact;
         return (_identifiers ??= Identifiers()).Replace(text, m =>
         {
+            if (m.Groups["user"].Success) return m.Groups["root"].Value + Map(_users, Uri.UnescapeDataString(m.Groups["user"].Value), "User");
+            if (m.Groups["guid"].Success) return Map(_interfaces, m.Value, "Interface");
+            if (m.Groups["vpn"].Success) return _vpn[m.Value];
             if (m.Groups["wifi"].Success) return _wifiSpellings[m.Value];
             if (m.Groups["host"].Success) return _hosts[m.Value];
             if (m.Groups["device"].Success) return Map(_devices, m.Value.Replace(@"\\", @"\"), "Device");

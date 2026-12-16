@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
@@ -23,7 +24,7 @@ public sealed record DiagnosticBundleResult(
 public static class DiagnosticBundleExporter
 {
     private const int DefaultRecentDays = 7;
-    private const long MaxSingleLogFileBytes = 5L * 1024 * 1024;
+    private const int MaxSingleLogFileBytes = 5 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -37,7 +38,12 @@ public static class DiagnosticBundleExporter
         string? dataDirectory = null,
         ProxyAndVpnSnapshot? proxySnapshotOverride = null,
         int recentDays = DefaultRecentDays,
-        DiagnosticExportMode mode = DiagnosticExportMode.Privacy)
+        DiagnosticExportMode mode = DiagnosticExportMode.Privacy) =>
+        ExportAt(outputZipPath, settings, dataDirectory, proxySnapshotOverride, recentDays, mode, DateTimeOffset.UtcNow);
+
+    internal static DiagnosticBundleResult ExportAt(
+        string outputZipPath, AppSettings settings, string? dataDirectory, ProxyAndVpnSnapshot? proxySnapshotOverride,
+        int recentDays, DiagnosticExportMode mode, DateTimeOffset nowUtc)
     {
         if (string.IsNullOrWhiteSpace(outputZipPath))
         {
@@ -47,9 +53,8 @@ public static class DiagnosticBundleExporter
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         var baseDir = string.IsNullOrWhiteSpace(dataDirectory) ? GuardianPaths.DefaultDirectory : dataDirectory;
         var days = Math.Clamp(recentDays, 1, 30);
-        var nowUtc = DateTimeOffset.UtcNow;
-        var cutoffLocalDate = DateOnly.FromDateTime(nowUtc.ToLocalTime().DateTime.AddDays(-(days - 1)));
-        var cutoffMonth = new DateOnly(cutoffLocalDate.Year, cutoffLocalDate.Month, 1);
+        var today = DateOnly.FromDateTime(nowUtc.LocalDateTime);
+        var cutoffLocalDate = today.AddDays(1 - days);
 
         var outputDir = Path.GetDirectoryName(outputZipPath);
         if (!string.IsNullOrWhiteSpace(outputDir))
@@ -59,6 +64,7 @@ public static class DiagnosticBundleExporter
 
         var tempZip = outputZipPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var includedEntries = new List<string>();
+        var details = new List<FileDetail>();
         var redactor = new DiagnosticBundleRedactor(settings, mode);
         var settingsJson = JsonSerializer.Serialize(BuildRedactedSettingsPayload(settings), JsonOptions);
         var proxyJson = JsonSerializer.Serialize(proxySnapshotOverride ?? ProxyAndVpnInspector.Inspect(), JsonOptions);
@@ -72,39 +78,57 @@ public static class DiagnosticBundleExporter
             files.Add((Path.Combine(baseDir, name), $"optimization/{name}"));
 
         var logsDir = Path.Combine(baseDir, "logs");
-        if (Directory.Exists(logsDir))
+        try
         {
             foreach (var file in Directory.GetFiles(logsDir).OrderBy(Path.GetFileName, StringComparer.Ordinal))
             {
                 var name = Path.GetFileName(file);
-                if (ShouldIncludeLogFile(name, cutoffLocalDate, cutoffMonth))
+                if (ShouldIncludeLogFile(name, cutoffLocalDate, today))
                     files.Add((file, $"logs/{name}"));
             }
+        }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            details.Add(new FileDetail("logs/") { ReadFailed = true, ReadError = ex.GetType().Name });
         }
 
         // 先从结构化事件及有标签的日志识别名称，避免较早的文件中出现未关联的明文。
         // 逐文件读取，两遍之间只保留映射，避免在内存或临时目录中堆积原始日志。
+        var sources = files.Select(file => (file.Source, Detail: new FileDetail(file.Entry))).ToList();
         if (mode == DiagnosticExportMode.Privacy)
         {
-            foreach (var (source, entry) in files)
-                if (ReadOptionalFile(source, entry) is { } text)
-                    redactor.Discover(entry, text);
+            foreach (var (source, detail) in sources)
+                if (ReadOptionalFile(source, detail) is { } text)
+                    redactor.Discover(detail.Entry, text);
         }
         try
         {
             using (var archive = ZipFile.Open(tempZip, ZipArchiveMode.Create, Encoding.UTF8))
             {
-                void Write(string entry, string content)
+                void Write(FileDetail detail, string content)
                 {
-                    WriteTextEntry(archive, entry, redactor.Redact(entry, content));
+                    var entry = detail.Entry;
+                    var text = PrepareEntry(detail, content, redactor, cutoffLocalDate, today);
+                    details.Add(detail);
+                    if (text is null) return;
+                    WriteTextEntry(archive, entry, text);
+                    detail.ExportedBytes = Encoding.UTF8.GetByteCount(text);
                     includedEntries.Add(entry);
                 }
 
-                Write("settings.redacted.json", settingsJson);
-                Write("environment/proxy-vpn.json", proxyJson);
-                foreach (var (source, entry) in files)
-                    if (ReadOptionalFile(source, entry) is { } text)
-                        Write(entry, text);
+                Write(new FileDetail("settings.redacted.json"), settingsJson);
+                Write(new FileDetail("environment/proxy-vpn.json"), proxyJson);
+                foreach (var (source, detail) in sources)
+                {
+                    if (mode == DiagnosticExportMode.Privacy && (detail.ReadFailed || detail.OriginalBytes is null))
+                    {
+                        if (detail.ReadFailed) details.Add(detail);
+                        continue;
+                    }
+                    if (ReadOptionalFile(source, detail) is { } text) Write(detail, text);
+                    else if (detail.ReadFailed) details.Add(detail);
+                }
 
                 var manifest = new
                 {
@@ -118,10 +142,15 @@ public static class DiagnosticBundleExporter
                         ?? "unknown",
                     osDescription = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
                     recentDays = days,
+                    startLocalDate = cutoffLocalDate,
+                    endLocalDate = today,
+                    maxLogBytes = MaxSingleLogFileBytes,
+                    fileDetails = details,
                     excludedSensitiveDirectories = new[] { "portal-credentials" },
                     files = includedEntries
                 };
-                WriteTextEntry(archive, "manifest.json", JsonSerializer.Serialize(manifest, JsonOptions));
+                WriteTextEntry(archive, "manifest.json", JsonSerializer.Serialize(manifest,
+                    new JsonSerializerOptions(JsonOptions) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
                 includedEntries.Add("manifest.json");
             }
 
@@ -192,60 +221,172 @@ public static class DiagnosticBundleExporter
         };
     }
 
-    private static bool ShouldIncludeLogFile(string fileName, DateOnly cutoffDate, DateOnly cutoffMonth)
+    private sealed class FileDetail(string entry)
+    {
+        public string Entry { get; } = entry;
+        public long? OriginalBytes { get; set; }
+        public int ExportedBytes { get; set; }
+        public int? OriginalCount { get; set; }
+        public int ScannedCount { get; set; }
+        public int ExportedCount { get; set; }
+        public int InvalidCount { get; set; }
+        public int OutOfRangeCount { get; set; }
+        public DateOnly? StartLocalDate { get; set; }
+        public DateOnly? EndLocalDate { get; set; }
+        public bool Truncated { get; set; }
+        public bool ReadFailed { get; set; }
+        public string? ReadError { get; set; }
+    }
+
+    private static bool ShouldIncludeLogFile(string fileName, DateOnly cutoffDate, DateOnly today)
     {
         if (fileName.StartsWith("app-", StringComparison.OrdinalIgnoreCase)
             && fileName.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
             && fileName.Length == "app-yyyyMMdd.log".Length
-            && DateOnly.TryParseExact(fileName.AsSpan(4, 8), "yyyyMMdd", out var logDate))
+            && DateOnly.TryParseExact(fileName.AsSpan(4, 8), "yyyyMMdd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var logDate))
         {
-            return logDate >= cutoffDate;
+            return logDate >= cutoffDate && logDate <= today;
         }
 
-        if (fileName.StartsWith("events-", StringComparison.OrdinalIgnoreCase)
+        // 月卷按写入时的偏移量命名，换算本地日期最多跨两天（±14 小时）。
+        var earliest = cutoffDate.AddDays(-2);
+        var prefix = fileName.StartsWith("events-", StringComparison.OrdinalIgnoreCase) ? "events-" : "quality-baseline-";
+        return fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             && fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-            && fileName.Length == "events-yyyyMM.jsonl".Length
-            && DateOnly.TryParseExact(fileName.AsSpan(7, 6), "yyyyMM", out var eventMonth))
-        {
-            return eventMonth >= cutoffMonth;
-        }
-
-        if (fileName.StartsWith("quality-baseline-", StringComparison.OrdinalIgnoreCase)
-            && fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-            && fileName.Length == "quality-baseline-yyyyMM.jsonl".Length
-            && DateOnly.TryParseExact(fileName.AsSpan(17, 6), "yyyyMM", out var baselineMonth))
-        {
-            return baselineMonth >= cutoffMonth;
-        }
-
-        return false;
+            && fileName.Length == prefix.Length + "yyyyMM.jsonl".Length
+            && DateOnly.TryParseExact(fileName.AsSpan(prefix.Length, 6), "yyyyMM", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var month)
+            && month >= earliest.AddDays(1 - earliest.Day) && month <= today.AddDays(2);
     }
 
-    private static string? ReadOptionalFile(string path, string entry)
+    private static string? PrepareEntry(FileDetail detail, string content, DiagnosticBundleRedactor redactor,
+        DateOnly cutoff, DateOnly today)
     {
-        if (!File.Exists(path)) return null;
+        var entry = detail.Entry;
+        detail.OriginalBytes ??= Encoding.UTF8.GetByteCount(content);
+        if (!entry.StartsWith("logs/", StringComparison.Ordinal))
+        {
+            detail.OriginalCount = detail.ScannedCount = detail.ExportedCount = 1;
+            return redactor.Redact(entry, content);
+        }
+
+        var jsonLines = entry.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
+        var dates = new List<DateOnly>();
+        if (jsonLines)
+        {
+            var field = entry.StartsWith("logs/events-", StringComparison.OrdinalIgnoreCase) ? "ts" : "Timestamp";
+            using var reader = new StringReader(content);
+            var filtered = new StringBuilder();
+            while (reader.ReadLine() is { } line)
+            {
+                detail.ScannedCount++;
+                if (ReadLocalDate(line, field) is not { } date) detail.InvalidCount++;
+                else if (date < cutoff || date > today) detail.OutOfRangeCount++;
+                else
+                {
+                    dates.Add(date);
+                    filtered.Append(line).Append('\n');
+                }
+            }
+            content = filtered.ToString();
+        }
+        else detail.ScannedCount = CountLines(content);
+        // 截断时没有读取整个源文件，不能把尾段行数当作原始总行数。
+        if (!detail.Truncated) detail.OriginalCount = detail.ScannedCount;
+        var result = redactor.Redact(entry, content);
+        const string marker = "[NetGuardian] 已截断日志头部，仅保留末尾完整行。\n";
+        if (Encoding.UTF8.GetByteCount(result) > MaxSingleLogFileBytes) detail.Truncated = true;
+        var header = detail.Truncated && !jsonLines ? marker : "";
+        if (detail.Truncated)
+        {
+            // JSON 转义和替换标识可能增加字节数，输出同样按完整行限制。
+            var bytes = Encoding.UTF8.GetBytes(result);
+            var start = bytes.Length - MaxSingleLogFileBytes + Encoding.UTF8.GetByteCount(header);
+            if (start > 0)
+            {
+                while (start < bytes.Length && bytes[start - 1] != '\n') start++;
+                result = Encoding.UTF8.GetString(bytes, start, bytes.Length - start);
+            }
+        }
+        detail.ExportedCount = CountLines(result);
+        if (detail.ExportedCount == 0 && jsonLines) return null;
+        if (jsonLines)
+        {
+            var exported = dates.TakeLast(detail.ExportedCount);
+            detail.StartLocalDate = exported.Min();
+            detail.EndLocalDate = exported.Max();
+        }
+        else if (detail.ExportedCount > 0)
+            detail.StartLocalDate = detail.EndLocalDate = DateOnly.ParseExact(Path.GetFileName(entry).AsSpan(4, 8),
+                "yyyyMMdd", CultureInfo.InvariantCulture);
+        return header + result;
+    }
+
+    private static int CountLines(string text) =>
+        text.AsSpan().Count('\n') + (text.Length > 0 && !text.EndsWith('\n') ? 1 : 0);
+
+    private static DateOnly? ReadLocalDate(string line, string field)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            // 兼容月卷中带 Time 的状态快照。普通事件缺失或损坏 ts 时不猜测日期。
+            if (!root.TryGetProperty(field, out var value) &&
+                !(field == "ts" && root.TryGetProperty("CurrentSsid", out _) && root.TryGetProperty("Time", out value)))
+                return null;
+            return value.ValueKind == JsonValueKind.String && value.TryGetDateTimeOffset(out var stamp)
+                ? DateOnly.FromDateTime(stamp.LocalDateTime) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static string? ReadOptionalFile(string path, FileDetail detail)
+    {
+        var log = detail.Entry.StartsWith("logs/", StringComparison.Ordinal);
         try
         {
             // 固定清单内的文件也可能是指向凭据目录的符号链接。
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
                 (File.GetAttributes(Path.GetDirectoryName(Path.GetFullPath(path))!) & FileAttributes.ReparsePoint) != 0)
-                return null;
-            using var fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var truncated = entry.StartsWith("logs/", StringComparison.Ordinal) && fs.Length > MaxSingleLogFileBytes;
-            if (truncated)
             {
-                fs.Seek(-MaxSingleLogFileBytes, SeekOrigin.End);
-                // 丢弃首个残缺行，也避免从 UTF-8 多字节字符中间解码。
-                while (fs.ReadByte() is var b && b != -1 && b != '\n') { }
+                detail.ReadFailed = true;
+                detail.ReadError = "ReparsePoint";
+                return null;
+            }
+            using var fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // 固定第一遍看到的长度，避免第二遍混入未经发现的追加数据。
+            detail.OriginalBytes ??= fs.Length;
+            var length = detail.OriginalBytes.Value;
+            if (log)
+            {
+                detail.Truncated = length > MaxSingleLogFileBytes;
+                var partial = false;
+                if (detail.Truncated)
+                {
+                    fs.Position = length - MaxSingleLogFileBytes - 1;
+                    partial = fs.ReadByte() != '\n';
+                }
+                var bytes = new byte[Math.Min(length, MaxSingleLogFileBytes)];
+                fs.ReadExactly(bytes);
+                var start = partial ? Array.IndexOf(bytes, (byte)'\n') + 1 : 0;
+                if (partial && start == 0) return "";
+                return Encoding.UTF8.GetString(bytes, start, bytes.Length - start).TrimStart('\uFEFF');
             }
             using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            var content = reader.ReadToEnd();
-            return truncated && entry.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
-                ? "[NetGuardian] 已截断日志头部，仅保留末尾完整行。\n" + content : content;
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (!log && detail.OriginalBytes is null && ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 并发替换或独占锁定时跳过该文件，写入压缩包失败仍向上报告。
+            detail.ReadFailed = true;
+            detail.ReadError = $"{ex.GetType().Name} 0x{ex.HResult:X8}";
             return null;
         }
     }

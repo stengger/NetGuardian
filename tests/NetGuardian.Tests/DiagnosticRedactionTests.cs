@@ -24,11 +24,12 @@ public sealed class DiagnosticRedactionTests : IDisposable
             ExcludedWifiSsids = ["Guest"],
             LastSeenReleaseNotesVersion = "1.7.11"
         };
+        var stamp = DateTimeOffset.Now.ToString("O");
         var status = JsonSerializer.Serialize(new
         {
             CurrentSsid = name, Gateway = "192.168.1.20", Address = "2001:db8::42",
             Bssid = "AA-BB-CC-DD-EE-FF", DeviceId = device, SignalPercent = 86,
-            State = "Offline", Time = "2026-12-15T08:09:10+08:00", Detail = "EventOnly"
+            State = "Offline", Time = stamp, Detail = "EventOnly"
         });
         Directory.CreateDirectory(Path.Combine(directory, "alerts"));
         var now = DateTime.Now;
@@ -68,7 +69,7 @@ public sealed class DiagnosticRedactionTests : IDisposable
             Assert.Equal("Device-01", root.GetProperty("DeviceId").GetString());
             Assert.Equal(86, root.GetProperty("SignalPercent").GetInt32());
             Assert.Equal("Offline", root.GetProperty("State").GetString());
-            Assert.Equal("2026-12-15T08:09:10+08:00", root.GetProperty("Time").GetString());
+            Assert.Equal(stamp, root.GetProperty("Time").GetString());
             Assert.Matches(@"^WiFi-\d+$", root.GetProperty("Detail").GetString());
         }
         var proxy = Read("environment/proxy-vpn.json");

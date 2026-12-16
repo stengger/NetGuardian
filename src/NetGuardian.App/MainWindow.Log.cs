@@ -60,13 +60,15 @@ public partial class MainWindow
         IncidentsReportTab.Focus();
     }
 
+    private bool _exportingLogs;
+
+    private Dictionary<string, string> LogSources() => EventLogExporter.Sources(
+        Path.Combine(GuardianPaths.UserDirectory, "logs"), Path.Combine(GuardianPaths.MachineDirectory, "logs"),
+        (_fileLog as FileLogSink)?.Directory, _journal.Directory);
+
     private void InitializePersistedLogs()
     {
-        var directories = new[]
-        {
-            (_fileLog as FileLogSink)?.Directory, _journal.Directory,
-            Path.Combine(GuardianPaths.MachineDirectory, "logs"), Path.Combine(GuardianPaths.UserDirectory, "logs")
-        }.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!);
+        var directories = LogSources().Values;
         _incidentReader = new(directories);
         _observationReader = new(directories);
         _persistedLogReader = new(directories, MaxLogLines, localizer: _localizer);
