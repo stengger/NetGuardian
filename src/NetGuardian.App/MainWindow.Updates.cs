@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,8 @@ public partial class MainWindow
     private UpdateClient _updateHttp = null!;
     private readonly UpdateStorage _updateStorage = new();
     private readonly CancellationTokenSource _autoUpdateLifetime = new();
+    private int _updateNetworkRestored;
+    private bool _automaticSession;
     private PendingReleaseNotesStore _pendingReleaseNotes = null!;
     private UpdateSettingsControls? _updateSettingsControls;
     private UpdateSession? _updateSession;
@@ -62,22 +65,66 @@ public partial class MainWindow
 
     private async Task RunAutomaticUpdateAsync(CancellationToken lifetime)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(5), lifetime); }
-        catch (OperationCanceledException) { return; }
         if (lifetime.IsCancellationRequested || _updateSession is not { } session) return;
+
+        bool Active() => !lifetime.IsCancellationRequested && !_isExiting && !_resourcesCleaned;
+        bool Enabled() => _store.TryLoadPrimary(out var latest) ? latest.AutoDownloadUpdates
+            : _isFirstRun && !File.Exists(_store.Path);
+
+        void SaveSchedule()
+        {
+            // 只合并调度进度，避免常驻窗口用启动时的配置覆盖其他设置。
+            if (_store.TryLoadPrimary(out var latest))
+            {
+                if (!latest.AutoDownloadUpdates) throw new OperationCanceledException();
+                AutoUpdateSchedule.Read(_settings).Apply(latest);
+                _store.Save(latest);
+            }
+            else if (_isFirstRun && !File.Exists(_store.Path)) SaveSettings();
+            else throw new IOException();
+        }
 
         var coordinator = new AutoUpdateCoordinator(_settings,
             () => UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory),
-            () => !lifetime.IsCancellationRequested && !_isExiting && !_resourcesCleaned,
+            Active,
             () => session.Phase, () => session.IsBusy || _isUpdatePreparing,
-            SaveSettings, session.CheckAsync, DownloadUpdateAsync, () => session.Error, LogAutomaticUpdateError);
-        if (await coordinator.TryRunAsync() && IsUpdateWindowVisible && session.Downloaded is { } downloaded)
-            ShowFeedback(_localizer.T("UpdateTitle"),
-                string.Format(_localizer.T("UpdateAutoDownloadReady"), downloaded.Version), FeedbackSeverity.Success);
+            SaveSchedule, session.CheckAsync, DownloadUpdateAsync, () => session.Error, LogAutomaticUpdateError,
+            stillEnabled: Enabled);
+        var healthy = _reportSelection.Report?.Ok == true;
+        try { NetworkChange.NetworkAvailabilityChanged += UpdateNetworkAvailabilityChanged; }
+        catch (NetworkInformationException ex) { LogAutomaticUpdateError(ex); }
+        AutoDownloadUpdatesCheckBox.Unchecked += CancelAutomaticUpdate;
+        await AutoUpdateSchedule.RunAsync(async () =>
+        {
+            if (!Active() || session.IsBusy || _isUpdatePreparing) return;
+            var report = _reportSelection.Report;
+            var restored = Interlocked.Exchange(ref _updateNetworkRestored, 0) != 0 ||
+                !healthy && report is { Ok: true } && report.CheckedAt > _settings.LastAutoUpdateCheckUtc;
+            healthy = report?.Ok == true;
+            _automaticSession = true;
+            try
+            {
+                if (await coordinator.TryRunAsync(restored) && Active() && IsUpdateWindowVisible &&
+                    session.Downloaded is { } downloaded)
+                    ShowFeedback(_localizer.T("UpdateTitle"),
+                        string.Format(_localizer.T("UpdateAutoDownloadReady"), downloaded.Version), FeedbackSeverity.Success);
+            }
+            finally { _automaticSession = false; }
+        }, lifetime);
+    }
+
+    private void UpdateNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) =>
+        Interlocked.Exchange(ref _updateNetworkRestored, e.IsAvailable ? 1 : 0);
+
+    private void CancelAutomaticUpdate(object sender, RoutedEventArgs e)
+    {
+        if (_automaticSession) _updateSession?.Cancel();
     }
 
     private void StopAutomaticUpdate()
     {
+        NetworkChange.NetworkAvailabilityChanged -= UpdateNetworkAvailabilityChanged;
+        AutoDownloadUpdatesCheckBox.Unchecked -= CancelAutomaticUpdate;
         _autoUpdateLifetime.Cancel();
         _autoUpdateLifetime.Dispose();
     }
@@ -89,7 +136,8 @@ public partial class MainWindow
         if (error is OperationCanceledException)
             Log(_localizer.T("UpdateAutoOperationCancelledLog"));
         else
-            Log(string.Format(_localizer.T("UpdateAutoOperationFailedLog"), error.Message), UiLogLevel.Warning);
+            Log(string.Format(_localizer.T("UpdateAutoOperationFailedLog"),
+                AutoUpdateCoordinator.DescribeFailure(error, _updateHttp.Signed?.Status)), UiLogLevel.Warning);
     }
 
     private void QueueReleaseNotes()
@@ -167,12 +215,14 @@ public partial class MainWindow
     private async void UpdateCheck_Click(object sender, RoutedEventArgs e)
     {
         if (_updateSession is null || _isUpdatePreparing || _updateSession.IsBusy) return;
+        _automaticSession = false;
         await _updateSession.CheckAsync();
     }
 
     private async void UpdateDownload_Click(object sender, RoutedEventArgs e)
     {
         if (_updateSession is null || _isUpdatePreparing || _updateSession.IsBusy || _updateSession.Release is null) return;
+        _automaticSession = false;
         await DownloadUpdateAsync();
     }
 

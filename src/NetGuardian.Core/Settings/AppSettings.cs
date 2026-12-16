@@ -20,6 +20,8 @@ public sealed class AppSettings
     public bool ShowReleaseNotesAfterUpdate { get; set; } = true;
     public string? LastSeenReleaseNotesVersion { get; set; }
     public DateTimeOffset? LastAutoUpdateCheckUtc { get; set; }
+    public int AutoUpdateNetworkFailures { get; set; }
+    public bool AutoUpdateRecoveryUsed { get; set; }
     public int LogRetentionDays { get; set; } = 14;
     // 整机重启只能作为设备故障的最后兜底，默认关闭。
     public bool EnableComputerRestart { get; set; }
