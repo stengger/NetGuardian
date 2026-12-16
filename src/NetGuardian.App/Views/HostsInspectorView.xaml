@@ -1,0 +1,83 @@
+<UserControl x:Class="NetGuardian.App.Views.HostsInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
+             Focusable="False" UseLayoutRounding="True"
+             FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}">
+    <Border Style="{DynamicResource SectionBorderStyle}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Margin="{DynamicResource SpacingBlockGap}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}">
+                    <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SummaryText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="LocateFileButton" Style="{DynamicResource SecondaryButtonStyle}" Click="LocateFile_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="RefreshButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Refresh_Click" />
+                </WrapPanel>
+            </Grid>
+
+            <Border x:Name="AnomalyBanner" Grid.Row="1" Visibility="Collapsed"
+                    Background="{DynamicResource WarningSurfaceBrush}"
+                    BorderBrush="{DynamicResource StatusWarningBrush}"
+                    BorderThickness="{DynamicResource StrokeControlThickness}"
+                    CornerRadius="{DynamicResource CornerCard}"
+                    Padding="{DynamicResource SpacingCompactCardPadding}"
+                    Margin="{DynamicResource SpacingBlockGap}">
+                <StackPanel>
+                    <TextBlock x:Name="AnomalyBannerTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="AnomalyBannerDetail" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Grid Grid.Row="2" Margin="{DynamicResource SpacingBlockGap}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ui:TextBox x:Name="SearchTextBox" TextChanged="Filter_Changed" Margin="{DynamicResource SpacingInlineGap}" />
+                <ComboBox x:Name="FilterComboBox" Grid.Column="1" MinWidth="170" SelectedIndex="0" SelectionChanged="Filter_Changed">
+                    <ComboBoxItem x:Name="FilterActiveItem" Tag="active" />
+                    <ComboBoxItem x:Name="FilterAnomaliesItem" Tag="anomalies" />
+                    <ComboBoxItem x:Name="FilterAllItem" Tag="all" />
+                </ComboBox>
+            </Grid>
+
+            <Grid Grid.Row="3">
+                <DataGrid x:Name="EntriesGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                          RowStyle="{DynamicResource GridRowStyle}" ColumnHeaderStyle="{DynamicResource GridHeaderStyle}"
+                          ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn x:Name="LineColumn" Binding="{Binding LineText}" Width="64" MinWidth="56" ElementStyle="{DynamicResource GridCenteredTextStyle}" HeaderStyle="{DynamicResource GridCenteredHeaderStyle}" />
+                        <DataGridTextColumn x:Name="IpColumn" Binding="{Binding IpAddress}" Width="150" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="HostColumn" Binding="{Binding Hostname}" Width="1.6*" MinWidth="170" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="StatusColumn" Binding="{Binding StatusText}" Width="160" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="CommentColumn" Binding="{Binding Comment}" Width="1.4*" MinWidth="120" ElementStyle="{DynamicResource GridTextStyle}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <Border x:Name="EmptyState" Style="{DynamicResource EmptyStateStyle}" Visibility="Collapsed">
+                    <StackPanel>
+                        <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                        <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <TextBlock x:Name="CopyFeedbackText" Grid.Row="4" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+    </Border>
+</UserControl>

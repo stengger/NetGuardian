@@ -48,8 +48,13 @@ internal static class PanelNavigationPresenter
                 tools.SelectedItem = window.FindName("QualityToolsTab");
                 tag = "ToolsPanel";
                 break;
-            case "NetworkPanel": case "DnsPanel":
-                config.SelectedItem = window.FindName(tag == "NetworkPanel" ? "AdapterConfigTab" : "DnsConfigTab");
+            case "NetworkPanel": case "DnsPanel": case "HostsConfigTab":
+                config.SelectedItem = window.FindName(tag switch
+                {
+                    "NetworkPanel" => "AdapterConfigTab",
+                    "DnsPanel" => "DnsConfigTab",
+                    _ => "HostsConfigTab"
+                });
                 tag = "ConfigurationWorkspace";
                 break;
         }
@@ -76,6 +81,13 @@ internal static class PanelNavigationPresenter
         Grid.SetColumn(bar, inline ? 1 : 0);
         Grid.SetColumnSpan(bar, inline ? 1 : 2);
         bar.Visibility = selectedAction is null ? Visibility.Collapsed : Visibility.Visible;
+        if (window.FindName("AdapterTargetSelectorHost") is UIElement adapterSelector)
+        {
+            adapterSelector.Visibility = target.Name == "ConfigurationWorkspace"
+                && context is "AdapterConfigTab" or "DnsConfigTab"
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
         ((UIElement)window.FindName("HomeMonitorActions")).Visibility = target.Name == "StatusPanel" ? Visibility.Visible : Visibility.Collapsed;
         ((TextBlock)window.FindName("PageTitleText")).Text = localizer.T(target.Title);
         var subtitle = (TextBlock)window.FindName("PageSubtitleText");

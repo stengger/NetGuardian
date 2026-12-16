@@ -222,6 +222,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeDnsControls();
         ResetQualityUi();
         InitializeSpeedTest();
+        InitializeHostsInspector();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
         RefreshConfiguration();
@@ -776,6 +777,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (sender != e.OriginalSource || sender is not TabControl { IsVisible: true }) return;
         PanelNavigationPresenter.Show(this, sender == ToolsTabControl ? "ToolsPanel" : sender == ReportsTabs ? "ReportsWorkspace" : "ConfigurationWorkspace", _localizer);
         if (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible) RefreshProxyAndVpnBanners();
+        if (HostsConfigTab.IsVisible && !_hostsLoadedOnce) _ = RefreshHostsInspectorAsync();
     }
 
     private Button? _metricReturnTarget;
@@ -829,6 +831,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (tag is "ConfigurationWorkspace" or "ToolsPanel" && (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible))
         {
             RefreshProxyAndVpnBanners();
+        }
+        if (tag is "ConfigurationWorkspace" or "HostsConfigTab" && HostsConfigTab.IsVisible && !_hostsLoadedOnce)
+        {
+            _ = RefreshHostsInspectorAsync();
         }
     }
 
@@ -2068,6 +2074,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         QualityToolsTab.Header = _localizer.T("ConnectivityTab");
         AdapterConfigTab.Header = _localizer.T("AdapterOverview");
         DnsConfigTab.Header = _localizer.T("DnsTools");
+        HostsConfigTab.Header = _localizer.T("HostsTab");
+        HostsInspectorView.ApplyLocalization(_localizer);
         RecentEventsTitle.Text = _localizer.T("RecentEvents");
         UpdateWeeklySummary();
         ScanButton.Content = _localizer.T("Scan");

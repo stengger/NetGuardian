@@ -1265,8 +1265,11 @@
                                 </Grid>
                             </Border>
                         </TabItem>
+                        <TabItem x:Name="HostsConfigTab" Header="HOSTS 检查">
+                            <views:HostsInspectorView x:Name="HostsInspectorView" />
+                        </TabItem>
                     </TabControl>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="{DynamicResource SpacingFieldGap}">
+                    <StackPanel x:Name="AdapterTargetSelectorHost" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="{DynamicResource SpacingFieldGap}">
                         <TextBlock x:Name="AdapterTargetLabel" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
                         <ComboBox x:Name="AdapterTargetComboBox" MinWidth="180" MaxWidth="260" SelectionChanged="ConfigurationTarget_Changed" AutomationProperties.LabeledBy="{Binding ElementName=AdapterTargetLabel}" ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" />
                     </StackPanel>
