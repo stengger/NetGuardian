@@ -6,6 +6,7 @@ public sealed class ConnectivityReport
 {
     public string? NetworkContext { get; init; }
     public DateTimeOffset? SampleStartedAt { get; init; }
+    public bool WifiQueryFailed { get; init; }
     public bool IsLightweight { get; init; }
     public NetworkState State { get; init; }
     public PortalEvidence PortalEvidence { get; init; }

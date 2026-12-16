@@ -81,7 +81,7 @@ public sealed partial class MonitoringEngine
         return line.Length <= limit ? line : line[..limit] + "…";
     }
 
-    private async Task<(bool Attempted, bool Connected)> TrySwitchWifiAsync(
+    private async Task<(bool Attempted, bool Connected, bool NearbyNetworks)> TrySwitchWifiAsync(
         MonitorPolicy policy, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
         DateTimeOffset roundDeadline, bool retry = false)
     {
@@ -95,6 +95,7 @@ public sealed partial class MonitoringEngine
         else window.CancelAfter(budget);
         var profiles = _profilesProvider().ToArray();
         var scanResult = "扫描未完成";
+        var nearbyNetworks = false;
         var visible = 0;
         var fallback = 0;
         var cooling = 0;
@@ -128,6 +129,7 @@ public sealed partial class MonitoringEngine
             var completed = scan.Status == WifiScanStatus.Completed;
             if (completed)
             {
+                nearbyNetworks = scan.Networks.Count > 0;
                 foreach (var network in scan.Networks.Where(n => n.IsConnectable))
                     signals[network.Ssid] = Math.Max(network.SignalPercent, signals.GetValueOrDefault(network.Ssid));
             }
@@ -236,7 +238,7 @@ public sealed partial class MonitoringEngine
                     ResetBackupRetry();
                     _previousSwitchFailures.Clear();
                     if (!attempt.PortalReported) Raise(EngineEventKind.RecoveryWifiConnected, ssid);
-                    return (true, true);
+                    return (true, true, nearbyNetworks);
                 }
                 failed.Add(ssid);
                 token.ThrowIfCancellationRequested();
@@ -277,7 +279,7 @@ public sealed partial class MonitoringEngine
             Raise(EngineEventKind.RecoveryWifiSwitchSummary, scanResult, profiles.Length, visible + fallback,
                 summary.Skipped, requests, reason, summary);
         }
-        return (requests > 0, false);
+        return (requests > 0, false, nearbyNetworks);
     }
 
     private bool WasRecentlyVerified(string ssid) => _recentVerifiedWifi.TryGetValue(ssid, out var verifiedAt)

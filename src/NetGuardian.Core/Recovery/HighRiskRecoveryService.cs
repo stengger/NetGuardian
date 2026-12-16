@@ -36,7 +36,10 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
             start = await _commands.RunAsync("net.exe", ["start", "WlanSvc"], cleanup.Token);
         }
         var output = string.Join(Environment.NewLine, new[] { stop.Output, start.Output }.Where(text => !string.IsNullOrWhiteSpace(text)));
-        return new SystemCommandResult(start.ExitCode, output);
+        // 只有系统明确报告服务原本未运行时，启动成功才足以确认恢复。
+        var alreadyStopped = !stop.Ok && System.Text.RegularExpressions.Regex.IsMatch(stop.Output, @"(?i)NET HELPMSG\s+3521\b");
+        return new SystemCommandResult(!start.Ok || stop.Ok || alreadyStopped ? start.ExitCode : stop.ExitCode,
+            $"停止={stop.ExitCode}，启动={start.ExitCode}。{output}");
     }
 
     public async Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default)
@@ -58,7 +61,8 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
                 ["interface", "set", "interface", $"name={adapterName}", "admin=enabled"], cleanup.Token);
         }
         var output = string.Join(Environment.NewLine, new[] { disable.Output, enable.Output }.Where(text => !string.IsNullOrWhiteSpace(text)));
-        return new SystemCommandResult(enable.ExitCode, output);
+        return new SystemCommandResult(!enable.Ok || disable.Ok ? enable.ExitCode : disable.ExitCode,
+            $"禁用={disable.ExitCode}，启用={enable.ExitCode}。{output}");
     }
 }
 

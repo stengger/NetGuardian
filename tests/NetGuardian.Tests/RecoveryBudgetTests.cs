@@ -84,6 +84,17 @@ public sealed class RecoveryBudgetTests : IDisposable
     }
 
     [Fact]
+    public void 其他进程持有预算写锁时禁止重复执行()
+    {
+        Directory.CreateDirectory(_directory);
+        var budget = new RecoveryBudget(_directory);
+        var now = DateTimeOffset.UtcNow;
+        using (File.Create(Path.Combine(_directory, "recovery-budget.json.write.lock")))
+            Assert.Equal(RecoveryBudgetDecision.Unavailable, budget.Reserve("Adapter", now, TimeSpan.FromHours(1)).Decision);
+        Assert.True(budget.TryReserve("Adapter", now, TimeSpan.FromHours(1)));
+    }
+
+    [Fact]
     public void 冷却中的预约返回剩余时间()
     {
         var now = DateTimeOffset.UtcNow;

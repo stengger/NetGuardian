@@ -374,8 +374,11 @@ internal sealed class FakeWifiClient : IWifiClient
     public Func<string?>? ReadCurrentSsid { get; set; }
     public string? ConnectedAdapterName { get; set; }
 
+    public Func<WifiConnectionInfo>? ReadConnection { get; set; }
+
     public async Task<WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default)
     {
+        if (ReadConnection is not null) return ReadConnection();
         var ssid = await GetCurrentSsidAsync(cancellationToken);
         return new(true, !string.IsNullOrWhiteSpace(ssid), ssid, ConnectedAdapterName);
     }

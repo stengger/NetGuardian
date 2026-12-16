@@ -83,6 +83,7 @@ var settings = initialSettings;
 var budget = new RecoveryBudget(directory);
 var deviceFailures = new DeviceFailureTracker();
 var state = "Starting";
+var operation = "启动守护";
 ConnectivityReport? lastReport = null;
 var progressTicks = DateTimeOffset.UtcNow.UtcTicks;
 var processStartedAt = new DateTimeOffset(Process.GetCurrentProcess().StartTime);
@@ -95,12 +96,15 @@ var useMachineCredentials = string.Equals(
     StringComparison.OrdinalIgnoreCase);
 var portalCredentials = new DpapiPortalCredentialStore(directory, useMachineCredentials);
 var portalAuthenticator = new EdgeCdpPortalAuthenticator();
+MonitorPolicy? ReadHighRiskPolicy() => store.TryLoadPrimary(out var current) ? current.Policy : null;
 using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), commands,
     () => Volatile.Read(ref settings).Policy,
     () => Volatile.Read(ref settings).Profiles,
     highRiskService: new BudgetedRecoveryService(new HighRiskRecoveryService(commands), budget,
         () => TimeSpan.FromMinutes(Volatile.Read(ref settings).Policy.HighRiskCooldownMinutes),
-        deviceFailures.RecordRecoveryAttempt),
+        deviceFailures.RecordRecoveryAttempt,
+        action => RecoveryPlanner.AllowsHighRiskAction(ReadHighRiskPolicy(), action, DateTimeOffset.Now)),
+    highRiskPolicy: ReadHighRiskPolicy,
     networkChanges: new NetworkChangeSource(),
     portalAuthenticator: portalAuthenticator,
     portalCredentials: portalCredentials,
@@ -232,7 +236,7 @@ using var control = new GuardianControlSession(GuardianPaths.MachineDirectory, l
 
 try
 {
-    log.Write($"后台守护启动，进程 {Environment.ProcessId}，配置 {settingsPath}");
+    log.Write($"后台守护启动，进程 {Environment.ProcessId}，版本 {typeof(MonitoringEngine).Assembly.GetName().Version}，配置 {Path.GetFileName(settingsPath)}，机器配置={useMachineCredentials}");
     profileInventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
     WifiProfileAvailability.Apply(settings.Profiles, profileInventory);
     nextInventoryCheck = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -242,6 +246,7 @@ try
     var statusWriteFailing = false;
     while (!cancellation.IsCancellationRequested)
     {
+        operation = "检查 stop.request";
         var stopRequest = Path.Combine(directory, "stop.request");
         if (File.Exists(stopRequest))
         {
@@ -249,11 +254,14 @@ try
             cancellation.Cancel();
             break;
         }
+        operation = "手动控制 manual-control.json";
         control.Poll(DateTimeOffset.UtcNow);
+        operation = "热加载 settings.json";
         if (store.TryLoad(out var loaded))
         {
             if (DateTimeOffset.UtcNow >= nextInventoryCheck)
             {
+                operation = "刷新 Windows 无线配置";
                 var inventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
                 if (inventory.Success) profileInventory = inventory;
                 else log.Write($"Windows 无线配置暂不可读取，保留最近有效候选：{inventory.Error}");
@@ -267,6 +275,7 @@ try
         if (engine.IsChecking && DateTimeOffset.UtcNow.UtcTicks - Interlocked.Read(ref progressTicks) > TimeSpan.FromMinutes(10).Ticks)
             throw new TimeoutException("监控引擎十分钟没有进展，退出供计划任务重新启动。");
         // 心跳写入失败不能结束守护进程，否则内存中的恢复冷却与失败计数会随重启丢失。
+        operation = "写入 guardian-status.json";
         var statusWritten = GuardianStatusStore.TryWrite(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : state, engine.IsChecking,
             Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion),
@@ -274,7 +283,9 @@ try
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
         else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");
         statusWriteFailing = !statusWritten;
+        operation = "首次探测";
         if (firstCheck.IsCompleted) await firstCheck;
+        operation = "复核设备与 recovery-budget.json";
         if (!control.IsManualControl && !engine.IsChecking && ComputerRestartPlanner.ShouldRestart(settings,
             Volatile.Read(ref lastReport)?.State ?? NetworkState.Healthy,
             deviceFailures.FailedSince, DateTimeOffset.UtcNow,
@@ -283,20 +294,20 @@ try
             // 重启前重新核对设备层，禁止依据恢复前的陈旧报告重启电脑。
             var fresh = await wifi.GetAdapterDiagnosticsAsync(cancellation.Token);
             // 设备复核可能耗时，发出重启命令前重新读取磁盘上的最新授权。
-            if (store.TryLoad(out var restartSettings) && fresh.ProblemCode is > 0 && !engine.IsChecking
+            if (store.TryLoadPrimary(out var restartSettings) && fresh.ProblemCode is > 0 and not 22 && !engine.IsChecking
                 && ComputerRestartPlanner.ShouldRestart(restartSettings, NetworkState.AdapterFault,
                     deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted)
                 && budget.TryReserve("ComputerRestart", DateTimeOffset.UtcNow, TimeSpan.FromHours(24)))
             {
                 // 持久化预算也可能耗时，命令前再次核对当前授权与维护时段。
-                if (control.IsManualControl || engine.IsChecking || !store.TryLoad(out var finalSettings)
+                if (control.IsManualControl || engine.IsChecking || !store.TryLoadPrimary(out var finalSettings)
                     || !ComputerRestartPlanner.ShouldRestart(finalSettings, NetworkState.AdapterFault,
                         deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted))
                     continue;
                 log.Write("设备故障持续超过门槛，已预留24小时重启预算；将在60秒后重启电脑。");
                 await commands.RunAsync("shutdown.exe", ["/r", "/t", "60", "/c", "NetGuardian：持续无线设备故障，执行已授权的恢复重启"], cancellation.Token);
             }
-            else if (fresh.ProblemCode is null or 0) deviceFailures.Record(NetworkState.Healthy, DateTimeOffset.UtcNow);
+            else if (fresh.ProblemCode is null or 0 or 22) deviceFailures.Record(NetworkState.Healthy, DateTimeOffset.UtcNow);
         }
         await Task.Delay(control.IsManualControl ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(5), cancellation.Token);
     }
@@ -304,7 +315,7 @@ try
 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
 catch (Exception ex)
 {
-    log.Write($"后台异常退出：{ex}");
+    log.Write($"后台异常退出：版本 {typeof(MonitoringEngine).Assembly.GetName().Version}，进程 {Environment.ProcessId}，阶段 {operation}，HRESULT 0x{ex.HResult:X8}，{ex.GetType().FullName}，{ex.StackTrace}");
     Console.Error.WriteLine(ex);
     return 1;
 }

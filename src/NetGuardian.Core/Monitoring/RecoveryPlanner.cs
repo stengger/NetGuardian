@@ -174,6 +174,19 @@ public static class RecoveryPlanner
         return new HighRiskDecision(HighRiskDecisionKind.Proceed, TimeSpan.Zero);
     }
 
+    public static bool AllowsHighRiskAction(MonitorPolicy? policy, string action, DateTimeOffset now)
+    {
+        if (policy is null || !policy.EnableHighRiskRecovery || policy.IsRecoverySuppressed(now, out _)) return false;
+        // 旧配置只提供总开关。
+        var legacy = !policy.EnableWlanServiceRestart && !policy.EnableAdapterRestart;
+        return action switch
+        {
+            "WlanService" => legacy || policy.EnableWlanServiceRestart,
+            "Adapter" => legacy || policy.EnableAdapterRestart,
+            _ => false
+        };
+    }
+
     /// <summary>仅设备或 WLAN 层故障允许重启服务/网卡，上游故障优先切换网络。</summary>
     public static bool IsDeviceLayerFailure(NetworkState state) => state is
         NetworkState.WifiDisabled or NetworkState.WifiDisconnected or NetworkState.AdapterFault;

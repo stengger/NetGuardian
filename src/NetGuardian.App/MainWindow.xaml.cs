@@ -164,7 +164,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             () => _profiles.ToList(),
             highRiskService: new BudgetedRecoveryService(new HighRiskRecoveryService(commandRunner),
                 new RecoveryBudget(dataDirectory),
-                () => TimeSpan.FromMinutes(_settings.Policy.HighRiskCooldownMinutes)),
+                () => TimeSpan.FromMinutes(_settings.Policy.HighRiskCooldownMinutes),
+                authorized: action => RecoveryPlanner.AllowsHighRiskAction(_settings.Policy, action, DateTimeOffset.Now)
+                    && _store.TryLoadPrimary(out var saved)
+                    && RecoveryPlanner.AllowsHighRiskAction(saved.Policy, action, DateTimeOffset.Now)),
+            highRiskPolicy: () => _store.TryLoadPrimary(out var current) ? current.Policy : null,
             networkChanges: new NetworkChangeSource(),
             portalAuthenticator: _portalAuthenticator,
             portalCredentials: _portalCredentials,

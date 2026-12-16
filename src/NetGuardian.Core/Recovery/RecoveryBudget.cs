@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NetGuardian.Core.Runtime;
 using NetGuardian.Core.SystemCommands;
 
 namespace NetGuardian.Core.Recovery;
@@ -30,7 +31,7 @@ public sealed class RecoveryBudget(string directory)
             var path = Path.Combine(directory, FileName);
             try
             {
-                Directory.CreateDirectory(directory);
+                using var lease = AtomicStateFile.Acquire(path);
                 var history = Load(path);
                 if (history is null) return ResetCorruptRecord(path, now);
                 if (LastRun(history, action) is { } previous && now - previous < cooldown)
@@ -41,7 +42,7 @@ public sealed class RecoveryBudget(string directory)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return new(RecoveryBudgetDecision.Unavailable, Reason: $"无法读写恢复预算记录 {FileName}：{ex.Message}");
+                return new(RecoveryBudgetDecision.Unavailable, Reason: $"无法读写恢复预算记录 {AtomicStateFile.Describe(path, ex)}");
             }
         }
     }
@@ -71,8 +72,7 @@ public sealed class RecoveryBudget(string directory)
 
     private static void Save(string path, Dictionary<string, DateTimeOffset> history)
     {
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(history));
-        File.Move(path + ".tmp", path, overwrite: true);
+        AtomicStateFile.Write(path, JsonSerializer.Serialize(history));
     }
 }
 
@@ -85,7 +85,7 @@ public sealed class RecoveryBudgetDeniedException(string action, RecoveryBudgetR
 }
 
 public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, RecoveryBudget budget, Func<TimeSpan> cooldown,
-    Action<string>? recoveryAttemptCompleted = null) : IHighRiskRecoveryService
+    Action<string>? recoveryAttemptCompleted = null, Func<string, bool>? authorized = null) : IHighRiskRecoveryService
 {
     public Task<SystemCommandResult> RestartWlanServiceAsync(CancellationToken cancellationToken = default) =>
         RunAsync("WlanService", inner.RestartWlanServiceAsync, cancellationToken);
@@ -99,12 +99,14 @@ public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, Reco
         var reservation = budget.Reserve(action, DateTimeOffset.UtcNow, cooldown());
         // 未取得预算时动作没有发出，不能伪装成一次普通的命令失败。
         if (!reservation.Granted) throw new RecoveryBudgetDeniedException(action, reservation);
-        try { return await run(token); }
-        finally
-        {
-            // 冷却跳过与取消均不能充当已执行完恢复的证据。
-            if (!token.IsCancellationRequested) recoveryAttemptCompleted?.Invoke(action);
-        }
+        token.ThrowIfCancellationRequested();
+        if (authorized?.Invoke(action) == false)
+            throw new RecoveryBudgetDeniedException(action, new(RecoveryBudgetDecision.Unavailable,
+                Reason: "预算预留后授权已失效，本次未执行。"));
+        var result = await run(token);
+        // 未启动、异常、超时或失败均不作为升级至整机重启的完成证据。
+        if (result.Ok && !token.IsCancellationRequested) recoveryAttemptCompleted?.Invoke(action);
+        return result;
     }
 }
 

@@ -390,7 +390,8 @@ public sealed class UnattendedEngineTests
         policy.EnableAutoSwitch = false;
         policy.EnableHighRiskRecovery = true;
         policy.HighRiskAfterFailedRounds = 1;
-        using var engine = Engine(new(), new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
+        // 此处验证疑似设备异常时的升级路径，避免默认的可见热点触发扫描保护。
+        using var engine = Engine(new() { ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible()) }, new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
         engine.Start();
         await engine.CheckNowAsync();
         Assert.Contains(commands.Invocations, c => c.FileName == "net.exe");
@@ -538,7 +539,8 @@ public sealed class UnattendedEngineTests
         policy.EnableWlanServiceRestart = wlan;
         policy.EnableAdapterRestart = adapter;
         policy.HighRiskAfterFailedRounds = 1;
-        using var engine = Engine(new(), new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
+        // 此处验证疑似设备异常时的升级路径，避免默认的可见热点触发扫描保护。
+        using var engine = Engine(new() { ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible()) }, new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
         engine.Start();
         await engine.CheckNowAsync();
         Assert.Contains(commands.Invocations, c => c.FileName == expected);
@@ -554,7 +556,8 @@ public sealed class UnattendedEngineTests
         policy.EnableHighRiskRecovery = true;
         policy.HighRiskAfterFailedRounds = 1;
         var probes = 0;
-        using var engine = Engine(new(), new((s, _) => Task.FromResult(Report(s,
+        // 此处验证疑似设备异常时的升级路径，避免默认的可见热点触发扫描保护。
+        using var engine = Engine(new() { ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible()) }, new((s, _) => Task.FromResult(Report(s,
             probes++ < 2 ? NetworkState.WifiDisconnected : NetworkState.InternetIssue))), policy, commands);
         engine.Start();
         await engine.CheckNowAsync();
@@ -586,7 +589,8 @@ public sealed class UnattendedEngineTests
         policy.EnableAutoSwitch = false;
         policy.EnableHighRiskRecovery = true;
         policy.HighRiskAfterFailedRounds = 1;
-        using var engine = Engine(new(), new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
+        // 此处验证疑似设备异常时的升级路径，避免默认的可见热点触发扫描保护。
+        using var engine = Engine(new() { ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible()) }, new((s, _) => Task.FromResult(Report(s, NetworkState.WifiDisconnected))), policy, commands);
         engine.Start();
         await engine.CheckNowAsync();
         Assert.Contains(commands.Invocations, c => c.FileName == "netsh.exe");

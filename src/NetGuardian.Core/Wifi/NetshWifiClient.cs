@@ -121,7 +121,7 @@ public sealed partial class NetshWifiClient : IWifiClient
             }
 
             return new WifiConnectionInfo(
-                ReadSucceeded: true,
+                ReadSucceeded: connected || state?.ToLowerInvariant() is "disconnected" or "已断开连接" or "已断开" or "未连接",
                 Connected: connected,
                 Ssid: connected ? rawSsid : null,
                 AdapterName: Read("Name", "名称"),
@@ -136,8 +136,9 @@ public sealed partial class NetshWifiClient : IWifiClient
                 ReceiveRateMbps: connected ? ParseRateMbps(Read("Receive rate (Mbps)", "接收速率(Mbps)", "接收速率 (Mbps)")) : null,
                 TransmitRateMbps: connected ? ParseRateMbps(Read("Transmit rate (Mbps)", "传输速率(Mbps)", "传输速率 (Mbps)")) : null);
         }).ToList();
-        return connections.FirstOrDefault(item => item.Connected) ?? connections.FirstOrDefault(item => item.AdapterName is not null)
-            ?? new(true, false);
+        return connections.FirstOrDefault(item => item.Connected) ?? connections.FirstOrDefault(item => item.AdapterName is not null && !item.ReadSucceeded)
+            ?? connections.FirstOrDefault(item => item.ReadSucceeded)
+            ?? new(false, false, Error: "未能识别无线接口状态。");
     }
 
     public async Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default)
