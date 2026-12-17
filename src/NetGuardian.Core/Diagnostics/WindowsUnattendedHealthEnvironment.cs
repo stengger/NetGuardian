@@ -25,7 +25,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
 
     public WindowsUnattendedHealthEnvironment(ISystemCommandRunner? commands = null, string? machineDirectory = null)
     {
-        _commands = commands ?? new ProcessCommandRunner(outputEncoding: Encoding.UTF8);
+        _commands = commands ?? ProcessCommandRunner.CreateWindowsDefault();
         _machineDirectory = string.IsNullOrWhiteSpace(machineDirectory) ? GuardianPaths.MachineDirectory : machineDirectory;
     }
 
@@ -110,6 +110,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         }
 
         var script = $$"""
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='Stop'
             try {
                 $t = Get-ScheduledTask -TaskName '{{taskName}}' -ErrorAction Stop
@@ -309,6 +310,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         if (!guid.StartsWith('{')) guid = "{" + guid + "}";
 
         var script = $$"""
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='Stop'
             $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
             $entry = Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object {
@@ -355,6 +357,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
 
         var filterList = string.Join(",", validNames.Select(n => $"'{n}'"));
         var script = $$"""
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='Stop'
             $names = @({{filterList}})
             $found = @{}
@@ -470,6 +473,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             var targetExe = app.ProcessName!.Trim();
             if (!targetExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) targetExe += ".exe";
             var runScript = $$"""
+                [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
                 $ErrorActionPreference='SilentlyContinue'
                 $targetExe = '{{targetExe}}'
                 $keys = @(

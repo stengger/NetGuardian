@@ -8,7 +8,8 @@ namespace NetGuardian.Core.Diagnostics;
 public sealed class UnattendedHealthCheckService
 {
     public const string DefaultTaskName = "NetGuardian";
-    public static readonly string[] CriticalNetworkServices = ["WlanSvc", "Dhcp", "Dnscache", "NlaSvc"];
+    public static readonly string[] CriticalNetworkServices = ["WlanSvc", "Dhcp", "Dnscache", "netprofm", "NlaSvc"];
+    private static readonly HashSet<string> OnDemandNetworkServices = new(["netprofm", "NlaSvc"], StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan HeartbeatStaleThreshold = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan HeartbeatFutureSkewThreshold = TimeSpan.FromMinutes(2);
 
@@ -374,9 +375,17 @@ public sealed class UnattendedHealthCheckService
         }
 
         var bad = services.Where(s =>
-            !s.Exists
-            || !string.Equals(s.State, "Running", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(s.StartMode, "Disabled", StringComparison.OrdinalIgnoreCase)).ToArray();
+        {
+            var isDisabled = string.Equals(s.StartMode, "Disabled", StringComparison.OrdinalIgnoreCase);
+            if (OnDemandNetworkServices.Contains(s.ServiceName))
+            {
+                // Windows 11 起 NlaSvc 默认改为手动且按需启动（核心职责由 netprofm 承载），仅在被显式禁用时判定异常。
+                return isDisabled || (!s.Exists && string.Equals(s.ServiceName, "netprofm", StringComparison.OrdinalIgnoreCase));
+            }
+            return !s.Exists
+                || !string.Equals(s.State, "Running", StringComparison.OrdinalIgnoreCase)
+                || isDisabled;
+        }).ToArray();
 
         var detail = string.Join(" | ", services.Select(s => $"{s.ServiceName}:{s.State ?? "Missing"}({s.StartMode ?? "-"})"));
         if (bad.Length > 0)

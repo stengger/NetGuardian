@@ -29,7 +29,7 @@ public sealed class NetworkConfigSnapshotService
         Func<AppSettings?, HostsInspectionReport>? hostsReader = null,
         Func<DateTimeOffset>? clock = null)
     {
-        _commands = commands ?? new ProcessCommandRunner(outputEncoding: Encoding.UTF8);
+        _commands = commands ?? ProcessCommandRunner.CreateWindowsDefault();
         _healthEnv = healthEnv ?? new WindowsUnattendedHealthEnvironment(_commands);
         _wifiTuning = wifiTuning ?? new WifiAdapterTuningService(_commands, new AdapterTuningBackupStore());
         _proxyReader = proxyReader ?? (() => ProxyAndVpnInspector.Inspect());
@@ -205,6 +205,7 @@ public sealed class NetworkConfigSnapshotService
         if (!OperatingSystem.IsWindows()) return map;
 
         const string script = """
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='SilentlyContinue'
             Get-NetAdapter | Select-Object Name,DriverVersion,DriverDate | ConvertTo-Json -Compress
             """;

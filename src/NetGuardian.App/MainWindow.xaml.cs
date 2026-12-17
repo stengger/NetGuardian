@@ -2827,7 +2827,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
         var row = _dnsRows.FirstOrDefault(item => item.Id == adapter.Id);
-        DnsCurrentText.Text = string.Format(_localizer.T("DnsCurrentAddresses"), row?.Servers ?? "—");
+        DnsCurrentText.Text = string.Format(
+            _localizer.T("DnsCurrentAddresses"),
+            row?.Servers ?? "—",
+            row?.Source ?? _localizer.T("DnsOriginUnknown"));
         UpdateDnsApplyAvailability();
     }
 
@@ -3169,7 +3172,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private sealed record WebsiteTestRow(string Name, string Status, string HttpStatus, string DnsLatency, string HttpLatency, string Address, string Detail, string TimeText);
     private sealed record IpInfoRow(string Name, string Value);
     private sealed record DiagnosticReportRow(string Item, string Result, string Advice);
-    private sealed record DnsServerRow(string Id, string Adapter, string Servers, string Source, string Status, OperationalStatus LinkState);
+    private sealed record DnsServerRow(string Id, string Adapter, string Servers, string Source, string Status, OperationalStatus LinkState, DnsOriginKind Origin = DnsOriginKind.Unknown);
     private sealed record AdapterRow(string Id, string Name, string Type, string Status, string Ipv4, string Gateway, string DnsServers,
         NetworkInterfaceType InterfaceType, OperationalStatus LinkState);
 

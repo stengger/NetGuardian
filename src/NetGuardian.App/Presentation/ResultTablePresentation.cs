@@ -13,8 +13,13 @@ public static class ResultTablePresentation
     public static readonly DependencyProperty CompactColumnsProperty = DependencyProperty.RegisterAttached(
         "CompactColumns", typeof(string), typeof(ResultTablePresentation), new PropertyMetadata("", Changed));
 
+    public static readonly DependencyProperty AutoHideRowHeaderProperty = DependencyProperty.RegisterAttached(
+        "AutoHideRowHeader", typeof(bool), typeof(ResultTablePresentation), new PropertyMetadata(false, Changed));
+
     public static string GetCompactColumns(DependencyObject target) => (string)target.GetValue(CompactColumnsProperty);
     public static void SetCompactColumns(DependencyObject target, string value) => target.SetValue(CompactColumnsProperty, value);
+    public static bool GetAutoHideRowHeader(DependencyObject target) => (bool)target.GetValue(AutoHideRowHeaderProperty);
+    public static void SetAutoHideRowHeader(DependencyObject target, bool value) => target.SetValue(AutoHideRowHeaderProperty, value);
 
     private static void Changed(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
@@ -27,15 +32,27 @@ public static class ResultTablePresentation
 
     private static void Loaded(object sender, RoutedEventArgs args) => Resize(sender, null!);
 
-    internal static double RequiredWidth(DataGrid grid) => grid.RowHeaderWidth + SystemParameters.VerticalScrollBarWidth + 4
+    internal static double RequiredWidth(DataGrid grid) => (GetAutoHideRowHeader(grid) ? 36d : grid.RowHeaderWidth) + SystemParameters.VerticalScrollBarWidth + 4
         + grid.Columns.Sum(column => column.Width.IsAbsolute ? Math.Max(column.Width.Value, column.MinWidth) : Math.Max(120, column.MinWidth));
 
     private static void Resize(object sender, SizeChangedEventArgs args)
     {
         var grid = (DataGrid)sender;
+        var compact = grid.ActualWidth > 0 && grid.ActualWidth < RequiredWidth(grid);
+        var anyCollapsed = false;
         foreach (var index in GetCompactColumns(grid).Split(',', StringSplitOptions.RemoveEmptyEntries))
             if (int.TryParse(index, out var column) && column >= 0 && column < grid.Columns.Count)
-                grid.Columns[column].Visibility = grid.ActualWidth < RequiredWidth(grid) ? Visibility.Collapsed : Visibility.Visible;
+            {
+                grid.Columns[column].Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                if (compact) anyCollapsed = true;
+            }
+
+        if (GetAutoHideRowHeader(grid))
+        {
+            // 仅在窄窗口实际折叠了列时显示左侧 > 展开行头，宽窗口下隐藏行头与 36px 占位。
+            grid.HeadersVisibility = anyCollapsed ? DataGridHeadersVisibility.All : DataGridHeadersVisibility.Column;
+            grid.RowHeaderWidth = anyCollapsed ? 36d : 0d;
+        }
     }
 
 }

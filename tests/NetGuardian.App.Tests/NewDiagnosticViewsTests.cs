@@ -289,7 +289,64 @@ public sealed class NewDiagnosticViewsTests
                 SaveAuditPng(dialog, auditDir, $"v182-ReleaseNotesDialog-{theme}.png");
             }
             finally { dialog.Close(); }
+
+            // 6. DNS 设置页：宽窗口隐藏多余 > 行头，显示自动/手动 IPv4 来源；窄窗口自动恢复行头
+            PanelNavigationPresenter.Show(window, "DnsPanel", localizer);
+            var dnsGrid = (DataGrid)window.FindName("DnsGrid");
+            dnsGrid.ItemsSource = new[]
+            {
+                new { Adapter = "WLAN", Servers = "223.5.5.5, 223.6.6.6, fe80::5e02:14ff:feb6:c2a%20", Source = NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Static, localizer), Status = "链路已连接", LinkState = "Up" },
+                new { Adapter = "以太网", Servers = "172.30.253.242, 172.30.253.241", Source = NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Automatic, localizer), Status = "链路未连接", LinkState = "Down" },
+                new { Adapter = "vEthernet (Default Switch)", Servers = "fec0:0:0:ffff::1, fec0:0:0:ffff::2", Source = NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Unknown, localizer), Status = "链路已连接", LinkState = "Up" }
+            };
+            ((TextBlock)window.FindName("DnsCurrentText")).Text = string.Format(
+                localizer.T("DnsCurrentAddresses"),
+                "223.5.5.5, 223.6.6.6",
+                NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Static, localizer));
+            ((UIElement)window.FindName("DnsEmptyText")).Visibility = Visibility.Collapsed;
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.Equal(DataGridHeadersVisibility.Column, dnsGrid.HeadersVisibility);
+            Assert.Equal(0d, dnsGrid.RowHeaderWidth);
+            AssertDataGridHeadersMatchTheme(dnsGrid, expectedHeaderBg, expectedHeaderFg, $"DnsGrid-{theme}");
+            SaveAuditPng(window, auditDir, $"v183-DnsPanel-{theme}.png");
+
+            // 窄容器下 CompactColumns 生效时应自动恢复行头展开入口
+            dnsGrid.Width = 420;
+            dnsGrid.HorizontalAlignment = HorizontalAlignment.Left;
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.Equal(DataGridHeadersVisibility.All, dnsGrid.HeadersVisibility);
+            Assert.Equal(36d, dnsGrid.RowHeaderWidth);
+            dnsGrid.ClearValue(FrameworkElement.WidthProperty);
+            dnsGrid.ClearValue(FrameworkElement.HorizontalAlignmentProperty);
+
+            // IP 信息与综合报告页纯两列表无多余 > 行头
+            var ipGrid = (DataGrid)window.FindName("IpInfoGrid");
+            var reportGrid = (DataGrid)window.FindName("ReportGrid");
+            Assert.Equal(DataGridHeadersVisibility.Column, ipGrid.HeadersVisibility);
+            Assert.Equal(0d, ipGrid.RowHeaderWidth);
+            Assert.Equal(DataGridHeadersVisibility.Column, reportGrid.HeadersVisibility);
+            Assert.Equal(0d, reportGrid.RowHeaderWidth);
         }, theme);
+    }
+
+    [Fact]
+    public void DnsOrigin_正确分类静态自动与未确认并支持中英文()
+    {
+        Assert.Equal(DnsOriginKind.Automatic, NetworkAdapterPresentation.ClassifyIpv4NameServerValue(null));
+        Assert.Equal(DnsOriginKind.Automatic, NetworkAdapterPresentation.ClassifyIpv4NameServerValue("  "));
+        Assert.Equal(DnsOriginKind.Static, NetworkAdapterPresentation.ClassifyIpv4NameServerValue("223.5.5.5,223.6.6.6"));
+        Assert.Equal(DnsOriginKind.Static, NetworkAdapterPresentation.ClassifyIpv4NameServerValue("1.1.1.1"));
+        Assert.Equal(DnsOriginKind.Unknown, NetworkAdapterPresentation.ClassifyIpv4NameServerValue("not-an-ip"));
+        Assert.Equal(DnsOriginKind.Unknown, NetworkAdapterPresentation.ReadIpv4DnsOrigin("{invalid}", true));
+        Assert.Equal(DnsOriginKind.Unknown, NetworkAdapterPresentation.ReadIpv4DnsOrigin(Guid.NewGuid().ToString("B"), false));
+
+        var zh = new Localizer();
+        var en = new Localizer();
+        en.SetLanguage("en-US");
+        Assert.Equal("自动 (IPv4)", NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Automatic, zh));
+        Assert.Equal("手动 (IPv4)", NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Static, zh));
+        Assert.Equal("Automatic (IPv4)", NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Automatic, en));
+        Assert.Equal("Manual (IPv4)", NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Static, en));
     }
 
     private static void AssertDataGridHeadersMatchTheme(DataGrid grid, Color expectedBg, Color expectedFg, string context)

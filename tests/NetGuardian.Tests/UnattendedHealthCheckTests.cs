@@ -200,6 +200,59 @@ public sealed class UnattendedHealthCheckTests
         Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "pending-reboot").Severity);
     }
 
+    [Fact]
+    public async Task RunAsync_Windows11NlaSvcStoppedManual_ReportsHealthyWhenCoreServicesRunning()
+    {
+        var now = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+        var env = new FakeHealthEnv
+        {
+            Services =
+            [
+                new("WlanSvc", true, true, "Running", "Auto"),
+                new("Dhcp", true, true, "Running", "Auto"),
+                new("Dnscache", true, true, "Running", "Auto"),
+                new("netprofm", true, true, "Running", "Manual"),
+                new("NlaSvc", true, true, "Stopped", "Manual")
+            ]
+        };
+
+        var report = await new UnattendedHealthCheckService(env, () => now).RunAsync(new AppSettings());
+        var svcItem = report.Items.Single(i => i.Id == "critical-services");
+        Assert.Equal(HealthCheckSeverity.Healthy, svcItem.Severity);
+    }
+
+    [Fact]
+    public async Task RunAsync_NlaSvcExplicitlyDisabled_StillReportsError()
+    {
+        var now = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+        var env = new FakeHealthEnv
+        {
+            Services =
+            [
+                new("WlanSvc", true, true, "Running", "Auto"),
+                new("Dhcp", true, true, "Running", "Auto"),
+                new("Dnscache", true, true, "Running", "Auto"),
+                new("netprofm", true, true, "Running", "Manual"),
+                new("NlaSvc", true, true, "Stopped", "Disabled")
+            ]
+        };
+
+        var report = await new UnattendedHealthCheckService(env, () => now).RunAsync(new AppSettings());
+        var svcItem = report.Items.Single(i => i.Id == "critical-services");
+        Assert.Equal(HealthCheckSeverity.Error, svcItem.Severity);
+        Assert.Contains(svcItem.SummaryParts, p => p.Key == "HealthServicesAbnormal" && p.Args is not null && p.Args.Contains("NlaSvc"));
+    }
+
+    [Fact]
+    public async Task CreateWindowsDefault_ReadsRealPowerCfgAcValueOnWindows()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var runner = NetGuardian.Core.SystemCommands.ProcessCommandRunner.CreateWindowsDefault(TimeSpan.FromSeconds(10));
+        var result = await runner.RunAsync("powercfg.exe", ["/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE"]);
+        Assert.True(result.Ok, result.Output);
+        Assert.NotNull(WindowsUnattendedHealthEnvironment.ParsePowerCfgAcHexValue(result.Output));
+    }
+
     private sealed class FakeHealthEnv : IUnattendedHealthEnvironment
     {
         public bool IsAdmin { get; set; }

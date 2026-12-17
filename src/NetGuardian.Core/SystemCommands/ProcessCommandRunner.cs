@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace NetGuardian.Core.SystemCommands;
@@ -31,6 +32,18 @@ public sealed class ProcessCommandRunner : ISystemCommandRunner
         _outputDecoder = outputDecoder;
         if (_timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
     }
+
+    /// <summary>创建优先 UTF-8、解码失败时回退到系统 OEM 代码页（如中文 Windows GBK）的命令执行器。</summary>
+    public static ProcessCommandRunner CreateWindowsDefault(TimeSpan? timeout = null)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var codePage = OperatingSystem.IsWindows() ? (int)GetOEMCP() : 65001;
+        var fallback = Encoding.GetEncoding(codePage);
+        return new ProcessCommandRunner(timeout, outputEncoding: Encoding.UTF8, fallbackOutputEncoding: fallback);
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
 
     public async Task<SystemCommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
     {

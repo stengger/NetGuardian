@@ -30,7 +30,11 @@ public partial class MainWindow
     private void RelocalizeNetworkInfo()
     {
         for (var i = 0; i < _dnsRows.Count; i++)
-            _dnsRows[i] = _dnsRows[i] with { Source = _localizer.T("DnsOriginUnknown"), Status = NetworkAdapterPresentation.Status(_dnsRows[i].LinkState, _localizer) };
+            _dnsRows[i] = _dnsRows[i] with
+            {
+                Source = NetworkAdapterPresentation.DnsOriginText(_dnsRows[i].Origin, _localizer),
+                Status = NetworkAdapterPresentation.Status(_dnsRows[i].LinkState, _localizer)
+            };
         for (var i = 0; i < _adapterRows.Count; i++)
             _adapterRows[i] = _adapterRows[i] with
             {
@@ -98,7 +102,8 @@ public partial class MainWindow
             _adapterRows.Add(new(adapter.Id, adapter.Name, NetworkAdapterPresentation.Type(adapter.NetworkInterfaceType, _localizer), status,
                 ipv4.Length == 0 ? "—" : string.Join(", ", ipv4), gateways.Length == 0 ? "—" : string.Join(", ", gateways.AsEnumerable()),
                 dns, adapter.NetworkInterfaceType, adapter.OperationalStatus));
-            if (up || dns != "—") _dnsRows.Add(new(adapter.Id, adapter.Name, dns, _localizer.T("DnsOriginUnknown"), status, adapter.OperationalStatus));
+            var dnsOrigin = NetworkAdapterPresentation.ReadIpv4DnsOrigin(adapter.Id, supportsIpv4);
+            if (up || dns != "—") _dnsRows.Add(new(adapter.Id, adapter.Name, dns, NetworkAdapterPresentation.DnsOriginText(dnsOrigin, _localizer), status, adapter.OperationalStatus, dnsOrigin));
         }
         AdapterTargetComboBox.ItemsSource = targets;
         // 已选接口消失时清空目标，下次写入必须重新选择。
