@@ -19,6 +19,8 @@ public static class ResultTableInteraction
         "IsEnabled", typeof(bool), typeof(ResultTableInteraction), new PropertyMetadata(false, EnabledChanged));
     public static readonly DependencyProperty DeferSingleClickProperty = DependencyProperty.RegisterAttached(
         "DeferSingleClick", typeof(bool), typeof(ResultTableInteraction), new PropertyMetadata(false));
+    public static readonly DependencyProperty DetailsVisibilityProperty = DependencyProperty.RegisterAttached(
+        "DetailsVisibility", typeof(Visibility), typeof(ResultTableInteraction), new PropertyMetadata(Visibility.Collapsed, DetailsVisibilityChanged));
     private static readonly ConditionalWeakTable<DataGrid, Gesture> Gestures = new();
     private static readonly ConditionalWeakTable<DataGridRow, Transition> Transitions = new();
 
@@ -26,6 +28,8 @@ public static class ResultTableInteraction
     public static void SetIsEnabled(DependencyObject target, bool value) => target.SetValue(IsEnabledProperty, value);
     public static bool GetDeferSingleClick(DependencyObject target) => (bool)target.GetValue(DeferSingleClickProperty);
     public static void SetDeferSingleClick(DependencyObject target, bool value) => target.SetValue(DeferSingleClickProperty, value);
+    public static Visibility GetDetailsVisibility(DependencyObject target) => (Visibility)target.GetValue(DetailsVisibilityProperty);
+    public static void SetDetailsVisibility(DependencyObject target, Visibility value) => target.SetValue(DetailsVisibilityProperty, value);
 
     private sealed class Gesture
     {
@@ -33,22 +37,68 @@ public static class ResultTableInteraction
         public Point Start;
         public DispatcherTimer? Pending;
     }
-    private sealed class Transition { public int Version; public double Height; }
+    private sealed class Transition
+    {
+        public int Version;
+        public bool PendingExpand;
+        public double PendingFromHeight;
+        public double PendingFromOpacity;
+    }
 
     private static void EnabledChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
         if (target is not DataGrid grid) return;
         grid.PreviewMouseDown -= Down; grid.PreviewMouseUp -= Up; grid.PreviewMouseMove -= Move;
-        grid.PreviewKeyDown -= Key; grid.RowDetailsVisibilityChanged -= DetailsChanged; grid.Unloaded -= Unloaded;
-        if (!(bool)args.NewValue) return;
+        grid.PreviewKeyDown -= Key; grid.LoadingRow -= RowLoading; grid.Unloaded -= Unloaded;
+        if (!(bool)args.NewValue)
+        {
+            ResetGridPresenters(grid);
+            return;
+        }
         grid.PreviewMouseDown += Down; grid.PreviewMouseUp += Up; grid.PreviewMouseMove += Move;
-        grid.PreviewKeyDown += Key; grid.RowDetailsVisibilityChanged += DetailsChanged; grid.Unloaded += Unloaded;
+        grid.PreviewKeyDown += Key; grid.LoadingRow += RowLoading; grid.Unloaded += Unloaded;
+    }
+
+    private static void ResetGridPresenters(DataGrid grid)
+    {
+        for (var i = 0; i < grid.Items.Count; i++)
+        {
+            if (grid.ItemContainerGenerator.ContainerFromIndex(i) is not DataGridRow row) continue;
+            if (Descendant<DataGridDetailsPresenter>(row) is not { } presenter) continue;
+            ResetPresenter(presenter, Transitions.GetOrCreateValue(row), row.DetailsVisibility);
+        }
+    }
+
+    private static void ResetPresenter(DataGridDetailsPresenter presenter, Transition? transition, Visibility visibility)
+    {
+        if (transition is not null)
+        {
+            transition.Version++;
+            transition.PendingExpand = false;
+        }
+        presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
+        presenter.BeginAnimation(UIElement.OpacityProperty, null);
+        presenter.Height = double.NaN;
+        presenter.Opacity = 1;
+        presenter.Visibility = visibility;
     }
 
     internal static T? Ancestor<T>(DependencyObject? source) where T : DependencyObject
     {
         for (var current = source; current is not null; current = Parent(current))
             if (current is T match) return match;
+        return null;
+    }
+
+    private static T? Descendant<T>(DependencyObject? root) where T : DependencyObject
+    {
+        if (root is null) return null;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (Descendant<T>(child) is { } nested) return nested;
+        }
         return null;
     }
 
@@ -131,58 +181,195 @@ public static class ResultTableInteraction
         gesture.Pending?.Stop(); gesture.Pending = null; gesture.Row = null;
     }
 
-    private static void DetailsChanged(object? sender, DataGridRowDetailsEventArgs args)
+    private static void RowLoading(object? sender, DataGridRowEventArgs args)
     {
         var row = args.Row;
-        var transition = Transitions.GetOrCreateValue(row);
-        var version = ++transition.Version;
-        row.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        if (!Transitions.TryGetValue(row, out var transition)) return;
+        if (Descendant<DataGridDetailsPresenter>(row) is not { } presenter)
         {
-            if (version != transition.Version || !row.IsLoaded) return;
-            var details = args.DetailsElement as FrameworkElement;
-            var presenter = Ancestor<DataGridDetailsPresenter>(details);
-            if (presenter is null || details is null) return;
-            var expanded = row.DetailsVisibility == Visibility.Visible;
-            var compact = details is TableRowDetails { IsCompact: true } ||
-                details is Panel panel && panel.Children.OfType<TableRowDetails>().Any(child => child.IsCompact);
-            var fromOpacity = presenter.HasAnimatedProperties ? presenter.Opacity : expanded ? 0 : 1;
-            var from = presenter.HasAnimatedProperties ? presenter.Height : expanded ? 0 : transition.Height;
-            presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
-            if (compact) presenter.BeginAnimation(UIElement.OpacityProperty, null);
-            if (compact && !SystemParameters.ClientAreaAnimation)
+            transition.Version++;
+            transition.PendingExpand = false;
+            return;
+        }
+        ResetPresenter(presenter, transition, row.DetailsVisibility);
+    }
+
+    private static void DetailsVisibilityChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
+    {
+        if (target is not DataGridDetailsPresenter presenter) return;
+        var next = (Visibility)args.NewValue;
+        var row = Ancestor<DataGridRow>(presenter);
+        var grid = Ancestor<DataGrid>(row);
+        if (row is null || grid is null || !GetIsEnabled(grid))
+        {
+            ResetPresenter(presenter, row is not null && Transitions.TryGetValue(row, out var existing) ? existing : null, next);
+            return;
+        }
+
+        var transition = Transitions.GetOrCreateValue(row);
+        // 保留 Visibility.Hidden 的布局占位语义（进出 Hidden 均直接切换，避免从 Hidden 闪现 Visible）；未加载行直接恢复自然态，避免挂载前锁定零高度。
+        if (next == Visibility.Hidden || args.OldValue is Visibility.Hidden || !row.IsLoaded)
+        {
+            ResetPresenter(presenter, transition, next);
+            return;
+        }
+
+        var version = ++transition.Version;
+        var expanded = next == Visibility.Visible;
+        var details = DetailsRoot(presenter);
+        var compact = details is not null && IsCompactDetails(details);
+
+        var isHeightAnimated = DependencyPropertyHelper.GetValueSource(presenter, FrameworkElement.HeightProperty).IsAnimated;
+        var isOpacityAnimated = DependencyPropertyHelper.GetValueSource(presenter, UIElement.OpacityProperty).IsAnimated;
+        var fromHeight = isHeightAnimated && double.IsFinite(presenter.Height)
+            ? Math.Max(0, presenter.Height)
+            : transition.PendingExpand ? transition.PendingFromHeight : expanded ? 0d : Math.Max(0, presenter.ActualHeight);
+        var fromOpacity = isOpacityAnimated
+            ? presenter.Opacity
+            : transition.PendingExpand ? transition.PendingFromOpacity : expanded ? 0d : 1d;
+
+        presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
+        presenter.BeginAnimation(UIElement.OpacityProperty, null);
+        transition.PendingExpand = false;
+
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            presenter.Height = double.NaN;
+            presenter.Opacity = 1;
+            presenter.Visibility = next;
+            if (expanded)
+                row.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (version == transition.Version && row.IsLoaded && row.DetailsVisibility == Visibility.Visible
+                        && DetailsRoot(presenter) is { } loadedDetails)
+                        PrepareTableDetails(loadedDetails, grid);
+                }));
+            return;
+        }
+
+        // 折叠路径直接由本属性控制 presenter.Visibility，不被原生 TemplateBinding 覆盖，零闪烁、零回弹。
+        if (!expanded)
+        {
+            if (fromHeight <= 0.5)
             {
                 presenter.Height = double.NaN;
                 presenter.Opacity = 1;
-                presenter.SetCurrentValue(UIElement.VisibilityProperty, row.DetailsVisibility);
+                presenter.Visibility = Visibility.Collapsed;
                 return;
             }
-            presenter.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible);
-            details.Measure(new Size(Math.Max(0, ((DataGrid)sender!).ActualWidth - ((DataGrid)sender!).RowHeaderWidth - 24), double.PositiveInfinity));
-            var target = expanded ? details.DesiredSize.Height : 0;
-            if (expanded) transition.Height = target;
-            var duration = compact ? (Duration)details.FindResource("WifiDetailsTransitionDuration") : new Duration(TimeSpan.FromMilliseconds(150));
-            var animation = new DoubleAnimation(double.IsNaN(from) ? 0 : from, target, duration)
-            { FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } };
-            presenter.Height = target;
-            animation.Completed += (_, _) =>
+            presenter.Visibility = Visibility.Visible;
+            StartTransition(row, presenter, transition, version, compact, fromHeight, 0d, fromOpacity, 0d,
+                details is not null ? ResolveDuration(details, compact) : new Duration(TimeSpan.FromMilliseconds(150)));
+            return;
+        }
+
+        // 展开路径：先锁定高度为 fromHeight（全新展开为 0），再将 presenter 置为 Visible，
+        // 让模板内容在 0 高度裁剪容器内加载，首帧绝不出现 40 -> 60/196 -> 40 跳动。
+        presenter.Height = fromHeight;
+        presenter.Opacity = compact ? fromOpacity : (fromHeight <= 0.5 ? 0d : 1d);
+        presenter.Visibility = Visibility.Visible;
+        transition.PendingExpand = true;
+        transition.PendingFromHeight = fromHeight;
+        transition.PendingFromOpacity = fromOpacity;
+
+        row.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (version != transition.Version) return;
+            transition.PendingExpand = false;
+            if (!row.IsLoaded || !GetIsEnabled(grid) || row.DetailsVisibility != Visibility.Visible)
             {
-                if (version != transition.Version) return;
-                presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
+                ResetPresenter(presenter, transition, row.DetailsVisibility);
+                return;
+            }
+            var loadedDetails = DetailsRoot(presenter);
+            if (loadedDetails is null)
+            {
+                ResetPresenter(presenter, transition, Visibility.Visible);
+                return;
+            }
+            var loadedCompact = IsCompactDetails(loadedDetails);
+            if (!loadedCompact) presenter.Opacity = 1;
+            PrepareTableDetails(loadedDetails, grid);
+            var availableWidth = MeasureWidth(grid, row);
+            loadedDetails.InvalidateMeasure();
+            loadedDetails.Measure(new Size(availableWidth, double.PositiveInfinity));
+            var targetHeight = Math.Max(0, loadedDetails.DesiredSize.Height);
+            if (targetHeight <= 0.5 && (!loadedCompact || fromOpacity >= 0.99))
+            {
                 presenter.Height = double.NaN;
-                if (compact)
-                {
-                    presenter.BeginAnimation(UIElement.OpacityProperty, null);
-                    presenter.Opacity = 1;
-                }
-                presenter.SetCurrentValue(UIElement.VisibilityProperty, row.DetailsVisibility);
-            };
-            presenter.BeginAnimation(FrameworkElement.HeightProperty, animation);
+                presenter.Opacity = 1;
+                presenter.Visibility = Visibility.Visible;
+                return;
+            }
+            StartTransition(row, presenter, transition, version, loadedCompact, fromHeight, targetHeight, fromOpacity, 1d,
+                ResolveDuration(loadedDetails, loadedCompact));
+        }));
+    }
+
+    private static FrameworkElement? DetailsRoot(DataGridDetailsPresenter presenter)
+    {
+        if (VisualTreeHelper.GetChildrenCount(presenter) == 0) presenter.ApplyTemplate();
+        return VisualTreeHelper.GetChildrenCount(presenter) > 0
+            ? VisualTreeHelper.GetChild(presenter, 0) as FrameworkElement
+            : null;
+    }
+
+    private static bool IsCompactDetails(FrameworkElement details) =>
+        details is TableRowDetails { IsCompact: true } ||
+        details is Panel panel && panel.Children.OfType<TableRowDetails>().Any(child => child.IsCompact);
+
+    private static void PrepareTableDetails(FrameworkElement details, DataGrid grid)
+    {
+        if (details is TableRowDetails tableDetails)
+            tableDetails.PrepareForMeasure(grid);
+        else if (details is Panel panel)
+            foreach (var child in panel.Children.OfType<TableRowDetails>())
+                child.PrepareForMeasure(grid);
+    }
+
+    private static double MeasureWidth(DataGrid grid, DataGridRow row)
+    {
+        if (Descendant<DataGridCellsPresenter>(row) is { ActualWidth: > 0 } cells)
+            return cells.ActualWidth;
+        return Math.Max(0, grid.ActualWidth - grid.RowHeaderWidth - SystemParameters.VerticalScrollBarWidth);
+    }
+
+    private static Duration ResolveDuration(FrameworkElement details, bool compact) =>
+        compact && details.TryFindResource("WifiDetailsTransitionDuration") is Duration wifiDuration
+            ? wifiDuration
+            : new Duration(TimeSpan.FromMilliseconds(150));
+
+    private static void StartTransition(
+        DataGridRow row, DataGridDetailsPresenter presenter, Transition transition, int version,
+        bool compact, double fromHeight, double targetHeight, double fromOpacity, double targetOpacity, Duration duration)
+    {
+        var animation = new DoubleAnimation(fromHeight, targetHeight, duration)
+        {
+            FillBehavior = FillBehavior.Stop,
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
+        };
+        presenter.Height = targetHeight;
+        animation.Completed += (_, _) =>
+        {
+            if (version != transition.Version) return;
+            presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
+            presenter.Height = double.NaN;
             if (compact)
             {
-                presenter.Opacity = expanded ? 1 : 0;
-                presenter.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(fromOpacity, expanded ? 1 : 0, duration)
-                { FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } });
+                presenter.BeginAnimation(UIElement.OpacityProperty, null);
+                presenter.Opacity = 1;
             }
-        }));
+            presenter.Visibility = row.DetailsVisibility;
+        };
+        presenter.BeginAnimation(FrameworkElement.HeightProperty, animation);
+        if (compact)
+        {
+            presenter.Opacity = targetOpacity;
+            presenter.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(fromOpacity, targetOpacity, duration)
+            {
+                FillBehavior = FillBehavior.Stop,
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
+            });
+        }
     }
 }

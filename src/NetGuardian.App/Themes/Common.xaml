@@ -181,7 +181,7 @@
                     <Style TargetType="DataGridRowHeader">
                         <Setter Property="Template">
                             <Setter.Value><ControlTemplate TargetType="DataGridRowHeader">
-                                <ToggleButton Style="{DynamicResource ExpansionToggleStyle}" Height="40" VerticalAlignment="Top" ToolTip="{DynamicResource TableDetailLabel}" AutomationProperties.Name="{DynamicResource TableDetailLabel}" IsChecked="{Binding DetailsVisibility, RelativeSource={RelativeSource AncestorType=DataGridRow}, Converter={StaticResource RowDetailsToggleConverter}, Mode=TwoWay}" />
+                                <ToggleButton Style="{DynamicResource ExpansionToggleStyle}" Height="{DynamicResource GridRowHeight}" VerticalAlignment="Top" ToolTip="{DynamicResource TableDetailLabel}" AutomationProperties.Name="{DynamicResource TableDetailLabel}" IsChecked="{Binding DetailsVisibility, RelativeSource={RelativeSource AncestorType=DataGridRow}, Converter={StaticResource RowDetailsToggleConverter}, Mode=TwoWay}" />
                             </ControlTemplate></Setter.Value>
                         </Setter>
                     </Style>
@@ -236,12 +236,15 @@
                         <SelectiveScrollingGrid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></SelectiveScrollingGrid.ColumnDefinitions>
                         <SelectiveScrollingGrid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></SelectiveScrollingGrid.RowDefinitions>
                         <DataGridCellsPresenter Grid.Column="1" ItemsPanel="{TemplateBinding ItemsPanel}" MinHeight="{TemplateBinding MinHeight}" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
-                        <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="{TemplateBinding DetailsVisibility}" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical" />
-                        <DataGridRowHeader Grid.RowSpan="2" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical"
+                        <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="Collapsed" ClipToBounds="True"
+                                                  presentation:ResultTableInteraction.DetailsVisibility="{TemplateBinding DetailsVisibility}"
+                                                  SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical" />
+                        <DataGridRowHeader x:Name="RowHeader" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical"
                                            Visibility="{Binding HeadersVisibility, RelativeSource={RelativeSource AncestorType=DataGrid}, Converter={x:Static DataGrid.HeadersVisibilityConverter}, ConverterParameter={x:Static DataGridHeadersVisibility.Row}}" />
                     </SelectiveScrollingGrid>
                     <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}" IsHitTestVisible="False" />
                 </Grid>
+                <ControlTemplate.Triggers><Trigger Property="DetailsVisibility" Value="Visible"><Setter TargetName="RowHeader" Property="Grid.RowSpan" Value="2" /></Trigger></ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
             <Setter Property="MinHeight" Value="{DynamicResource GridRowHeight}" />
             <Setter Property="Margin" Value="0" />
@@ -272,7 +275,9 @@
                         <SelectiveScrollingGrid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></SelectiveScrollingGrid.ColumnDefinitions>
                         <SelectiveScrollingGrid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></SelectiveScrollingGrid.RowDefinitions>
                         <DataGridCellsPresenter Grid.Column="1" ItemsPanel="{TemplateBinding ItemsPanel}" MinHeight="{TemplateBinding MinHeight}" SnapsToDevicePixels="True" />
-                        <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="{TemplateBinding DetailsVisibility}" ClipToBounds="True" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical" />
+                        <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="Collapsed" ClipToBounds="True"
+                                                  presentation:ResultTableInteraction.DetailsVisibility="{TemplateBinding DetailsVisibility}"
+                                                  SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical" />
                         <!-- 折叠详情时行头不跨空的第二行，避免 Grid 按跨行最小值额外分配高度。 -->
                         <DataGridRowHeader x:Name="RowHeader" SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical" />
                     </SelectiveScrollingGrid>

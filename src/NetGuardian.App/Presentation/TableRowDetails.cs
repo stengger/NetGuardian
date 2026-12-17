@@ -22,6 +22,7 @@ public sealed class TableRowDetails : Grid
     private readonly List<(DataGridColumn Column, TextBlock Label, TextBox Value)> fields = new();
     private bool arranging;
     private bool rebuildPending;
+    private object? builtContext;
     private DispatcherOperation? pendingArrange;
     private static readonly DependencyPropertyDescriptor ColumnWidth = DependencyPropertyDescriptor.FromProperty(
         DataGridColumn.ActualWidthProperty, typeof(DataGridColumn));
@@ -35,46 +36,82 @@ public sealed class TableRowDetails : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Loaded += (_, _) =>
         {
-            if (IsCompact) SetResourceReference(MarginProperty, "WifiDetailsMargin");
-            owner = ResultTableInteraction.Ancestor<DataGrid>(this);
-            if (owner is null) return;
-            owner.SizeChanged += Resize;
-            foreach (var column in owner.Columns)
-            {
-                ColumnWidth.AddValueChanged(column, QueueArrange);
-                ColumnVisibility.AddValueChanged(column, QueueArrange);
-            }
-            rebuildPending = true;
+            var grid = ResultTableInteraction.Ancestor<DataGrid>(this);
+            if (grid is null) return;
+            AttachOwner(grid);
+            if (!ReferenceEquals(builtContext, DataContext) || fields.Count == 0)
+                rebuildPending = true;
             Resize(this, null!);
         };
         Unloaded += (_, _) =>
         {
-            if (owner is not null)
-            {
-                owner.SizeChanged -= Resize;
-                foreach (var column in owner.Columns)
-                {
-                    ColumnWidth.RemoveValueChanged(column, QueueArrange);
-                    ColumnVisibility.RemoveValueChanged(column, QueueArrange);
-                }
-            }
+            DetachOwner();
             pendingArrange?.Abort();
             pendingArrange = null;
-            owner = null;
+            rebuildPending = true;
         };
         DataContextChanged += (_, _) =>
         {
+            if (ReferenceEquals(builtContext, DataContext) && fields.Count > 0) return;
             rebuildPending = true;
             QueueArrange(this, EventArgs.Empty);
         };
     }
 
+    internal void PrepareForMeasure(DataGrid grid)
+    {
+        pendingArrange?.Abort();
+        pendingArrange = null;
+        if (IsLoaded) AttachOwner(grid);
+        else if (IsCompact) SetResourceReference(MarginProperty, "WifiDetailsMargin");
+        UpdateWidth(grid);
+        if (rebuildPending || fields.Count == 0 || !ReferenceEquals(builtContext, DataContext))
+        {
+            rebuildPending = false;
+            Build(grid);
+        }
+        else ArrangeFields(grid);
+    }
+
+    private void AttachOwner(DataGrid grid)
+    {
+        if (IsCompact) SetResourceReference(MarginProperty, "WifiDetailsMargin");
+        if (ReferenceEquals(owner, grid)) return;
+        DetachOwner();
+        owner = grid;
+        owner.SizeChanged += Resize;
+        foreach (var column in owner.Columns)
+        {
+            ColumnWidth.AddValueChanged(column, QueueArrange);
+            ColumnVisibility.AddValueChanged(column, QueueArrange);
+        }
+    }
+
+    private void DetachOwner()
+    {
+        if (owner is null) return;
+        owner.SizeChanged -= Resize;
+        foreach (var column in owner.Columns)
+        {
+            ColumnWidth.RemoveValueChanged(column, QueueArrange);
+            ColumnVisibility.RemoveValueChanged(column, QueueArrange);
+        }
+        owner = null;
+    }
+
+    private void UpdateWidth(DataGrid? target = null)
+    {
+        var grid = target ?? owner;
+        if (grid is null) return;
+        // 为行头、边框和可能出现的纵向滚动条预留空间，长文本不参与列宽扩张。
+        Width = Math.Max(0, grid.ActualWidth - grid.RowHeaderWidth - SystemParameters.VerticalScrollBarWidth - Margin.Left - Margin.Right
+            - (double)FindResource("DetailMeasureReserve"));
+    }
+
     private void Resize(object sender, SizeChangedEventArgs args)
     {
         if (owner is null) return;
-        // 为行头、边框和可能出现的纵向滚动条预留空间，长文本不参与列宽扩张。
-        Width = Math.Max(0, owner.ActualWidth - owner.RowHeaderWidth - SystemParameters.VerticalScrollBarWidth - Margin.Left - Margin.Right
-            - (double)FindResource("DetailMeasureReserve"));
+        UpdateWidth();
         QueueArrange(this, EventArgs.Empty);
     }
 
@@ -95,20 +132,21 @@ public sealed class TableRowDetails : Grid
         }));
     }
 
-    private void Build()
+    private void Build(DataGrid? target = null)
     {
+        var grid = target ?? owner;
         Children.Clear();
         fields.Clear();
         RowDefinitions.Clear();
-        if (owner is null || DataContext is null) return;
-        foreach (var column in owner.Columns.OrderBy(column => column.DisplayIndex))
+        builtContext = DataContext;
+        if (grid is null || DataContext is null) return;
+        foreach (var column in grid.Columns.OrderBy(column => column.DisplayIndex))
         {
             var original = (column is DataGridBoundColumn bound ? bound.Binding : column.ClipboardContentBinding) as Binding;
             if (string.IsNullOrWhiteSpace(original?.Path?.Path)) continue;
             if (IsCompact && (original.Path.Path == "DragHandle" || string.IsNullOrWhiteSpace(column.Header?.ToString()))) continue;
             var label = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
             label.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-            label.SetBinding(TextBlock.TextProperty, new Binding(nameof(column.Header)) { Source = column });
             var value = new TextBox
             {
                 IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0),
@@ -125,6 +163,10 @@ public sealed class TableRowDetails : Grid
                 value.SetResourceReference(StyleProperty, "WifiDetailValueStyle");
                 value.SetBinding(ToolTipProperty, new Binding(nameof(TextBox.Text)) { Source = value });
             }
+            // 先加入视觉树以继承 DataContext、字体和主题样式，再立即同步目标值，避免首次展开因空文本导致字段数量二次跳变。
+            fields.Add((column, label, value));
+            Children.Add(label); Children.Add(value);
+            label.SetBinding(TextBlock.TextProperty, new Binding(nameof(column.Header)) { Source = column });
             value.SetBinding(TextBox.TextProperty, new Binding(original.Path.Path)
             {
                 Mode = BindingMode.OneWay, Converter = original.Converter, ConverterParameter = original.ConverterParameter,
@@ -132,16 +174,17 @@ public sealed class TableRowDetails : Grid
                 TargetNullValue = original.TargetNullValue, FallbackValue = original.FallbackValue
             });
             value.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(column.Header)) { Source = column });
+            BindingOperations.GetBindingExpression(label, TextBlock.TextProperty)?.UpdateTarget();
+            BindingOperations.GetBindingExpression(value, TextBox.TextProperty)?.UpdateTarget();
             value.TextChanged += QueueArrange;
-            fields.Add((column, label, value));
-            Children.Add(label); Children.Add(value);
         }
-        ArrangeFields();
+        ArrangeFields(grid);
     }
 
-    private void ArrangeFields()
+    private void ArrangeFields(DataGrid? target = null)
     {
-        if (arranging || owner is null || fields.Count == 0 || !double.IsFinite(Width)) return;
+        var grid = target ?? owner;
+        if (arranging || grid is null || fields.Count == 0 || !double.IsFinite(Width)) return;
         arranging = true;
         try
         {

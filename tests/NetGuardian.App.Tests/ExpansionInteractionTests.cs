@@ -91,6 +91,67 @@ public sealed class ExpansionInteractionTests
             Assert.InRange(((RotateTransform)glyph.RenderTransform).Angle, -0.1, 0.1);
         });
     }
+
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 故障时间线原始记录折叠栏统一右下箭头并按需加载原文(Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var at = new DateTimeOffset(2026, 12, 15, 22, 43, 44, TimeSpan.FromHours(8));
+            var incident = new NetGuardian.Core.Models.IncidentSummary(
+                "inc-arrow",
+                at,
+                at.AddSeconds(25),
+                "Lab_5G",
+                NetGuardian.Core.Models.IncidentOutcome.NaturalRecovery,
+                TimeSpan.FromSeconds(25),
+                false,
+                false,
+                [new NetGuardian.Core.Models.IncidentStep(
+                    "inc-arrow",
+                    at,
+                    NetGuardian.Core.Models.IncidentStepKind.Failure,
+                    "后台守护",
+                    "session-1",
+                    "Lab_5G",
+                    "DNS resolution failed.") { RawLog = "{\"ts\":\"2026-12-15T22:43:44+08:00\",\"type\":\"incident\",\"detail\":\"DNS resolution failed.\"}" }]);
+            var view = new NetGuardian.App.Views.IncidentTimelineView();
+            ((ContentControl)window.FindName("IncidentViewHost")).Content = view;
+            DesktopFixture.ShowPage(window, "IncidentPanel");
+            view.ShowIncidents([incident]);
+            DesktopFixture.Layout(window, 1180, 760);
+
+            var expander = (Expander)view.FindName("RawDetails");
+            var rawText = (TextBox)view.FindName("RawText");
+            Assert.Same(window.FindResource("ContentExpanderStyle"), expander.Style);
+            Assert.False(expander.IsExpanded);
+            Assert.Equal(string.Empty, rawText.Text);
+            var glyph = Glyph(expander);
+            Assert.InRange(((RotateTransform)glyph.RenderTransform).Angle, -0.1, 0.1);
+            // 箭头位于标题左侧，而非默认模板的右侧。
+            Assert.True(glyph.TranslatePoint(new Point(), expander).X < 36, $"箭头未在左侧：{glyph.TranslatePoint(new Point(), expander).X}");
+            DesktopFixture.Save(window, $"incident-raw-collapsed-{theme}.png");
+
+            var peer = UIElementAutomationPeer.CreatePeerForElement(expander)!;
+            var provider = (IExpandCollapseProvider)peer.GetPattern(PatternInterface.ExpandCollapse)!;
+            provider.Expand();
+            Settle(window);
+            Assert.True(expander.IsExpanded);
+            Assert.Equal(ExpandCollapseState.Expanded, provider.ExpandCollapseState);
+            Assert.InRange(((RotateTransform)glyph.RenderTransform).Angle, 89.9, 90.1);
+            Assert.Contains("DNS resolution failed.", rawText.Text);
+            DesktopFixture.Save(window, $"incident-raw-expanded-{theme}.png");
+
+            provider.Collapse();
+            Settle(window);
+            Assert.False(expander.IsExpanded);
+            Assert.Equal(ExpandCollapseState.Collapsed, provider.ExpandCollapseState);
+            Assert.InRange(((RotateTransform)glyph.RenderTransform).Angle, -0.1, 0.1);
+        }, theme);
+    }
+
     [Fact]
     public void 展开图标初始加载和重新挂载后保持状态且旋转中心固定()
     {

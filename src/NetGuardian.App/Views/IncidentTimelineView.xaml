@@ -157,8 +157,8 @@
                                 <DataTemplate><TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap" /></DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <Expander x:Name="RawDetails" Margin="{DynamicResource SpacingBlockStart}" Expanded="RawExpanded">
-                            <TextBox x:Name="RawText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" />
+                        <Expander x:Name="RawDetails" Style="{DynamicResource ContentExpanderStyle}" Margin="{DynamicResource SpacingBlockStart}" Expanded="RawExpanded">
+                            <TextBox x:Name="RawText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" Margin="{DynamicResource SpacingValidationGap}" />
                         </Expander>
                     </StackPanel>
                 </ScrollViewer>

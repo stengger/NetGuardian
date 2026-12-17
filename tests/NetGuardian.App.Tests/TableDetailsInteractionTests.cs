@@ -225,6 +225,308 @@ public sealed class TableDetailsInteractionTests
             Assert.Equal(Visibility.Collapsed, row.DetailsVisibility);
         });
     }
+
+    [Theory]
+    [InlineData(960, 500, Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData(1180, 760, Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData(1180, 760, Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 网络配置表首次展开再次展开和折叠逐帧单调无抖动(double width, double height, Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            DesktopFixture.ShowPage(window, "NetworkPanel");
+            var grid = (DataGrid)window.FindName("AdapterGrid");
+            grid.ItemsSource = new[]
+            {
+                new { Name = "vEthernet (Default Switch)", Type = "以太网", Status = "链路已连接", Ipv4 = "172.19.240.1", Gateway = "—", DnsServers = "IPv6  fec0:0:0:ffff::1, fec0:0:0:ffff::2, fec0:0:0:ffff::3" },
+                new { Name = "WLAN", Type = "无线网络", Status = "链路已连接", Ipv4 = "192.168.31.89", Gateway = "192.168.31.1", DnsServers = "223.5.5.5, 114.114.114.114" }
+            };
+            DesktopFixture.Layout(window, width, height);
+
+            var row0 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            var row1 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(1);
+            var toggle = DesktopFixture.Descendants(row0).OfType<ToggleButton>().First();
+            var glyph = DesktopFixture.Descendants(toggle).OfType<FrameworkElement>().Single(e => e.Name == "ExpansionGlyph");
+            var presenter = DesktopFixture.Descendants(row0).OfType<DataGridDetailsPresenter>().Single();
+            var initialGlyphY = glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y;
+            Assert.True(presenter.ClipToBounds);
+
+            static void AssertMonotonic(IReadOnlyList<double> samples, bool increasing, string phase, bool requireIntermediate = false, double low = 0, double high = 0)
+            {
+                Assert.True(samples.Count >= (requireIntermediate ? 4 : 2), $"{phase} 采样不足：{samples.Count}");
+                const double tolerance = 1.5;
+                for (var i = 1; i < samples.Count; i++)
+                {
+                    if (increasing)
+                        Assert.True(samples[i] + tolerance >= samples[i - 1], $"{phase} 出现回缩抖动：{string.Join(" -> ", samples.Select(v => v.ToString("F1")))}");
+                    else
+                        Assert.True(samples[i] <= samples[i - 1] + tolerance, $"{phase} 出现回弹抖动：{string.Join(" -> ", samples.Select(v => v.ToString("F1")))}");
+                }
+                if (requireIntermediate && SystemParameters.ClientAreaAnimation)
+                    Assert.Contains(samples, value => value > low + 2 && value < high - 2);
+            }
+
+            List<(double Row0Height, double Row1Top, double GlyphY)> RecordTransition(Action trigger)
+            {
+                var frames = new List<(double, double, double)>();
+                void Sample() => frames.Add((row0.ActualHeight, row1.TranslatePoint(new Point(), grid).Y, glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y));
+                EventHandler onRender = (_, _) => Sample();
+                Sample();
+                System.Windows.Media.CompositionTarget.Rendering += onRender;
+                try
+                {
+                    trigger();
+                    ExpansionInteractionTests.Settle(window);
+                    Sample();
+                }
+                finally
+                {
+                    System.Windows.Media.CompositionTarget.Rendering -= onRender;
+                }
+                return frames;
+            }
+
+            // 1) 首次展开
+            var firstExpand = RecordTransition(() => toggle.IsChecked = true);
+            Assert.True(row0.ActualHeight > 60, $"首次展开后高度异常：{row0.ActualHeight}");
+            Assert.True(double.IsNaN(presenter.Height));
+            var settledHeight = row0.ActualHeight;
+            AssertMonotonic(firstExpand.Select(f => f.Row0Height).ToList(), increasing: true, $"首次展开({width})行高", requireIntermediate: true, low: 40, high: settledHeight);
+            AssertMonotonic(firstExpand.Select(f => f.Row1Top).ToList(), increasing: true, $"首次展开({width})次行位置");
+            Assert.All(firstExpand, f => Assert.InRange(f.GlyphY, initialGlyphY - 1.5, initialGlyphY + 1.5));
+            DesktopFixture.Save(window, $"adapter-expanded-{theme}-{width}.png");
+
+            // 2) 首次折叠
+            var firstCollapse = RecordTransition(() => toggle.IsChecked = false);
+            AssertMonotonic(firstCollapse.Select(f => f.Row0Height).ToList(), increasing: false, $"首次折叠({width})行高", requireIntermediate: true, low: 40, high: settledHeight);
+            AssertMonotonic(firstCollapse.Select(f => f.Row1Top).ToList(), increasing: false, $"首次折叠({width})次行位置");
+            Assert.All(firstCollapse, f => Assert.InRange(f.GlyphY, initialGlyphY - 1.5, initialGlyphY + 1.5));
+            Assert.InRange(row0.ActualHeight, 39, 41);
+            Assert.False(presenter.IsVisible);
+
+            // 3) 再次展开
+            var secondExpand = RecordTransition(() => toggle.IsChecked = true);
+            AssertMonotonic(secondExpand.Select(f => f.Row0Height).ToList(), increasing: true, $"再次展开({width})行高", requireIntermediate: true, low: 40, high: settledHeight);
+            AssertMonotonic(secondExpand.Select(f => f.Row1Top).ToList(), increasing: true, $"再次展开({width})次行位置");
+            Assert.InRange(row0.ActualHeight, settledHeight - 1.5, settledHeight + 1.5);
+            Assert.True(double.IsNaN(presenter.Height));
+
+            // 4) 动画中途快速反向（进入中间高度后立刻重新展开，验证反转后连续单调回到自然高度）
+            toggle.IsChecked = false;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                var reachedMid = WaitUntil(window, () => row0.ActualHeight > 45 && row0.ActualHeight < settledHeight - 5, 300);
+                Assert.True(reachedMid, $"折叠未进入中间高度：{row0.ActualHeight}");
+            }
+            var reverseHeight = row0.ActualHeight;
+            var reverseExpand = RecordTransition(() => toggle.IsChecked = true);
+            AssertMonotonic(reverseExpand.Select(f => f.Row0Height).ToList(), increasing: true, $"中途反转展开({width})行高");
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                Assert.True(reverseExpand.Count >= 3, $"中途反转渲染帧不足：{reverseExpand.Count}");
+                Assert.True(reverseExpand[1].Row0Height >= reverseHeight - 2, $"反转首帧回落：{reverseHeight:F1} -> {reverseExpand[1].Row0Height:F1}");
+            }
+            Assert.Equal(Visibility.Visible, row0.DetailsVisibility);
+            Assert.InRange(row0.ActualHeight, settledHeight - 1.5, settledHeight + 1.5);
+            Assert.True(double.IsNaN(presenter.Height));
+
+            toggle.IsChecked = false;
+            ExpansionInteractionTests.Settle(window);
+            Assert.Equal(Visibility.Collapsed, row0.DetailsVisibility);
+            Assert.InRange(row0.ActualHeight, 39, 41);
+            Assert.False(presenter.IsVisible);
+        }, theme);
+    }
+
+    [Fact]
+    public void WiFi紧凑详情首次展开再次展开和折叠逐帧单调无抖动()
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "WifiPanel");
+            var grid = (DataGrid)window.FindName("ProfileGrid");
+            grid.ItemsSource = new[]
+            {
+                new NetGuardian.Core.Models.WifiProfile { Ssid = "Lab-5G-Primary", Priority = 1, CredentialSaved = true, FailureCount = 2 },
+                new NetGuardian.Core.Models.WifiProfile { Ssid = "Lab-Backup", Priority = 2, CredentialSaved = false }
+            };
+            DesktopFixture.Layout(window, 1180, 758);
+
+            var row0 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            var row1 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(1);
+            var rowHeader = DesktopFixture.Descendants(row0).OfType<DataGridRowHeader>().Single();
+            var toggle = DesktopFixture.Descendants(rowHeader).OfType<ToggleButton>().Single();
+            var glyph = DesktopFixture.Descendants(toggle).OfType<FrameworkElement>().Single(e => e.Name == "ExpansionGlyph");
+            var presenter = DesktopFixture.Descendants(row0).OfType<DataGridDetailsPresenter>().Single();
+            var initialGlyphY = glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y;
+
+            List<(double Row0Height, double Row1Top, double GlyphY)> RecordTransition(Action trigger)
+            {
+                var frames = new List<(double, double, double)>();
+                void Sample() => frames.Add((row0.ActualHeight, row1.TranslatePoint(new Point(), grid).Y, glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y));
+                EventHandler onRender = (_, _) => Sample();
+                Sample();
+                System.Windows.Media.CompositionTarget.Rendering += onRender;
+                try
+                {
+                    trigger();
+                    ExpansionInteractionTests.Settle(window);
+                    Sample();
+                }
+                finally
+                {
+                    System.Windows.Media.CompositionTarget.Rendering -= onRender;
+                }
+                return frames;
+            }
+
+            static void AssertMonotonic(IReadOnlyList<double> samples, bool increasing, string phase, bool requireIntermediate = false, double low = 0, double high = 0)
+            {
+                Assert.True(samples.Count >= (requireIntermediate ? 4 : 2), $"{phase} 采样不足：{samples.Count}");
+                const double tolerance = 1.5;
+                for (var i = 1; i < samples.Count; i++)
+                {
+                    if (increasing)
+                        Assert.True(samples[i] + tolerance >= samples[i - 1], $"{phase} 抖动：{string.Join(" -> ", samples.Select(v => v.ToString("F1")))}");
+                    else
+                        Assert.True(samples[i] <= samples[i - 1] + tolerance, $"{phase} 抖动：{string.Join(" -> ", samples.Select(v => v.ToString("F1")))}");
+                }
+                if (requireIntermediate && SystemParameters.ClientAreaAnimation)
+                    Assert.Contains(samples, value => value > low + 2 && value < high - 2);
+            }
+
+            var firstExpand = RecordTransition(() => toggle.IsChecked = true);
+            Assert.True(row0.ActualHeight > 50);
+            Assert.True(double.IsNaN(presenter.Height));
+            var settled = row0.ActualHeight;
+            AssertMonotonic(firstExpand.Select(f => f.Row0Height).ToList(), increasing: true, "WiFi 首次展开", requireIntermediate: true, low: 40, high: settled);
+            AssertMonotonic(firstExpand.Select(f => f.Row1Top).ToList(), increasing: true, "WiFi 首次展开次行位置");
+            Assert.All(firstExpand, f => Assert.InRange(f.GlyphY, initialGlyphY - 1.5, initialGlyphY + 1.5));
+
+            var firstCollapse = RecordTransition(() => toggle.IsChecked = false);
+            AssertMonotonic(firstCollapse.Select(f => f.Row0Height).ToList(), increasing: false, "WiFi 折叠", requireIntermediate: true, low: 40, high: settled);
+            AssertMonotonic(firstCollapse.Select(f => f.Row1Top).ToList(), increasing: false, "WiFi 折叠次行位置");
+            Assert.All(firstCollapse, f => Assert.InRange(f.GlyphY, initialGlyphY - 1.5, initialGlyphY + 1.5));
+            Assert.InRange(row0.ActualHeight, 39, 41);
+
+            var secondExpand = RecordTransition(() => toggle.IsChecked = true);
+            AssertMonotonic(secondExpand.Select(f => f.Row0Height).ToList(), increasing: true, "WiFi 再次展开", requireIntermediate: true, low: 40, high: settled);
+            AssertMonotonic(secondExpand.Select(f => f.Row1Top).ToList(), increasing: true, "WiFi 再次展开次行位置");
+            Assert.InRange(row0.ActualHeight, settled - 1.5, settled + 1.5);
+
+            // 中途反转：折叠进入中间高度后立即重新展开，确认反转后不回落至 40 且单调恢复自然高度。
+            toggle.IsChecked = false;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                var reachedMid = WaitUntil(window, () => row0.ActualHeight > 43 && row0.ActualHeight < settled - 3, 300);
+                Assert.True(reachedMid, $"WiFi 折叠未进入中间高度：{row0.ActualHeight}");
+            }
+            var wifiReverseHeight = row0.ActualHeight;
+            var wifiReverseExpand = RecordTransition(() => toggle.IsChecked = true);
+            AssertMonotonic(wifiReverseExpand.Select(f => f.Row0Height).ToList(), increasing: true, "WiFi 中途反转展开");
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                Assert.True(wifiReverseExpand.Count >= 3, $"WiFi 中途反转渲染帧不足：{wifiReverseExpand.Count}");
+                Assert.True(wifiReverseExpand[1].Row0Height >= wifiReverseHeight - 2, $"WiFi 反转首帧回落：{wifiReverseHeight:F1} -> {wifiReverseExpand[1].Row0Height:F1}");
+            }
+            Assert.InRange(row0.ActualHeight, settled - 1.5, settled + 1.5);
+            Assert.True(double.IsNaN(presenter.Height));
+        });
+    }
+
+    [Fact]
+    public void 挂载前展开禁用交互和Hidden可见性均保持自然高度()
+    {
+        DesktopFixture.Run(window =>
+        {
+            // 1) RowDetailsVisibilityMode = Visible 在挂载前完成布局，不应卡在 Height=0 / Opacity=0。
+            var preloaded = new DataGrid
+            {
+                AutoGenerateColumns = false,
+                IsReadOnly = true,
+                RowDetailsVisibilityMode = DataGridRowDetailsVisibilityMode.Visible,
+                RowStyle = (Style)window.FindResource("GridRowStyle"),
+                RowDetailsTemplate = new DataTemplate
+                {
+                    VisualTree = new FrameworkElementFactory(typeof(Border))
+                }
+            };
+            preloaded.RowDetailsTemplate.VisualTree.SetValue(FrameworkElement.HeightProperty, 80d);
+            preloaded.Columns.Add(new DataGridTextColumn { Header = "名称", Binding = new System.Windows.Data.Binding("Name") });
+            preloaded.ItemsSource = new[] { new { Name = "预展开行" } };
+            NetGuardian.App.Presentation.ResultTableInteraction.SetIsEnabled(preloaded, true);
+            preloaded.Measure(new Size(600, 400));
+            preloaded.Arrange(new Rect(0, 0, 600, 400));
+            ((Panel)window.Content).Children.Add(preloaded);
+            window.UpdateLayout();
+            ExpansionInteractionTests.Settle(window);
+            var preloadedRow = (DataGridRow)preloaded.ItemContainerGenerator.ContainerFromIndex(0);
+            var preloadedPresenter = DesktopFixture.Descendants(preloadedRow).OfType<DataGridDetailsPresenter>().Single();
+            Assert.Equal(Visibility.Visible, preloadedPresenter.Visibility);
+            Assert.Equal(1d, preloadedPresenter.Opacity);
+            Assert.True(double.IsNaN(preloadedPresenter.Height));
+            Assert.InRange(preloadedPresenter.ActualHeight, 79, 81);
+            ((Panel)window.Content).Children.Remove(preloaded);
+
+            // 2) 展开等待期间禁用交互，以及设置 Hidden 可见性均能正确恢复自然态。
+            DesktopFixture.ShowPage(window, "NetworkPanel");
+            var grid = (DataGrid)window.FindName("AdapterGrid");
+            grid.ItemsSource = new[] { new { Name = "接口", Type = "无线", Status = "已连接", Ipv4 = "192.0.2.1", Gateway = "192.0.2.254", DnsServers = "223.5.5.5" } };
+            DesktopFixture.Layout(window, 1180, 760);
+            var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            var presenter = DesktopFixture.Descendants(row).OfType<DataGridDetailsPresenter>().Single();
+
+            row.DetailsVisibility = Visibility.Visible;
+            NetGuardian.App.Presentation.ResultTableInteraction.SetIsEnabled(grid, false);
+            row.DetailsVisibility = Visibility.Collapsed;
+            ExpansionInteractionTests.Settle(window);
+            row.DetailsVisibility = Visibility.Visible;
+            ExpansionInteractionTests.Settle(window);
+            Assert.Equal(Visibility.Visible, presenter.Visibility);
+            Assert.Equal(1d, presenter.Opacity);
+            Assert.True(double.IsNaN(presenter.Height));
+            Assert.True(presenter.ActualHeight > 20, $"禁用交互后详情高度未恢复：{presenter.ActualHeight}");
+
+            NetGuardian.App.Presentation.ResultTableInteraction.SetIsEnabled(grid, true);
+            row.DetailsVisibility = Visibility.Collapsed;
+            ExpansionInteractionTests.Settle(window);
+            row.DetailsVisibility = Visibility.Hidden;
+            ExpansionInteractionTests.Settle(window);
+            Assert.Equal(Visibility.Hidden, presenter.Visibility);
+            Assert.Equal(1d, presenter.Opacity);
+            Assert.True(double.IsNaN(presenter.Height));
+
+            // 从 Hidden 切换至 Collapsed 直接隐藏，不应先闪现为 Visible。
+            row.DetailsVisibility = Visibility.Collapsed;
+            Assert.Equal(Visibility.Collapsed, presenter.Visibility);
+            ExpansionInteractionTests.Settle(window);
+            Assert.Equal(Visibility.Collapsed, presenter.Visibility);
+        });
+    }
+
+    private static bool WaitUntil(Window window, Func<bool> condition, int timeoutMs)
+    {
+        if (condition()) return true;
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(timeoutMs) };
+        EventHandler onRender = (_, _) => { if (condition()) frame.Continue = false; };
+        timer.Tick += (_, _) => frame.Continue = false;
+        System.Windows.Media.CompositionTarget.Rendering += onRender;
+        timer.Start();
+        try
+        {
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+        finally
+        {
+            timer.Stop();
+            System.Windows.Media.CompositionTarget.Rendering -= onRender;
+        }
+        return condition();
+    }
+
     internal static void Click(UIElement element)
     {
         element.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
