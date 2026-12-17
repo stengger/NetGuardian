@@ -1,14 +1,16 @@
+using System.Text.RegularExpressions;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Settings;
 
 namespace NetGuardian.Core.Diagnostics;
 
-/// <summary>无人值守环境只读健康检查服务：评估电源/睡眠、关键服务、Guardian 任务与心跳、SYSTEM Wi-Fi 可用性、待重启更新及可选远控软件。</summary>
+/// <summary>无人值守环境只读健康检查服务：严格区分交互用户与 SYSTEM 身份，返回可动态重本地化与结构化脱敏的体检报告。</summary>
 public sealed class UnattendedHealthCheckService
 {
     public const string DefaultTaskName = "NetGuardian";
     public static readonly string[] CriticalNetworkServices = ["WlanSvc", "Dhcp", "Dnscache", "NlaSvc"];
     private static readonly TimeSpan HeartbeatStaleThreshold = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan HeartbeatFutureSkewThreshold = TimeSpan.FromMinutes(2);
 
     private readonly IUnattendedHealthEnvironment _env;
     private readonly Func<DateTimeOffset> _clock;
@@ -21,13 +23,15 @@ public sealed class UnattendedHealthCheckService
 
     public async Task<UnattendedHealthReport> RunAsync(
         AppSettings settings,
-        Localizer localizer,
+        Localizer? localizer = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _clock();
         var isAdmin = _env.IsCurrentProcessAdministrator();
-        var isMachineMode = _env.IsMachineConfigPresent();
+        var machineSettings = _env.ReadMachineSettings();
+        var isMachineMode = machineSettings.FileExists;
+        var machineHeartbeat = _env.ReadMachineGuardianStatus();
 
         var mainTaskFuture = _env.QueryScheduledTaskAsync(DefaultTaskName, cancellationToken);
         var watchdogTaskFuture = _env.QueryScheduledTaskAsync($"{DefaultTaskName}-Watchdog", cancellationToken);
@@ -37,14 +41,17 @@ public sealed class UnattendedHealthCheckService
         await Task.WhenAll(mainTaskFuture, watchdogTaskFuture, powerFuture, servicesFuture).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
+        var heartbeatEval = EvaluateGuardianHeartbeat(now, isMachineMode, machineHeartbeat);
+        var systemGuardianActive = heartbeatEval.Severity == HealthCheckSeverity.Healthy;
+
         var items = new List<UnattendedHealthItem>
         {
-            EvaluateGuardianTasks(await mainTaskFuture, await watchdogTaskFuture, localizer),
-            EvaluateGuardianHeartbeat(now, isMachineMode, localizer),
-            EvaluateWifiProfilesForSystem(settings, isMachineMode, isAdmin, localizer),
-            EvaluatePowerAndSleep(await powerFuture, localizer),
-            EvaluateCriticalServices(await servicesFuture, localizer),
-            EvaluatePendingReboot(_env.InspectPendingReboot(), localizer)
+            EvaluateGuardianTasks(await mainTaskFuture, await watchdogTaskFuture),
+            heartbeatEval,
+            EvaluateWifiProfilesForSystem(settings, machineSettings, systemGuardianActive),
+            EvaluatePowerAndSleep(await powerFuture),
+            EvaluateCriticalServices(await servicesFuture),
+            EvaluatePendingReboot(_env.InspectPendingReboot())
         };
 
         var enabledRemoteApps = (settings.WatchedRemoteApps ?? []).Where(app => app.Enabled).ToArray();
@@ -56,9 +63,9 @@ public sealed class UnattendedHealthCheckService
                 TitleKey: "HealthTitleRemoteApps",
                 Severity: HealthCheckSeverity.Unknown,
                 IdentityScope: HealthCheckIdentityScope.CurrentUserSession,
-                Summary: localizer.T("HealthRemoteAppsNotConfigured"),
-                Detail: localizer.T("HealthRemoteAppsNotConfiguredDetail"),
-                Recommendation: localizer.T("HealthRemoteAppsNotConfiguredRec")));
+                SummaryParts: [Msg("HealthRemoteAppsNotConfigured")],
+                Detail: "—",
+                RecommendationRef: Msg("HealthRemoteAppsNotConfiguredRec")));
         }
         else
         {
@@ -68,7 +75,7 @@ public sealed class UnattendedHealthCheckService
                 cancellationToken.ThrowIfCancellationRequested();
                 snapshots.Add(await _env.InspectRemoteAppAsync(app, cancellationToken).ConfigureAwait(false));
             }
-            items.Add(EvaluateRemoteApps(snapshots, localizer));
+            items.Add(EvaluateRemoteApps(snapshots));
         }
 
         return new UnattendedHealthReport(now, isAdmin, isMachineMode, items);
@@ -76,17 +83,16 @@ public sealed class UnattendedHealthCheckService
 
     private UnattendedHealthItem EvaluateGuardianTasks(
         ScheduledTaskInspection main,
-        ScheduledTaskInspection watchdog,
-        Localizer l)
+        ScheduledTaskInspection watchdog)
     {
         if (!main.QuerySucceeded || !watchdog.QuerySucceeded)
         {
             return new UnattendedHealthItem(
                 "guardian-tasks", "HealthCatGuardian", "HealthTitleGuardianTasks",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthTasksQueryFailed"),
+                [Msg("HealthTasksQueryFailed")],
                 $"{main.TaskName}: {main.Error ?? "OK"} | {watchdog.TaskName}: {watchdog.Error ?? "OK"}",
-                l.T("HealthTasksQueryFailedRec"));
+                Msg("HealthTasksQueryFailedRec"));
         }
 
         if (!main.Exists && !watchdog.Exists)
@@ -94,183 +100,277 @@ public sealed class UnattendedHealthCheckService
             return new UnattendedHealthItem(
                 "guardian-tasks", "HealthCatGuardian", "HealthTitleGuardianTasks",
                 HealthCheckSeverity.Warning, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthTasksNotRegistered"),
-                l.T("HealthTasksNotRegisteredDetail"),
-                l.T("HealthTasksNotRegisteredRec"));
+                [Msg("HealthTasksNotRegistered")],
+                "Not registered",
+                Msg("HealthTasksNotRegisteredRec"));
         }
 
-        var issues = new List<string>();
-        if (!main.Exists || !main.Enabled) issues.Add(string.Format(l.T("HealthTaskMissingOrDisabled"), main.TaskName));
-        if (!watchdog.Exists || !watchdog.Enabled) issues.Add(string.Format(l.T("HealthTaskMissingOrDisabled"), watchdog.TaskName));
-        if (main.Exists && !_env.IsProtectedInstallPath(main.ExecutePath))
-            issues.Add(l.T("HealthTaskUnprotectedPath"));
-        if (main.Exists && !string.Equals(main.PrincipalUserId, "SYSTEM", StringComparison.OrdinalIgnoreCase)
-            && !(main.PrincipalUserId?.EndsWith("\\SYSTEM", StringComparison.OrdinalIgnoreCase) ?? false))
-            issues.Add(string.Format(l.T("HealthTaskNonSystemPrincipal"), main.PrincipalUserId ?? "-"));
+        var issues = new List<LocalizedMessageRef>();
+        if (!main.Exists || !main.Enabled) issues.Add(Msg("HealthTaskMissingOrDisabled", main.TaskName));
+        if (!watchdog.Exists || !watchdog.Enabled) issues.Add(Msg("HealthTaskMissingOrDisabled", watchdog.TaskName));
 
-        var detail = $"{main.TaskName}={main.State ?? "-"} ({main.PrincipalUserId ?? "-"}), {watchdog.TaskName}={watchdog.State ?? "-"}";
+        if (main.Exists)
+        {
+            if (!_env.IsProtectedInstallPath(main.ExecutePath)
+                || !string.Equals(Path.GetFileName(main.ExecutePath?.Trim().Trim('"')), "NetGuardian.Guardian.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add(Msg("HealthTaskUnprotectedPath"));
+            }
+            if (!IsSystemPrincipal(main.PrincipalUserId))
+            {
+                issues.Add(Msg("HealthTaskNonSystemPrincipal", main.PrincipalUserId ?? "-"));
+            }
+        }
+
+        if (watchdog.Exists)
+        {
+            if (!IsSystemPrincipal(watchdog.PrincipalUserId))
+            {
+                issues.Add(Msg("HealthTaskNonSystemPrincipal", $"{watchdog.TaskName}: {watchdog.PrincipalUserId ?? "-"}"));
+            }
+            var watchdogScriptPath = ExtractQuotedPathFromArgs(watchdog.Arguments, "watch-netguardian.ps1");
+            if (watchdogScriptPath is null || !_env.IsProtectedInstallPath(watchdogScriptPath))
+            {
+                issues.Add(Msg("HealthWatchdogUnprotectedPath"));
+            }
+        }
+
+        var detail = $"{main.TaskName}={main.State ?? "-"} ({main.PrincipalUserId ?? "-"}), {watchdog.TaskName}={watchdog.State ?? "-"} ({watchdog.PrincipalUserId ?? "-"})";
         if (issues.Count > 0)
         {
             return new UnattendedHealthItem(
                 "guardian-tasks", "HealthCatGuardian", "HealthTitleGuardianTasks",
                 HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
-                string.Join("；", issues),
+                issues,
                 detail,
-                l.T("HealthTasksFixRec"));
+                Msg("HealthTasksFixRec"));
         }
 
         return new UnattendedHealthItem(
             "guardian-tasks", "HealthCatGuardian", "HealthTitleGuardianTasks",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            l.T("HealthTasksHealthy"),
+            [Msg("HealthTasksHealthy")],
             detail,
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluateGuardianHeartbeat(DateTimeOffset now, bool isMachineMode, Localizer l)
+    private UnattendedHealthItem EvaluateGuardianHeartbeat(
+        DateTimeOffset now,
+        bool isMachineMode,
+        GuardianStatusReadResult read)
     {
-        var status = _env.ReadGuardianStatus();
-        if (status is null)
+        if (!read.FileExists)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
                 isMachineMode ? HealthCheckSeverity.Error : HealthCheckSeverity.Warning,
                 HealthCheckIdentityScope.GuardianRuntimeStatus,
-                l.T("HealthHeartbeatMissing"),
-                l.T("HealthHeartbeatMissingDetail"),
-                l.T("HealthHeartbeatMissingRec"));
+                [Msg("HealthHeartbeatMissing")],
+                "ProgramData\\NetGuardian\\guardian-status.json not found",
+                Msg("HealthHeartbeatMissingRec"));
+        }
+
+        if (read.Status is null)
+        {
+            return new UnattendedHealthItem(
+                "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
+                HealthCheckSeverity.Unknown,
+                HealthCheckIdentityScope.GuardianRuntimeStatus,
+                [Msg("HealthHeartbeatUnreadable")],
+                read.Error ?? "Unreadable guardian-status.json",
+                Msg("HealthHeartbeatMissingRec"));
+        }
+
+        var status = read.Status;
+        var skew = status.HeartbeatAt - now;
+        if (skew > HeartbeatFutureSkewThreshold)
+        {
+            return new UnattendedHealthItem(
+                "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
+                HealthCheckSeverity.Warning,
+                HealthCheckIdentityScope.GuardianRuntimeStatus,
+                [Msg("HealthHeartbeatFutureClock", ((int)skew.TotalSeconds).ToString())],
+                $"PID={status.ProcessId}, Heartbeat={status.HeartbeatAt:O}",
+                Msg("HealthHeartbeatStaleRec"));
         }
 
         var age = now - status.HeartbeatAt;
-        var alive = _env.IsProcessRunning(status.ProcessId);
-        var detail = $"PID={status.ProcessId}, State={status.State}, Heartbeat={status.HeartbeatAt.ToLocalTime():HH:mm:ss} ({Math.Max(0, (int)age.TotalSeconds)}s)";
+        var procState = _env.VerifyGuardianProcess(status.ProcessId, status.ProcessStartedAt);
+        var detail = $"PID={status.ProcessId}, Verify={procState}, State={status.State}, Age={Math.Max(0, (int)age.TotalSeconds)}s";
 
-        if (!alive || age > HeartbeatStaleThreshold)
+        if (age > HeartbeatStaleThreshold || procState == ProcessVerificationState.NotRunningOrMismatch)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
                 HealthCheckSeverity.Error, HealthCheckIdentityScope.GuardianRuntimeStatus,
-                string.Format(l.T("HealthHeartbeatStale"), Math.Max(0, (int)age.TotalSeconds)),
+                [Msg("HealthHeartbeatStale", Math.Max(0, (int)age.TotalSeconds).ToString())],
                 detail,
-                l.T("HealthHeartbeatStaleRec"));
+                Msg("HealthHeartbeatStaleRec"));
+        }
+
+        if (procState == ProcessVerificationState.Inconclusive)
+        {
+            return new UnattendedHealthItem(
+                "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
+                HealthCheckSeverity.Unknown, HealthCheckIdentityScope.GuardianRuntimeStatus,
+                [Msg("HealthHeartbeatProcessUnverified", Math.Max(0, (int)age.TotalSeconds).ToString())],
+                detail,
+                Msg("HealthHeartbeatProcessUnverifiedRec"));
         }
 
         return new UnattendedHealthItem(
             "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.GuardianRuntimeStatus,
-            string.Format(l.T("HealthHeartbeatHealthy"), status.State),
+            [Msg("HealthHeartbeatHealthy", status.State)],
             detail,
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluateWifiProfilesForSystem(AppSettings settings, bool isMachineMode, bool isAdmin, Localizer l)
+    private static UnattendedHealthItem EvaluateWifiProfilesForSystem(
+        AppSettings desktopSettings,
+        MachineSettingsReadResult machineSettings,
+        bool systemGuardianVerifiedOnline)
     {
-        var readyCount = settings.Profiles.Count(profile => profile.Enabled && profile.AutoConnect && profile.CredentialSaved);
-        var enabledCount = settings.Profiles.Count(profile => profile.Enabled && profile.AutoConnect);
-        var detail = string.Format(l.T("HealthWifiCountDetail"), readyCount, enabledCount, settings.Profiles.Count);
+        var desktopReady = desktopSettings.Profiles.Count(p => p.Enabled && p.AutoConnect && p.CredentialSaved);
+        var desktopTotal = desktopSettings.Profiles.Count;
 
-        if (readyCount < 2)
+        if (!machineSettings.FileExists)
         {
+            var sev = desktopReady < 2 ? HealthCheckSeverity.Error : HealthCheckSeverity.Warning;
+            var msg = desktopReady < 2
+                ? Msg("HealthWifiInsufficient", desktopReady.ToString())
+                : Msg("HealthWifiUserScopeOnly");
+            var rec = desktopReady < 2
+                ? Msg("HealthWifiInsufficientRec")
+                : Msg("HealthWifiUserScopeOnlyRec");
             return new UnattendedHealthItem(
                 "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                HealthCheckSeverity.Error,
-                isMachineMode ? HealthCheckIdentityScope.MachineOrSystem : HealthCheckIdentityScope.CurrentUserSession,
-                string.Format(l.T("HealthWifiInsufficient"), readyCount),
-                detail,
-                l.T("HealthWifiInsufficientRec"));
+                sev, HealthCheckIdentityScope.CurrentUserSession,
+                [msg],
+                $"UserProfiles: ready={desktopReady}/{desktopTotal}",
+                rec);
         }
 
-        if (!isMachineMode)
-        {
-            return new UnattendedHealthItem(
-                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                HealthCheckSeverity.Warning, HealthCheckIdentityScope.CurrentUserSession,
-                l.T("HealthWifiUserScopeOnly"),
-                detail,
-                l.T("HealthWifiUserScopeOnlyRec"));
-        }
-
-        var guardianStatus = _env.ReadGuardianStatus();
-        if (guardianStatus is null && !isAdmin)
+        if (!machineSettings.ReadSucceeded || machineSettings.Settings is null)
         {
             return new UnattendedHealthItem(
                 "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.CurrentUserSession,
-                l.T("HealthWifiSystemUnverified"),
+                [Msg("HealthWifiMachineSettingsUnreadable")],
+                machineSettings.Error ?? "Machine settings unreadable",
+                Msg("HealthWifiSystemUnverifiedRec"));
+        }
+
+        var machineReady = machineSettings.Settings.Profiles.Count(p => p.Enabled && p.AutoConnect && p.CredentialSaved);
+        var machineEnabled = machineSettings.Settings.Profiles.Count(p => p.Enabled && p.AutoConnect);
+        var machineTotal = machineSettings.Settings.Profiles.Count;
+        var detail = $"MachineProfiles: ready={machineReady}, enabled={machineEnabled}, total={machineTotal}; UserReady={desktopReady}";
+
+        if (machineReady < 2)
+        {
+            return new UnattendedHealthItem(
+                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
+                HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
+                [Msg("HealthWifiInsufficient", machineReady.ToString())],
                 detail,
-                l.T("HealthWifiSystemUnverifiedRec"));
+                Msg("HealthWifiInsufficientRec"));
+        }
+
+        if (!systemGuardianVerifiedOnline)
+        {
+            return new UnattendedHealthItem(
+                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
+                HealthCheckSeverity.Unknown, HealthCheckIdentityScope.CurrentUserSession,
+                [Msg("HealthWifiSystemUnverified")],
+                detail,
+                Msg("HealthWifiSystemUnverifiedRec"));
         }
 
         return new UnattendedHealthItem(
             "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            string.Format(l.T("HealthWifiReady"), readyCount),
+            [Msg("HealthWifiReady", machineReady.ToString())],
             detail,
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluatePowerAndSleep(PowerPolicySnapshot power, Localizer l)
+    private static UnattendedHealthItem EvaluatePowerAndSleep(PowerPolicySnapshot power)
     {
-        if (!power.QuerySucceeded)
+        if (!power.AnySucceeded)
         {
             return new UnattendedHealthItem(
                 "power-policy", "HealthCatSystem", "HealthTitlePowerPolicy",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthPowerQueryFailed"),
+                [Msg("HealthPowerQueryFailed")],
                 power.Error ?? "-",
-                l.T("HealthPowerQueryFailedRec"));
+                Msg("HealthPowerQueryFailedRec"));
         }
 
-        var warnings = new List<string>();
-        if (power.AcSleepTimeoutSeconds is > 0)
+        var warnings = new List<LocalizedMessageRef>();
+        if (power.AcSleepQuerySucceeded && power.AcSleepTimeoutSeconds is > 0)
         {
-            warnings.Add(string.Format(l.T("HealthPowerAcSleepEnabled"), Math.Max(1, power.AcSleepTimeoutSeconds.Value / 60)));
+            warnings.Add(Msg("HealthPowerAcSleepEnabled", Math.Max(1, power.AcSleepTimeoutSeconds.Value / 60).ToString()));
         }
-        if (power.AcWifiPowerSavingMode is >= 2)
+        if (power.WifiPowerQuerySucceeded && power.AcWifiPowerSavingMode is >= 2)
         {
-            warnings.Add(string.Format(l.T("HealthPowerWifiSavingAggressive"), power.AcWifiPowerSavingMode.Value));
+            warnings.Add(Msg("HealthPowerWifiSavingAggressive", power.AcWifiPowerSavingMode.Value.ToString()));
         }
-        if (power.WifiAllowPowerOffToSavePower == true)
+        if (power.NicPowerOffQuerySucceeded && power.WifiAllowPowerOffToSavePower == true)
         {
-            warnings.Add(l.T("HealthPowerNicCanTurnOff"));
+            warnings.Add(Msg("HealthPowerNicCanTurnOff"));
         }
 
-        var sleepText = power.AcSleepTimeoutSeconds switch
-        {
-            null => "-",
-            0 => l.T("HealthPowerNever"),
-            int s => $"{s}s"
-        };
-        var detail = $"AC Sleep={sleepText}, Wi-Fi PowerMode={power.AcWifiPowerSavingMode?.ToString() ?? "-"}, AllowNicOff={power.WifiAllowPowerOffToSavePower?.ToString() ?? "-"}";
+        var missing = new List<string>();
+        if (!power.AcSleepQuerySucceeded) missing.Add("AC Sleep");
+        if (!power.WifiPowerQuerySucceeded) missing.Add("Wi-Fi PowerMode");
+        if (!power.NicPowerOffQuerySucceeded) missing.Add("NIC PnPCapabilities");
+
+        var detail = $"AC Sleep={(power.AcSleepQuerySucceeded ? power.AcSleepTimeoutSeconds?.ToString() + "s" : "Unknown")}, "
+            + $"Wi-Fi PowerMode={(power.WifiPowerQuerySucceeded ? power.AcWifiPowerSavingMode?.ToString() : "Unknown")}, "
+            + $"AllowNicOff={(power.NicPowerOffQuerySucceeded ? power.WifiAllowPowerOffToSavePower?.ToString() : "Unknown")}";
 
         if (warnings.Count > 0)
         {
+            if (missing.Count > 0)
+            {
+                warnings.Add(Msg("HealthPowerPartialUnknown", string.Join(", ", missing)));
+            }
             return new UnattendedHealthItem(
                 "power-policy", "HealthCatSystem", "HealthTitlePowerPolicy",
                 HealthCheckSeverity.Warning, HealthCheckIdentityScope.MachineOrSystem,
-                string.Join("；", warnings),
+                warnings,
                 detail,
-                l.T("HealthPowerFixRec"));
+                Msg("HealthPowerFixRec"));
+        }
+
+        if (missing.Count > 0)
+        {
+            return new UnattendedHealthItem(
+                "power-policy", "HealthCatSystem", "HealthTitlePowerPolicy",
+                HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
+                [Msg("HealthPowerPartialUnknown", string.Join(", ", missing))],
+                detail,
+                Msg("HealthPowerQueryFailedRec"));
         }
 
         return new UnattendedHealthItem(
             "power-policy", "HealthCatSystem", "HealthTitlePowerPolicy",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            l.T("HealthPowerHealthy"),
+            [Msg("HealthPowerHealthy")],
             detail,
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluateCriticalServices(IReadOnlyList<WindowsServiceSnapshot> services, Localizer l)
+    private static UnattendedHealthItem EvaluateCriticalServices(IReadOnlyList<WindowsServiceSnapshot> services)
     {
-        if (services.Count == 0 || services.All(s => !s.QuerySucceeded))
+        if (services.Count == 0 || services.Any(s => !s.QuerySucceeded))
         {
             return new UnattendedHealthItem(
                 "critical-services", "HealthCatNetwork", "HealthTitleCriticalServices",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthServicesQueryFailed"),
-                services.FirstOrDefault()?.Error ?? "-",
-                l.T("HealthServicesQueryFailedRec"));
+                [Msg("HealthServicesQueryFailed")],
+                services.FirstOrDefault(s => !s.QuerySucceeded)?.Error ?? "-",
+                Msg("HealthServicesQueryFailedRec"));
         }
 
         var bad = services.Where(s =>
@@ -285,29 +385,29 @@ public sealed class UnattendedHealthCheckService
             return new UnattendedHealthItem(
                 "critical-services", "HealthCatNetwork", "HealthTitleCriticalServices",
                 HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
-                string.Format(l.T("HealthServicesAbnormal"), names),
+                [Msg("HealthServicesAbnormal", names)],
                 detail,
-                l.T("HealthServicesAbnormalRec"));
+                Msg("HealthServicesAbnormalRec"));
         }
 
         return new UnattendedHealthItem(
             "critical-services", "HealthCatNetwork", "HealthTitleCriticalServices",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            l.T("HealthServicesHealthy"),
+            [Msg("HealthServicesHealthy")],
             detail,
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluatePendingReboot(PendingRebootSnapshot reboot, Localizer l)
+    private static UnattendedHealthItem EvaluatePendingReboot(PendingRebootSnapshot reboot)
     {
         if (!reboot.QuerySucceeded)
         {
             return new UnattendedHealthItem(
                 "pending-reboot", "HealthCatSystem", "HealthTitlePendingReboot",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthRebootQueryFailed"),
+                [Msg("HealthRebootQueryFailed")],
                 reboot.Error ?? "-",
-                l.T("NoActionNeeded"));
+                Msg("NoActionNeeded"));
         }
 
         if (reboot.HasPendingReboot)
@@ -318,55 +418,113 @@ public sealed class UnattendedHealthCheckService
             return new UnattendedHealthItem(
                 "pending-reboot", "HealthCatSystem", "HealthTitlePendingReboot",
                 HealthCheckSeverity.Warning, HealthCheckIdentityScope.MachineOrSystem,
-                l.T("HealthRebootPending"),
+                [Msg("HealthRebootPending")],
                 string.Join(", ", flags),
-                l.T("HealthRebootPendingRec"));
+                Msg("HealthRebootPendingRec"));
         }
 
         return new UnattendedHealthItem(
             "pending-reboot", "HealthCatSystem", "HealthTitlePendingReboot",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            l.T("HealthRebootNone"),
-            l.T("HealthRebootNoneDetail"),
-            l.T("NoActionNeeded"));
+            [Msg("HealthRebootNone")],
+            "WindowsUpdate=No, CBS=No",
+            Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluateRemoteApps(IReadOnlyList<RemoteAppCheckSnapshot> snapshots, Localizer l)
+    private static UnattendedHealthItem EvaluateRemoteApps(IReadOnlyList<RemoteAppCheckSnapshot> snapshots)
     {
-        var readyNames = new List<string>();
-        var warnNames = new List<string>();
+        var serviceReadyNames = new List<string>();
+        var serviceReadyRedacted = new List<string>();
+        var logonOnlyNames = new List<string>();
+        var logonOnlyRedacted = new List<string>();
+        var notReadyNames = new List<string>();
+        var notReadyRedacted = new List<string>();
         var details = new List<string>();
+        var customIndex = 0;
 
         foreach (var snap in snapshots)
         {
-            var svcAuto = snap.Service is { Exists: true }
+            var safeAlias = RemoteAppPresets.IsPresetId(snap.App.Id)
+                ? snap.App.DisplayName
+                : $"CustomApp-{++customIndex:D2}";
+
+            var svcAuto = snap.Service is { QuerySucceeded: true, Exists: true }
                 && string.Equals(snap.Service.StartMode, "Auto", StringComparison.OrdinalIgnoreCase);
-            var svcRunning = snap.Service is { Exists: true }
+            var svcRunning = snap.Service is { QuerySucceeded: true, Exists: true }
                 && string.Equals(snap.Service.State, "Running", StringComparison.OrdinalIgnoreCase);
 
-            var ready = (svcAuto && svcRunning) || (snap.HasRunKeyAutoStart && snap.ProcessRunning);
-            if (ready) readyNames.Add(snap.App.DisplayName);
-            else warnNames.Add(snap.App.DisplayName);
+            if (svcAuto && svcRunning)
+            {
+                serviceReadyNames.Add(snap.App.DisplayName);
+                serviceReadyRedacted.Add(safeAlias);
+            }
+            else if (snap.HasRunKeyAutoStart || snap.ProcessRunning)
+            {
+                logonOnlyNames.Add(snap.App.DisplayName);
+                logonOnlyRedacted.Add(safeAlias);
+            }
+            else
+            {
+                notReadyNames.Add(snap.App.DisplayName);
+                notReadyRedacted.Add(safeAlias);
+            }
 
             var svcText = snap.Service is null ? "-" : $"{snap.Service.State ?? "Missing"}/{snap.Service.StartMode ?? "-"}";
             details.Add($"{snap.App.DisplayName}: svc={svcText}, proc={(snap.ProcessRunning ? "Up" : "Down")}, runKey={(snap.HasRunKeyAutoStart ? "Yes" : "No")}");
         }
 
-        if (warnNames.Count > 0)
+        var summary = new List<LocalizedMessageRef>();
+        var redacted = new List<LocalizedMessageRef>();
+        if (notReadyNames.Count > 0)
+        {
+            summary.Add(Msg("HealthRemoteAppsWarning", string.Join(", ", notReadyNames)));
+            redacted.Add(Msg("HealthRemoteAppsWarning", string.Join(", ", notReadyRedacted)));
+        }
+        if (logonOnlyNames.Count > 0)
+        {
+            summary.Add(Msg("HealthRemoteAppsLogonOnly", string.Join(", ", logonOnlyNames)));
+            redacted.Add(Msg("HealthRemoteAppsLogonOnly", string.Join(", ", logonOnlyRedacted)));
+        }
+
+        if (summary.Count > 0)
         {
             return new UnattendedHealthItem(
                 "remote-apps", "HealthCatRemoteApps", "HealthTitleRemoteApps",
-                HealthCheckSeverity.Warning, HealthCheckIdentityScope.MachineOrSystem,
-                string.Format(l.T("HealthRemoteAppsWarning"), string.Join(", ", warnNames)),
+                HealthCheckSeverity.Warning,
+                notReadyNames.Count > 0 ? HealthCheckIdentityScope.MachineOrSystem : HealthCheckIdentityScope.CurrentUserSession,
+                summary,
                 string.Join(" | ", details),
-                l.T("HealthRemoteAppsWarningRec"));
+                Msg("HealthRemoteAppsWarningRec"),
+                redacted);
         }
 
         return new UnattendedHealthItem(
             "remote-apps", "HealthCatRemoteApps", "HealthTitleRemoteApps",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            string.Format(l.T("HealthRemoteAppsHealthy"), string.Join(", ", readyNames)),
+            [Msg("HealthRemoteAppsHealthy", string.Join(", ", serviceReadyNames))],
             string.Join(" | ", details),
-            l.T("NoActionNeeded"));
+            Msg("NoActionNeeded"),
+            [Msg("HealthRemoteAppsHealthy", string.Join(", ", serviceReadyRedacted))]);
     }
+
+    private static bool IsSystemPrincipal(string? principal) =>
+        string.Equals(principal, "SYSTEM", StringComparison.OrdinalIgnoreCase)
+        || (principal?.EndsWith("\\SYSTEM", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    internal static string? ExtractQuotedPathFromArgs(string? args, string expectedFileName)
+    {
+        if (string.IsNullOrWhiteSpace(args)) return null;
+        foreach (Match match in Regex.Matches(args, "\"([^\"]+)\"|([^\\s]+)"))
+        {
+            var token = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            if (token.EndsWith(expectedFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return token;
+            }
+        }
+        return null;
+    }
+
+    private static LocalizedMessageRef Msg(string key, params string[] args) =>
+        new(key, args.Length == 0 ? null : args);
 }

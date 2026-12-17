@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NetGuardian.Core.Network;
@@ -55,15 +56,12 @@ public sealed class NetworkConfigSnapshotService
         cancellationToken.ThrowIfCancellationRequested();
 
         var driverMap = await driverMapTask;
-        var (defaultAdapter, defaultGateway, adapters) = ReadAdapters(driverMap);
+        var (defaultAdapter, defaultGateway, primaryWifiAdapterName, adapters) = ReadAdapters(driverMap);
 
         var wifiProps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var wifiAdapterName = adapters.FirstOrDefault(a =>
-            a.AdapterName.Contains("Wi-Fi", StringComparison.OrdinalIgnoreCase)
-            || a.AdapterName.Contains("WLAN", StringComparison.OrdinalIgnoreCase))?.AdapterName;
-        if (!string.IsNullOrWhiteSpace(wifiAdapterName))
+        if (!string.IsNullOrWhiteSpace(primaryWifiAdapterName))
         {
-            var tuning = await _wifiTuning.InspectAsync(wifiAdapterName, cancellationToken).ConfigureAwait(false);
+            var tuning = await _wifiTuning.InspectAsync(primaryWifiAdapterName, cancellationToken).ConfigureAwait(false);
             if (tuning.Succeeded)
             {
                 foreach (var prop in tuning.Properties)
@@ -77,25 +75,35 @@ public sealed class NetworkConfigSnapshotService
         }
 
         var proxySnap = await proxyTask;
+        var envFingerprints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in proxySnap.EnvironmentProxies)
+        {
+            if (string.IsNullOrWhiteSpace(entry.VariableName)) continue;
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.RedactedValue ?? "")))[..8].ToLowerInvariant();
+            envFingerprints[entry.VariableName] = hash;
+        }
         var proxySummary = new ProxyVpnSummaryRecord(
             proxySnap.SystemProxyEnabled,
             proxySnap.SystemProxyServer,
             proxySnap.AutoConfigUrl,
             proxySnap.EnvironmentProxies.Select(e => e.VariableName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
-            proxySnap.ActiveVpnInterfaces.Select(v => v.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
+            proxySnap.ActiveVpnInterfaces.Select(v => v.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+            envFingerprints);
 
         var hostsReport = await hostsTask;
+        var customMappingsAll = hostsReport.ActiveEntries
+            .Where(e => !e.IsBuiltInDefault)
+            .Select(e => new HostsMappingRecord(e.Hostname.ToLowerInvariant(), e.IpAddress))
+            .Distinct()
+            .OrderBy(e => e.Hostname, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var hostsTruncated = hostsReport.Truncated || customMappingsAll.Length > 200;
         var hostsSummary = new HostsSnapshotRecord(
             hostsReport.ReadSucceeded,
             hostsReport.CustomActiveCount,
             hostsReport.EffectiveSha256,
-            hostsReport.ActiveEntries
-                .Where(e => !e.IsBuiltInDefault)
-                .Select(e => new HostsMappingRecord(e.Hostname.ToLowerInvariant(), e.IpAddress))
-                .Distinct()
-                .OrderBy(e => e.Hostname, StringComparer.OrdinalIgnoreCase)
-                .Take(200)
-                .ToArray());
+            customMappingsAll.Take(200).ToArray(),
+            hostsTruncated);
 
         var power = await powerTask;
         var services = await servicesTask;
@@ -122,12 +130,15 @@ public sealed class NetworkConfigSnapshotService
             PowerAndServices: powerAndServices);
     }
 
-    private static (string? DefaultAdapter, string? DefaultGateway, IReadOnlyList<AdapterConfigRecord> Adapters) ReadAdapters(
+    private static (string? DefaultAdapter, string? DefaultGateway, string? PrimaryWifiAdapter, IReadOnlyList<AdapterConfigRecord> Adapters) ReadAdapters(
         IReadOnlyDictionary<string, (string? Version, string? Date)> driverMap)
     {
         var defaultIdx = NetworkEnvironmentInspector.GetDefaultIpv4RouteInterfaceIndex();
         string? defaultAdapter = null;
         string? defaultGateway = null;
+        string? defaultWifiAdapter = null;
+        string? upWifiAdapter = null;
+        string? anyWifiAdapter = null;
         var list = new List<AdapterConfigRecord>();
 
         try
@@ -154,6 +165,13 @@ public sealed class NetworkConfigSnapshotService
                     defaultGateway = gateway;
                 }
 
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                {
+                    anyWifiAdapter ??= nic.Name;
+                    if (nic.OperationalStatus == OperationalStatus.Up) upWifiAdapter ??= nic.Name;
+                    if (detail.IsDefaultIpv4Route) defaultWifiAdapter = nic.Name;
+                }
+
                 if (nic.OperationalStatus != OperationalStatus.Up && dns.Length == 0 && !detail.IsDefaultIpv4Route)
                 {
                     continue;
@@ -177,7 +195,8 @@ public sealed class NetworkConfigSnapshotService
             // 忽略接口瞬态枚举错误，保留已采集部分。
         }
 
-        return (defaultAdapter, defaultGateway, list);
+        var primaryWifi = defaultWifiAdapter ?? upWifiAdapter ?? anyWifiAdapter;
+        return (defaultAdapter, defaultGateway, primaryWifi, list);
     }
 
     private async Task<IReadOnlyDictionary<string, (string? Version, string? Date)>> QueryAdapterDriversAsync(CancellationToken cancellationToken)

@@ -30,15 +30,27 @@ public sealed class UnattendedHealthCheckTests
     }
 
     [Fact]
+    public void IsPathUnderProtectedRoots_EnforcesDirectoryBoundary()
+    {
+        Assert.True(WindowsUnattendedHealthEnvironment.IsPathUnderProtectedRoots(
+            @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe",
+            @"C:\Program Files"));
+        Assert.False(WindowsUnattendedHealthEnvironment.IsPathUnderProtectedRoots(
+            @"C:\Program Files-Test\NetGuardian\guardian\NetGuardian.Guardian.exe",
+            @"C:\Program Files"));
+    }
+
+    [Fact]
     public void ParseScheduledTaskAndServicesJson_ParsesExpectedFields()
     {
         var task = WindowsUnattendedHealthEnvironment.ParseScheduledTaskJson(
             "NetGuardian",
-            """{"Exists":true,"Enabled":true,"State":"Running","ExecutePath":"C:\\Program Files\\NetGuardian\\guardian\\NetGuardian.Guardian.exe","PrincipalUserId":"SYSTEM"}""");
+            """{"Exists":true,"Enabled":true,"State":"Running","ExecutePath":"C:\\Program Files\\NetGuardian\\guardian\\NetGuardian.Guardian.exe","Arguments":"--settings \"C:\\ProgramData\\NetGuardian\\settings.json\"","PrincipalUserId":"SYSTEM"}""");
         Assert.True(task.QuerySucceeded);
         Assert.True(task.Exists);
         Assert.True(task.Enabled);
         Assert.Equal("SYSTEM", task.PrincipalUserId);
+        Assert.Contains("--settings", task.Arguments);
 
         var services = WindowsUnattendedHealthEnvironment.ParseServicesJson(
             ["WlanSvc", "Dhcp"],
@@ -52,15 +64,24 @@ public sealed class UnattendedHealthCheckTests
     public async Task RunAsync_AllHealthyEnvironment_ReportsHealthyAcrossAllConfiguredChecks()
     {
         var now = new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+        var machineSettings = new AppSettings
+        {
+            Profiles =
+            [
+                new WifiProfile { Ssid = "Lab-A", Enabled = true, AutoConnect = true, CredentialSaved = true },
+                new WifiProfile { Ssid = "Lab-B", Enabled = true, AutoConnect = true, CredentialSaved = true }
+            ]
+        };
+
         var env = new FakeHealthEnv
         {
             IsAdmin = true,
-            IsMachine = true,
-            MainTask = new("NetGuardian", true, true, true, "Running", @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe", "SYSTEM"),
-            WatchdogTask = new("NetGuardian-Watchdog", true, true, true, "Ready", "powershell.exe", "SYSTEM"),
-            Status = new(4321, now.AddHours(-2), now.AddSeconds(-20), "Monitoring", false),
-            ProcessAlive = true,
-            Power = new(true, 0, 0, false),
+            MachineSettings = new(true, true, machineSettings),
+            MainTask = new("NetGuardian", true, true, true, "Running", @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe", "--settings", "SYSTEM"),
+            WatchdogTask = new("NetGuardian-Watchdog", true, true, true, "Ready", "powershell.exe", """-NoProfile -File "C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1" """, "SYSTEM"),
+            MachineStatus = new(new(4321, now.AddHours(-2), now.AddSeconds(-20), "Monitoring", false), true, true),
+            ProcessVerification = ProcessVerificationState.Verified,
+            Power = new(true, 0, true, 0, true, false, "Wi-Fi"),
             Services =
             [
                 new("WlanSvc", true, true, "Running", "Auto"),
@@ -72,48 +93,37 @@ public sealed class UnattendedHealthCheckTests
             RemoteAppResolver = app => new(app, new(app.ServiceName!, true, true, "Running", "Auto"), true, false)
         };
 
-        var settings = new AppSettings
+        var desktopSettings = new AppSettings
         {
-            Profiles =
+            Profiles = machineSettings.Profiles,
+            WatchedRemoteApps =
             [
-                new WifiProfile { Ssid = "Lab-A", Enabled = true, AutoConnect = true, CredentialSaved = true },
-                new WifiProfile { Ssid = "Lab-B", Enabled = true, AutoConnect = true, CredentialSaved = true }
-            ],
-            WatchedRemoteApps = [new WatchedRemoteAppConfig { Id = "rustdesk", DisplayName = "RustDesk", ServiceName = "RustDesk", ProcessName = "rustdesk", Enabled = true }]
+                new WatchedRemoteAppConfig { Id = "rustdesk", DisplayName = "RustDesk", ServiceName = "RustDesk", ProcessName = "rustdesk", Enabled = true },
+                new WatchedRemoteAppConfig { Id = "custom-secret", DisplayName = "SecretLabAgent", ServiceName = "LabSvc", ProcessName = null, Enabled = true }
+            ]
         };
 
         var service = new UnattendedHealthCheckService(env, () => now);
-        var report = await service.RunAsync(settings, new Localizer());
+        var report = await service.RunAsync(desktopSettings);
 
         Assert.Equal(7, report.Items.Count);
         Assert.Equal(7, report.HealthyCount);
-        Assert.Equal(0, report.WarningCount);
-        Assert.Equal(0, report.ErrorCount);
+
+        // 验证自定义远控名称在脱敏摘要中被替换，且同一报告可动态切换语言无混用。
+        var remoteItem = report.Items.Single(i => i.Id == "remote-apps");
+        var zh = new Localizer();
+        var en = new Localizer();
+        en.SetLanguage("en-US");
+        Assert.Contains("SecretLabAgent", remoteItem.FormatSummary(zh));
+        Assert.DoesNotContain("SecretLabAgent", remoteItem.FormatRedactedSummary(zh));
+        Assert.Contains("CustomApp-01", remoteItem.FormatRedactedSummary(zh));
+        Assert.DoesNotMatch(@"[\u4e00-\u9fff]", remoteItem.FormatRedactedSummary(en));
     }
 
     [Fact]
-    public async Task RunAsync_DetectsUserScopeSleepPendingRebootAndStaleHeartbeat()
+    public async Task RunAsync_AdminWithoutVerifiedSystemGuardian_DoesNotFalsePositiveSystemWifi()
     {
         var now = new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
-        var env = new FakeHealthEnv
-        {
-            IsAdmin = false,
-            IsMachine = false,
-            MainTask = new("NetGuardian", true, false, false, null, null, null),
-            WatchdogTask = new("NetGuardian-Watchdog", true, false, false, null, null, null),
-            Status = new(4321, now.AddHours(-2), now.AddMinutes(-10), "Monitoring", false),
-            ProcessAlive = false,
-            Power = new(true, 1800, 3, true),
-            Services =
-            [
-                new("WlanSvc", true, true, "Stopped", "Disabled"),
-                new("Dhcp", true, true, "Running", "Auto"),
-                new("Dnscache", true, true, "Running", "Auto"),
-                new("NlaSvc", true, true, "Running", "Auto")
-            ],
-            PendingReboot = new(true, true, false)
-        };
-
         var settings = new AppSettings
         {
             Profiles =
@@ -123,40 +133,94 @@ public sealed class UnattendedHealthCheckTests
             ]
         };
 
-        var service = new UnattendedHealthCheckService(env, () => now);
-        var report = await service.RunAsync(settings, new Localizer());
+        var env = new FakeHealthEnv
+        {
+            IsAdmin = true,
+            MachineSettings = new(true, true, settings),
+            MachineStatus = new(null, true, false),
+            Power = new(false, null, true, 0, true, false),
+            Services =
+            [
+                new("WlanSvc", true, true, "Running", "Auto"),
+                new("Dhcp", true, true, "Running", "Auto"),
+                new("Dnscache", true, true, "Running", "Auto"),
+                new("NlaSvc", true, true, "Running", "Auto")
+            ]
+        };
 
-        Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "guardian-tasks").Severity);
-        Assert.Equal(HealthCheckSeverity.Error, report.Items.Single(i => i.Id == "guardian-heartbeat").Severity);
-        var wifiItem = report.Items.Single(i => i.Id == "system-wifi");
-        Assert.Equal(HealthCheckSeverity.Warning, wifiItem.Severity);
-        Assert.Equal(HealthCheckIdentityScope.CurrentUserSession, wifiItem.IdentityScope);
-        Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "power-policy").Severity);
+        var report = await new UnattendedHealthCheckService(env, () => now).RunAsync(settings);
+
+        // 缺少真实 SYSTEM 心跳证据时不得返回 Healthy。
+        Assert.Equal(HealthCheckSeverity.Unknown, report.Items.Single(i => i.Id == "system-wifi").Severity);
+        // 电源策略缺失 AC Sleep 时不得返回 Healthy。
+        Assert.Equal(HealthCheckSeverity.Unknown, report.Items.Single(i => i.Id == "power-policy").Severity);
+    }
+
+    [Fact]
+    public async Task RunAsync_LogonOnlyRemoteAppAndFutureHeartbeatAndWatchdogPath_FlaggedProperly()
+    {
+        var now = new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+        var env = new FakeHealthEnv
+        {
+            IsAdmin = false,
+            MachineSettings = new(false, true, null),
+            MainTask = new("NetGuardian", true, true, true, "Running", @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe", "", "SYSTEM"),
+            WatchdogTask = new("NetGuardian-Watchdog", true, true, true, "Ready", "powershell.exe", """-File "C:\Temp\watch-netguardian.ps1" """, "SYSTEM"),
+            MachineStatus = new(new(4321, now.AddHours(-1), now.AddMinutes(5), "Monitoring", false), true, true),
+            ProcessVerification = ProcessVerificationState.Verified,
+            Power = new(true, 1800, true, 3, true, true),
+            Services =
+            [
+                new("WlanSvc", true, true, "Stopped", "Disabled"),
+                new("Dhcp", true, true, "Running", "Auto"),
+                new("Dnscache", true, true, "Running", "Auto"),
+                new("NlaSvc", true, true, "Running", "Auto")
+            ],
+            PendingReboot = new(true, true, false),
+            RemoteAppResolver = app => new(app, null, ProcessRunning: true, HasRunKeyAutoStart: true)
+        };
+
+        var settings = new AppSettings
+        {
+            Profiles =
+            [
+                new WifiProfile { Ssid = "Lab-A", Enabled = true, AutoConnect = true, CredentialSaved = true },
+                new WifiProfile { Ssid = "Lab-B", Enabled = true, AutoConnect = true, CredentialSaved = true }
+            ],
+            WatchedRemoteApps = [new WatchedRemoteAppConfig { Id = "custom-rc", DisplayName = "MyRemote", ProcessName = "myremote", Enabled = true }]
+        };
+
+        var report = await new UnattendedHealthCheckService(env, () => now).RunAsync(settings);
+
+        Assert.Equal(HealthCheckSeverity.Error, report.Items.Single(i => i.Id == "guardian-tasks").Severity);
+        Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "guardian-heartbeat").Severity);
+        Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "remote-apps").Severity);
+        Assert.Contains(report.Items.Single(i => i.Id == "remote-apps").SummaryParts, p => p.Key == "HealthRemoteAppsLogonOnly");
         Assert.Equal(HealthCheckSeverity.Error, report.Items.Single(i => i.Id == "critical-services").Severity);
         Assert.Equal(HealthCheckSeverity.Warning, report.Items.Single(i => i.Id == "pending-reboot").Severity);
-        Assert.Equal(HealthCheckSeverity.Unknown, report.Items.Single(i => i.Id == "remote-apps").Severity);
     }
 
     private sealed class FakeHealthEnv : IUnattendedHealthEnvironment
     {
         public bool IsAdmin { get; set; }
-        public bool IsMachine { get; set; }
-        public ScheduledTaskInspection MainTask { get; set; } = new("NetGuardian", true, false, false, null, null, null);
-        public ScheduledTaskInspection WatchdogTask { get; set; } = new("NetGuardian-Watchdog", true, false, false, null, null, null);
-        public GuardianStatus? Status { get; set; }
-        public bool ProcessAlive { get; set; }
-        public PowerPolicySnapshot Power { get; set; } = new(true, 0, 0, false);
+        public MachineSettingsReadResult MachineSettings { get; set; } = new(false, true, null);
+        public ScheduledTaskInspection MainTask { get; set; } = new("NetGuardian", true, false, false, null, null, null, null);
+        public ScheduledTaskInspection WatchdogTask { get; set; } = new("NetGuardian-Watchdog", true, false, false, null, null, null, null);
+        public GuardianStatusReadResult MachineStatus { get; set; } = new(null, true, false);
+        public ProcessVerificationState ProcessVerification { get; set; } = ProcessVerificationState.NotRunningOrMismatch;
+        public PowerPolicySnapshot Power { get; set; } = new(true, 0, true, 0, true, false);
         public IReadOnlyList<WindowsServiceSnapshot> Services { get; set; } = [];
         public PendingRebootSnapshot PendingReboot { get; set; } = new(true, false, false);
         public Func<WatchedRemoteAppConfig, RemoteAppCheckSnapshot>? RemoteAppResolver { get; set; }
 
         public bool IsCurrentProcessAdministrator() => IsAdmin;
-        public bool IsMachineConfigPresent() => IsMachine;
-        public bool IsProtectedInstallPath(string? executePath) => executePath?.Contains("Program Files", StringComparison.OrdinalIgnoreCase) == true;
+        public MachineSettingsReadResult ReadMachineSettings() => MachineSettings;
+        public bool IsProtectedInstallPath(string? executePath) =>
+            WindowsUnattendedHealthEnvironment.IsPathUnderProtectedRoots(executePath, @"C:\Program Files");
         public Task<ScheduledTaskInspection> QueryScheduledTaskAsync(string taskName, CancellationToken cancellationToken) =>
             Task.FromResult(taskName.EndsWith("-Watchdog", StringComparison.Ordinal) ? WatchdogTask : MainTask);
-        public GuardianStatus? ReadGuardianStatus() => Status;
-        public bool IsProcessRunning(int processId) => ProcessAlive;
+        public GuardianStatusReadResult ReadMachineGuardianStatus() => MachineStatus;
+        public ProcessVerificationState VerifyGuardianProcess(int processId, DateTimeOffset expectedStartedAt) => ProcessVerification;
         public Task<PowerPolicySnapshot> InspectPowerPolicyAsync(CancellationToken cancellationToken) => Task.FromResult(Power);
         public Task<IReadOnlyList<WindowsServiceSnapshot>> InspectServicesAsync(IReadOnlyList<string> serviceNames, CancellationToken cancellationToken) =>
             Task.FromResult(Services);

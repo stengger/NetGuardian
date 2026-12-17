@@ -3139,7 +3139,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _diagnosticSession.Cancel();
         _multiTargetSession.Cancel();
         _unattendedHealthSession.Cancel();
-        _configDiffSession.Cancel();
+        CancelConfigSnapshotOperation();
         _qualityCancellation?.Cancel();
         _immediateCheckCancellation?.Cancel();
         DisposeNotifyIcon();

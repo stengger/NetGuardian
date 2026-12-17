@@ -41,7 +41,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="BaselineSelectLabel" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
-                <ComboBox x:Name="BaselineComboBox" Grid.Column="1" MinWidth="220" DisplayMemberPath="DisplayTitle" Margin="{DynamicResource SpacingInlineGap}" />
+                <ComboBox x:Name="BaselineComboBox" Grid.Column="1" MinWidth="220" DisplayMemberPath="DisplayTitle" SelectionChanged="BaselineComboBox_SelectionChanged" Margin="{DynamicResource SpacingInlineGap}" />
                 <Button x:Name="SaveHistoryButton" Grid.Column="2" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveHistory_Click" Margin="{DynamicResource SpacingInlineGap}" />
                 <Button x:Name="ClearHistoryButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="ClearHistory_Click" />
             </Grid>

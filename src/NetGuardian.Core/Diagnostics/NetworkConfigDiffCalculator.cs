@@ -61,10 +61,23 @@ public static class NetworkConfigDiffCalculator
             before.ActiveVpnInterfaces, after.ActiveVpnInterfaces,
             ConfigDiffImpact.High, "DiffHintVpnChanged");
 
+        var beforeEnv = FormatEnvProxies(before);
+        var afterEnv = FormatEnvProxies(after);
         CompareList(
             diffs, "DiffCatProxyVpn", "Env Proxy", "DiffFieldEnvProxy",
-            before.EnvProxyVariables, after.EnvProxyVariables,
+            beforeEnv, afterEnv,
             ConfigDiffImpact.Medium, "DiffHintProxyChanged");
+    }
+
+    private static IReadOnlyList<string> FormatEnvProxies(ProxyVpnSummaryRecord record)
+    {
+        if (record.EnvProxyFingerprints is { Count: > 0 } fps)
+        {
+            return fps.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => $"{kv.Key}#{kv.Value}")
+                .ToArray();
+        }
+        return record.EnvProxyVariables;
     }
 
     private static void CompareAdapters(
@@ -119,13 +132,19 @@ public static class NetworkConfigDiffCalculator
 
         var beforeSet = before.CustomMappings.Select(m => $"{m.Hostname}->{m.IpAddress}").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var afterSet = after.CustomMappings.Select(m => $"{m.Hostname}->{m.IpAddress}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var added = afterSet.Except(beforeSet, StringComparer.OrdinalIgnoreCase).Take(4).ToArray();
-        var removed = beforeSet.Except(afterSet, StringComparer.OrdinalIgnoreCase).Take(4).ToArray();
+        var allAdded = afterSet.Except(beforeSet, StringComparer.OrdinalIgnoreCase).ToArray();
+        var allRemoved = beforeSet.Except(afterSet, StringComparer.OrdinalIgnoreCase).ToArray();
+        var addedPreview = allAdded.Take(4).ToArray();
+        var removedPreview = allRemoved.Take(4).ToArray();
+        var beforeExtra = (allRemoved.Length > 4 ? $" +{allRemoved.Length - 4} more" : "") + (before.Truncated ? " (partial)" : "");
+        var afterExtra = (allAdded.Length > 4 ? $" +{allAdded.Length - 4} more" : "") + (after.Truncated ? " (partial)" : "");
 
         diffs.Add(new ConfigDiffItem(
             "DiffCatHosts", "HOSTS", "DiffFieldHostsMappings",
-            $"{before.CustomEntryCount} entries ({ShortHash(before.EffectiveSha256)})" + (removed.Length > 0 ? $" [-{string.Join(", ", removed)}]" : ""),
-            $"{after.CustomEntryCount} entries ({ShortHash(after.EffectiveSha256)})" + (added.Length > 0 ? $" [+{string.Join(", ", added)}]" : ""),
+            $"{before.CustomEntryCount} entries ({ShortHash(before.EffectiveSha256)})"
+                + (removedPreview.Length > 0 ? $" [-{string.Join(", ", removedPreview)}{beforeExtra}]" : beforeExtra),
+            $"{after.CustomEntryCount} entries ({ShortHash(after.EffectiveSha256)})"
+                + (addedPreview.Length > 0 ? $" [+{string.Join(", ", addedPreview)}{afterExtra}]" : afterExtra),
             ConfigDiffImpact.High, "DiffHintHostsChanged"));
     }
 

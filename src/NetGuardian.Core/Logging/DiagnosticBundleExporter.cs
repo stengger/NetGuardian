@@ -220,8 +220,26 @@ public static class DiagnosticBundleExporter
                     }
             }),
             excludedWifiSsids = settings.ExcludedWifiSsids,
-            customDiagnosticTargets = settings.CustomDiagnosticTargets
+            customDiagnosticTargets = (settings.CustomDiagnosticTargets ?? [])
+                .Select(SanitizeDiagnosticTarget)
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .ToArray()
         };
+    }
+
+    private static string SanitizeDiagnosticTarget(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var trimmed = raw.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https"
+            && !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            var host = uri.HostNameType == UriHostNameType.IPv6 ? $"[{uri.Host.Trim('[', ']')}]" : uri.Host;
+            var port = uri.IsDefaultPort ? "" : $":{uri.Port}";
+            return $"{uri.Scheme.ToLowerInvariant()}://{host}{port}";
+        }
+        return trimmed;
     }
 
     private sealed class FileDetail(string entry)

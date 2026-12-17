@@ -47,6 +47,41 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void SnapshotStore_CorruptedFile_BlocksOverwriteAndPreservesOriginalContent()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "network-config-snapshots.json");
+        const string corrupted = "{ invalid json";
+        File.WriteAllText(path, corrupted);
+
+        var store = new NetworkConfigSnapshotStore(path);
+        var detailed = store.LoadDetailed();
+        Assert.True(detailed.FileExists);
+        Assert.False(detailed.Succeeded);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            store.AppendHistory(MakeSnapshot("h-new", DateTimeOffset.UtcNow, "new", isPinned: false)));
+        Assert.Equal(corrupted, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void DiffCalculator_DetectsEnvProxyEndpointChangeEvenWhenVariableNameUnchanged()
+    {
+        var baseline = MakeSnapshot("b", DateTimeOffset.UtcNow, "基线", isPinned: true) with
+        {
+            ProxyAndVpn = new ProxyVpnSummaryRecord(false, null, null, ["HTTPS_PROXY"], [], new Dictionary<string, string> { ["HTTPS_PROXY"] = "1111aaaa" })
+        };
+        var current = baseline with
+        {
+            SnapshotId = "c",
+            ProxyAndVpn = new ProxyVpnSummaryRecord(false, null, null, ["HTTPS_PROXY"], [], new Dictionary<string, string> { ["HTTPS_PROXY"] = "2222bbbb" })
+        };
+
+        var diff = NetworkConfigDiffCalculator.Compare(baseline, current);
+        Assert.Contains(diff.Changes, c => c.FieldKey == "DiffFieldEnvProxy");
+    }
+
+    [Fact]
     public void DiffCalculator_DetectsRouteDnsProxyVpnDriverHostsPowerAndServiceChanges()
     {
         var t0 = new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero);
@@ -94,9 +129,14 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
     {
         Directory.CreateDirectory(_tempDir);
         var store = new NetworkConfigSnapshotStore(Path.Combine(_tempDir, "network-config-snapshots.json"));
-        var snap = MakeSnapshot("base", DateTimeOffset.UtcNow, "基线", isPinned: true) with
+        var snap = MakeSnapshot("base", DateTimeOffset.UtcNow, "财务部机房基准", isPinned: true) with
         {
+            DefaultRouteAdapterName = "财务部专线",
             DefaultGateway = "192.168.77.1",
+            Adapters =
+            [
+                new AdapterConfigRecord("财务部专线", "Up", "192.168.77.1", ["10.66.77.53"], true, 1500, 20, "1.0", "2026-01-01")
+            ],
             ProxyAndVpn = new ProxyVpnSummaryRecord(true, "proxy.secret-lab.internal:8080", null, [], ["SecretLabVPN"]),
             Hosts = new HostsSnapshotRecord(true, 1, "abc12345", [new HostsMappingRecord("gpu-node.secret-lab.internal", "10.66.77.88")])
         };
@@ -104,7 +144,11 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
 
         var settings = new AppSettings
         {
-            CustomDiagnosticTargets = ["https://gpu-node.secret-lab.internal/health", "10.66.77.88"]
+            CustomDiagnosticTargets =
+            [
+                "https://alice:DemoPassword@gpu-node.secret-lab.internal:8443/private?token=DemoSecret",
+                "10.66.77.88"
+            ]
         };
 
         var zipPath = Path.Combine(_tempDir, "privacy.zip");
@@ -122,6 +166,10 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
         Assert.DoesNotContain("gpu-node.secret-lab.internal", snapshotJson, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("proxy.secret-lab.internal", snapshotJson, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("SecretLabVPN", snapshotJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("财务部专线", snapshotJson);
+        Assert.DoesNotContain("财务部机房基准", snapshotJson);
+        Assert.Contains("Adapter-01", snapshotJson);
+        Assert.Contains("Snapshot-01", snapshotJson);
         Assert.Contains("Host-", snapshotJson);
         Assert.Contains("VPN-", snapshotJson);
         Assert.Contains("IP-", snapshotJson);
@@ -129,7 +177,14 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
         using var settingsReader = new StreamReader(archive.GetEntry("settings.redacted.json")!.Open());
         var settingsJson = settingsReader.ReadToEnd();
         Assert.DoesNotContain("gpu-node.secret-lab.internal", settingsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("alice", settingsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DemoPassword", settingsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DemoSecret", settingsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("/private", settingsJson, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("10.66.77.88", settingsJson);
+        Assert.Contains("https://Host-01:8443", settingsJson);
+        // 确认跨文件一致匿名化：settings 与 snapshots 中对同一域名使用相同代号 Host-01。
+        Assert.Contains("\"hostname\": \"Host-01\"", snapshotJson);
     }
 
     private static NetworkConfigSnapshot MakeSnapshot(string id, DateTimeOffset at, string label, bool isPinned) =>

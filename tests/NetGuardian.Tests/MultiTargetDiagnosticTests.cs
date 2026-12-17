@@ -11,6 +11,7 @@ public sealed class MultiTargetDiagnosticTests
     [InlineData("192.168.1.1", true, DiagnosticTargetKind.CustomHost, "192.168.1.1")]
     [InlineData("gpu.lab.edu", true, DiagnosticTargetKind.CustomHost, "gpu.lab.edu")]
     [InlineData("https://portal.lab.edu/status", true, DiagnosticTargetKind.LabService, "portal.lab.edu")]
+    [InlineData("https://alice:secret@portal.lab.edu/status", false, DiagnosticTargetKind.CustomHost, "")]
     [InlineData("ftp://example.com", false, DiagnosticTargetKind.CustomHost, "")]
     [InlineData("not a host", false, DiagnosticTargetKind.CustomHost, "")]
     [InlineData("", false, DiagnosticTargetKind.CustomHost, "")]
@@ -35,9 +36,12 @@ public sealed class MultiTargetDiagnosticTests
     [Fact]
     public async Task RunAsync_GatewayPacketLoss_ClassifiesLocalLinkOrGateway()
     {
+        var seq = 0;
         var service = CreateService(
             new MultiTargetNetworkContext("WLAN", "192.168.1.1", ["223.5.5.5"]),
-            pingRttByTarget: target => target == "192.168.1.1" ? null : 18.0);
+            pingRttByTarget: target => target == "192.168.1.1"
+                ? (Interlocked.Increment(ref seq) % 2 == 0 ? 120.0 : null)
+                : 140.0);
 
         var report = await service.RunAsync(new AppSettings(), new BurstPingOptions(Count: 4, IntervalMs: 1, TimeoutMs: 50));
 
@@ -105,6 +109,48 @@ public sealed class MultiTargetDiagnosticTests
 
         Assert.Equal(FaultLayerConclusion.Healthy, report.Conclusion);
         Assert.Contains("MultiTargetHintHealthy", report.HintKeys);
+    }
+
+    [Fact]
+    public async Task RunAsync_DefaultTargetsWithoutCustomDomain_StillDetectsDnsResolutionFailure()
+    {
+        var service = CreateService(
+            new MultiTargetNetworkContext("WLAN", "192.168.1.1", ["223.5.5.5"]),
+            pingRttByTarget: _ => 8.0,
+            dnsResolver: (_, _) => Task.FromResult<(string?, double?)>((null, null)));
+
+        var report = await service.RunAsync(new AppSettings(), new BurstPingOptions(Count: 4, IntervalMs: 1, TimeoutMs: 50));
+
+        Assert.Equal(FaultLayerConclusion.DnsResolution, report.Conclusion);
+        Assert.Contains("MultiTargetHintDnsIssue", report.HintKeys);
+    }
+
+    [Fact]
+    public async Task RunAsync_GatewayBlocksIcmpWhilePublicReachable_DoesNotFalseReportGatewayFault()
+    {
+        var service = CreateService(
+            new MultiTargetNetworkContext("WLAN", "192.168.1.1", ["223.5.5.5"]),
+            pingRttByTarget: target => target == "192.168.1.1" ? null : 10.0);
+
+        var report = await service.RunAsync(new AppSettings(), new BurstPingOptions(Count: 4, IntervalMs: 1, TimeoutMs: 50));
+
+        Assert.Equal(FaultLayerConclusion.Healthy, report.Conclusion);
+        Assert.Contains("MultiTargetHintGatewayIcmpBlocked", report.HintKeys);
+    }
+
+    [Fact]
+    public async Task RunAsync_CustomHttpServiceReturns503WhilePingOk_DoesNotReportHealthy()
+    {
+        var settings = new AppSettings { CustomDiagnosticTargets = ["https://service.lab.edu/health"] };
+        var service = CreateService(
+            new MultiTargetNetworkContext("WLAN", "192.168.1.1", ["223.5.5.5"]),
+            pingRttByTarget: _ => 6.0,
+            httpProber: (_, _) => Task.FromResult(new MultiTargetHttpProbeResult(false, 503, "HTTP 503")));
+
+        var report = await service.RunAsync(settings, new BurstPingOptions(Count: 4, IntervalMs: 1, TimeoutMs: 50));
+
+        Assert.Equal(FaultLayerConclusion.SpecificTargetOnly, report.Conclusion);
+        Assert.Contains("MultiTargetHintHttpFailed", report.HintKeys);
     }
 
     private static MultiTargetDiagnosticService CreateService(

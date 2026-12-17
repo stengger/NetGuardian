@@ -10,13 +10,14 @@ using NetGuardian.Core.Settings;
 namespace NetGuardian.Core.Diagnostics;
 
 /// <summary>
-/// 多目标网络质量诊断服务：复用 GatewayBurstPingService 对网关、DNS、公网参照及自定义目标并发采样，
+/// 多目标网络质量诊断服务：复用 GatewayBurstPingService 对网关、DNS、公网 IP/域名参照及自定义目标并发采样，
 /// 输出分层故障定位结论。所有结果仅用于人工排障，不接入自动切网或设备重启判定。
 /// </summary>
 public sealed class MultiTargetDiagnosticService
 {
     public const int MaxCustomTargets = 6;
     private const int MaxConcurrency = 6;
+    private const string FallbackDomainReference = "www.msftconnecttest.com";
 
     private static readonly (string Label, string Host)[] BuiltInPublicReferences =
     [
@@ -76,6 +77,12 @@ public sealed class MultiTargetDiagnosticService
                 return false;
             }
 
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                errorKey = "MultiTargetNoCredentialsInUrl";
+                return false;
+            }
+
             spec = new DiagnosticTargetSpec(uri.Host, uri.ToString(), uri.Host, DiagnosticTargetKind.LabService, uri.ToString());
             return true;
         }
@@ -117,6 +124,13 @@ public sealed class MultiTargetDiagnosticService
             }
         }
 
+        // 默认包含一个域名参照目标，确保无自定义域名时也能独立发现 DNS 解析故障。
+        var dnsDomainRef = PickDefaultDomainReference(settings);
+        if (seenHosts.Add(dnsDomainRef))
+        {
+            specs.Add(new DiagnosticTargetSpec($"DNS Ref ({dnsDomainRef})", dnsDomainRef, dnsDomainRef, DiagnosticTargetKind.PublicProbe));
+        }
+
         if (settings?.CustomDiagnosticTargets is { Count: > 0 } customTargets)
         {
             foreach (var raw in customTargets.Take(MaxCustomTargets))
@@ -129,6 +143,15 @@ public sealed class MultiTargetDiagnosticService
         }
 
         return specs;
+    }
+
+    private static string PickDefaultDomainReference(AppSettings? settings)
+    {
+        var configured = settings?.Policy?.DnsProbeHosts?.FirstOrDefault(h =>
+            !string.IsNullOrWhiteSpace(h)
+            && !IPAddress.TryParse(h.Trim(), out _)
+            && Uri.CheckHostName(h.Trim()) == UriHostNameType.Dns);
+        return string.IsNullOrWhiteSpace(configured) ? FallbackDomainReference : configured.Trim();
     }
 
     public async Task<MultiTargetDiagnosticReport> RunAsync(
@@ -243,19 +266,31 @@ public sealed class MultiTargetDiagnosticService
         }
 
         var gateway = outcomes.FirstOrDefault(item => item.Spec.Kind == DiagnosticTargetKind.Gateway);
-        var publicTargets = outcomes.Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe).ToArray();
+        var publicIpTargets = outcomes.Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe && !item.IsDomainTarget).ToArray();
+        var publicAllTargets = outcomes.Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe).ToArray();
         var customTargets = outcomes.Where(item => item.Spec.Kind is DiagnosticTargetKind.CustomHost or DiagnosticTargetKind.LabService).ToArray();
         var domainTargets = outcomes.Where(item => item.IsDomainTarget).ToArray();
 
-        static bool IsSeverelyDegraded(TargetDiagnosticOutcome outcome) =>
+        static bool IsPingSeverelyDegraded(TargetDiagnosticOutcome outcome) =>
             outcome.Ping.Received == 0 || outcome.Ping.PacketLossPercent >= 10 || outcome.Ping.Rating == BurstPingRating.Poor;
 
-        static bool IsHealthy(TargetDiagnosticOutcome outcome) =>
+        static bool IsPingHealthy(TargetDiagnosticOutcome outcome) =>
             outcome.Ping.Received > 0 && outcome.Ping.PacketLossPercent < 5 && outcome.Ping.Rating is BurstPingRating.Excellent or BurstPingRating.Good;
 
-        var hints = new List<string>();
+        static bool IsHttpFailed(TargetDiagnosticOutcome outcome) => outcome.HttpReachable == false;
 
-        if (gateway is not null && IsSeverelyDegraded(gateway))
+        var hints = new List<string>();
+        var anyExternalHealthy = publicIpTargets.Any(IsPingHealthy)
+            || customTargets.Any(item => item.HttpReachable == true);
+        var gatewayIcmpBlockedButExternalOk = gateway is not null
+            && gateway.Ping.Received == 0
+            && anyExternalHealthy;
+
+        if (gatewayIcmpBlockedButExternalOk)
+        {
+            hints.Add("MultiTargetHintGatewayIcmpBlocked");
+        }
+        else if (gateway is not null && IsPingSeverelyDegraded(gateway))
         {
             hints.Add("MultiTargetHintGatewayIssue");
             if (gateway.Ping.SuspectedPeriodicSpikes)
@@ -265,33 +300,43 @@ public sealed class MultiTargetDiagnosticService
             return (FaultLayerConclusion.LocalLinkOrGateway, hints);
         }
 
-        var gatewayReachable = gateway is null || gateway.Ping.Received > 0;
+        var gatewayUsable = gateway is null || gateway.Ping.Received > 0 || gatewayIcmpBlockedButExternalOk;
         var anyIpTargetReachable = outcomes.Any(item => !item.IsDomainTarget && item.Ping.Received > 0);
-        if (gatewayReachable && anyIpTargetReachable && domainTargets.Length > 0 && domainTargets.All(item => item.DnsFailed))
+        if (gatewayUsable && anyIpTargetReachable && domainTargets.Length > 0 && domainTargets.All(item => item.DnsFailed))
         {
             hints.Add("MultiTargetHintDnsIssue");
             return (FaultLayerConclusion.DnsResolution, hints);
         }
 
-        if (gatewayReachable && publicTargets.Length > 0 && publicTargets.All(IsSeverelyDegraded))
+        var upstreamCheckSet = publicIpTargets.Length > 0 ? publicIpTargets : publicAllTargets;
+        if (gatewayUsable && upstreamCheckSet.Length > 0 && upstreamCheckSet.All(IsPingSeverelyDegraded))
         {
             hints.Add("MultiTargetHintUpstreamIssue");
             return (FaultLayerConclusion.UpstreamOrIsp, hints);
         }
 
-        var publicHealthy = publicTargets.Length == 0 || publicTargets.Any(IsHealthy);
-        var degradedCustom = customTargets.Where(IsSeverelyDegraded).ToArray();
-        if (gatewayReachable && publicHealthy && degradedCustom.Length > 0)
+        var publicHealthy = upstreamCheckSet.Length == 0 || upstreamCheckSet.Any(IsPingHealthy);
+        var degradedCustom = customTargets.Where(item => IsPingSeverelyDegraded(item) || IsHttpFailed(item)).ToArray();
+        if (gatewayUsable && publicHealthy && degradedCustom.Length > 0)
         {
             hints.Add("MultiTargetHintSpecificTarget");
-            if (degradedCustom.Any(item => item.HttpReachable == true))
+            if (degradedCustom.Any(item => IsPingSeverelyDegraded(item) && item.HttpReachable == true))
             {
                 hints.Add("MultiTargetHintIcmpBlocked");
+            }
+            if (degradedCustom.Any(IsHttpFailed))
+            {
+                hints.Add("MultiTargetHintHttpFailed");
             }
             return (FaultLayerConclusion.SpecificTargetOnly, hints);
         }
 
-        if (outcomes.All(item => !item.DnsFailed && !IsSeverelyDegraded(item) && item.Ping.PacketLossPercent == 0))
+        var effectiveOutcomes = gatewayIcmpBlockedButExternalOk
+            ? outcomes.Where(item => item != gateway).ToArray()
+            : outcomes;
+
+        if (effectiveOutcomes.Count > 0 && effectiveOutcomes.All(item =>
+            !item.DnsFailed && !IsPingSeverelyDegraded(item) && !IsHttpFailed(item) && item.Ping.PacketLossPercent == 0))
         {
             hints.Add("MultiTargetHintHealthy");
             return (FaultLayerConclusion.Healthy, hints);
@@ -379,10 +424,16 @@ public sealed class MultiTargetDiagnosticService
         {
             using var handler = new SocketsHttpHandler { AllowAutoRedirect = true, ConnectTimeout = TimeSpan.FromSeconds(3) };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4) };
-            using var request = new HttpRequestMessage(HttpMethod.Head, url);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var code = (int)response.StatusCode;
-            return new MultiTargetHttpProbeResult(code is >= 200 and < 500, code);
+            using var headRequest = new HttpRequestMessage(HttpMethod.Head, url);
+            using var headResponse = await client.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            var code = (int)headResponse.StatusCode;
+            if (code == 405)
+            {
+                using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
+                using var getResponse = await client.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                code = (int)getResponse.StatusCode;
+            }
+            return new MultiTargetHttpProbeResult(code is >= 200 and < 400, code, code >= 400 ? $"HTTP {code}" : null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

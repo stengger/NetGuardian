@@ -49,6 +49,8 @@ internal sealed class DiagnosticBundleRedactor
     private readonly Dictionary<string, string> _vpn = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _users = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _interfaces = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _adapters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _snapshots = new(StringComparer.Ordinal);
     private Regex? _identifiers;
 
     public DiagnosticBundleRedactor(AppSettings settings, DiagnosticExportMode mode)
@@ -64,7 +66,13 @@ internal sealed class DiagnosticBundleRedactor
             if (profile.PortalAuth?.CredentialId is { Length: > 0 } id) _secrets.Add(id);
         }
         if (_privacy)
+        {
             foreach (var ssid in settings.ExcludedWifiSsids) RegisterWifi(ssid);
+            foreach (var target in settings.CustomDiagnosticTargets ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(target)) _ = RedactTargetToken(target);
+            }
+        }
 
         var url = settings.Notifications.WebhookUrl;
         if (string.IsNullOrWhiteSpace(url)) return;
@@ -163,22 +171,35 @@ internal sealed class DiagnosticBundleRedactor
                 if (_privacy && field.Equals("activeVpnInterfaces", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
                 {
                     if (!_vpn.ContainsKey(value)) _identifiers = null;
-                    writer?.WriteStringValue(Map(_vpn, value, "VPN"));
+                    var alias = Map(_vpn, value, "VPN");
+                    writer?.WriteStringValue(alias);
+                    break;
+                }
+                if (_privacy && (field.Equals("adapterName", StringComparison.OrdinalIgnoreCase)
+                    || field.Equals("defaultRouteAdapterName", StringComparison.OrdinalIgnoreCase)) && value.Length != 0)
+                {
+                    var alias = Map(_adapters, value, "Adapter");
+                    writer?.WriteStringValue(alias);
+                    break;
+                }
+                if (_privacy && field.Equals("label", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
+                {
+                    var alias = Map(_snapshots, value, "Snapshot");
+                    writer?.WriteStringValue(alias);
                     break;
                 }
                 if (_privacy && field.Equals("hostname", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
                 {
-                    if (IPAddress.TryParse(value, out var hostIp)) writer?.WriteStringValue(Address(hostIp));
-                    else
-                    {
-                        if (!_hosts.ContainsKey(value)) _identifiers = null;
-                        writer?.WriteStringValue(Map(_hosts, value, "Host"));
-                    }
+                    var mapped = IPAddress.TryParse(value.Trim('[', ']'), out var hostIp)
+                        ? Address(hostIp)
+                        : RegisterAndMapHost(value);
+                    writer?.WriteStringValue(mapped);
                     break;
                 }
                 if (_privacy && field.Equals("customDiagnosticTargets", StringComparison.OrdinalIgnoreCase) && value.Length != 0)
                 {
-                    writer?.WriteStringValue(RedactTargetToken(value));
+                    var mapped = RedactTargetToken(value);
+                    writer?.WriteStringValue(mapped);
                     break;
                 }
                 var ssid = field.Equals("excludedWifiSsids", StringComparison.OrdinalIgnoreCase)
@@ -291,15 +312,23 @@ internal sealed class DiagnosticBundleRedactor
 
     private string RedactTargetToken(string value)
     {
-        if (IPAddress.TryParse(value.Trim('[', ']'), out var ip)) return Address(ip);
-        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+        var trimmed = value.Trim();
+        if (IPAddress.TryParse(trimmed.Trim('[', ']'), out var ip)) return Address(ip);
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https"
+            && !string.IsNullOrWhiteSpace(uri.Host))
         {
             var host = IPAddress.TryParse(uri.Host.Trim('[', ']'), out var uriIp)
                 ? Address(uriIp)
                 : RegisterAndMapHost(uri.Host);
-            return value.Replace(uri.Host, host, StringComparison.OrdinalIgnoreCase);
+            var port = uri.IsDefaultPort ? "" : $":{uri.Port}";
+            return $"{uri.Scheme.ToLowerInvariant()}://{host}{port}";
         }
-        return RegisterAndMapHost(value);
+        if (Uri.CheckHostName(trimmed) == UriHostNameType.Dns)
+        {
+            return RegisterAndMapHost(trimmed);
+        }
+        return Clean(trimmed);
     }
 
     private string RegisterAndMapHost(string host)

@@ -114,8 +114,10 @@ public partial class UnattendedHealthView : UserControl
         RemoteAppsHintText.Text = localizer.T("HealthRemoteAppsConfigHint");
         CustomAppNameTextBox.PlaceholderText = localizer.T("HealthCustomAppNamePlaceholder");
         CustomAppServiceTextBox.PlaceholderText = localizer.T("HealthCustomAppServicePlaceholder");
+        CustomAppProcessTextBox.PlaceholderText = localizer.T("HealthCustomAppProcessPlaceholder");
         AutomationProperties.SetName(CustomAppNameTextBox, localizer.T("HealthCustomAppNamePlaceholder"));
         AutomationProperties.SetName(CustomAppServiceTextBox, localizer.T("HealthCustomAppServicePlaceholder"));
+        AutomationProperties.SetName(CustomAppProcessTextBox, localizer.T("HealthCustomAppProcessPlaceholder"));
         AddCustomAppButton.Content = localizer.T("HealthAddCustomApp");
         AutomationProperties.SetName(ResultsGrid, localizer.T("HealthTab"));
         SeverityColumn.Header = localizer.T("HealthColSeverity");
@@ -185,8 +187,8 @@ public partial class UnattendedHealthView : UserControl
                 SeverityLabel(item.Severity),
                 _localizer.T(item.TitleKey),
                 ScopeLabel(item.IdentityScope),
-                item.Summary,
-                item.Recommendation,
+                item.FormatSummary(_localizer),
+                item.FormatRecommendation(_localizer),
                 item.Detail));
         }
 
@@ -203,7 +205,7 @@ public partial class UnattendedHealthView : UserControl
         sb.AppendLine($"{StatusText.Text} | {IdentityContextText.Text}");
         foreach (var item in report.Items)
         {
-            sb.AppendLine($"- [{SeverityLabel(item.Severity)}][{ScopeLabel(item.IdentityScope)}] {_localizer.T(item.TitleKey)}: {item.Summary}");
+            sb.AppendLine($"- [{SeverityLabel(item.Severity)}][{ScopeLabel(item.IdentityScope)}] {_localizer.T(item.TitleKey)}: {item.FormatRedactedSummary(_localizer)}");
         }
         return sb.ToString().TrimEnd();
     }
@@ -232,10 +234,17 @@ public partial class UnattendedHealthView : UserControl
     private void AddCustomApp_Click(object sender, RoutedEventArgs e)
     {
         var display = CustomAppNameTextBox.Text?.Trim() ?? "";
-        var target = CustomAppServiceTextBox.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(display) || string.IsNullOrWhiteSpace(target))
+        var svcName = CustomAppServiceTextBox.Text?.Trim() ?? "";
+        var procName = CustomAppProcessTextBox.Text?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(display) || (string.IsNullOrWhiteSpace(svcName) && string.IsNullOrWhiteSpace(procName)))
         {
             ShowFooterFeedback(_localizer.T("HealthCustomAppInvalid"));
+            return;
+        }
+        if ((!string.IsNullOrWhiteSpace(svcName) && !WindowsUnattendedHealthEnvironment.IsValidIdentifier(svcName))
+            || (!string.IsNullOrWhiteSpace(procName) && !WindowsUnattendedHealthEnvironment.IsValidIdentifier(procName)))
+        {
+            ShowFooterFeedback(_localizer.T("HealthCustomAppIdentifierInvalid"));
             return;
         }
 
@@ -245,12 +254,13 @@ public partial class UnattendedHealthView : UserControl
         {
             Id = id,
             DisplayName = display,
-            ServiceName = target,
-            ProcessName = target,
+            ServiceName = string.IsNullOrWhiteSpace(svcName) ? null : svcName,
+            ProcessName = string.IsNullOrWhiteSpace(procName) ? null : procName,
             Enabled = true
         });
         CustomAppNameTextBox.Text = "";
         CustomAppServiceTextBox.Text = "";
+        CustomAppProcessTextBox.Text = "";
         ShowFooterFeedback("");
         EmitCurrentApps();
     }

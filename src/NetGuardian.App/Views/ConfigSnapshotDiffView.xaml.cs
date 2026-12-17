@@ -73,11 +73,17 @@ public partial class ConfigSnapshotDiffView : UserControl
         RenderCurrent();
     }
 
-    public void SetSnapshots(NetworkConfigSnapshotCollection collection, Localizer localizer)
+    public void SetSnapshots(NetworkConfigSnapshotCollection collection, Localizer localizer, bool clearDiff = false)
     {
         _collection = collection;
         _localizer = localizer;
+        if (clearDiff) _report = null;
         RefreshOptions();
+        var selectedId = (BaselineComboBox.SelectedItem as SnapshotOptionItem)?.Snapshot.SnapshotId;
+        if (_report is not null && !string.Equals(_report.Baseline.SnapshotId, selectedId, StringComparison.Ordinal))
+        {
+            _report = null;
+        }
         RenderCurrent();
     }
 
@@ -215,6 +221,17 @@ public partial class ConfigSnapshotDiffView : UserControl
         ConfigDiffImpact.Medium => _localizer.T("ConfigDiffImpactMedium"),
         _ => _localizer.T("ConfigDiffImpactLow")
     };
+
+    private void BaselineComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized || BaselineComboBox is null) return;
+        var selectedId = (BaselineComboBox.SelectedItem as SnapshotOptionItem)?.Snapshot.SnapshotId;
+        if (_report is not null && !string.Equals(_report.Baseline.SnapshotId, selectedId, StringComparison.Ordinal))
+        {
+            _report = null;
+            RenderCurrent();
+        }
+    }
 
     private void SaveBaseline_Click(object sender, RoutedEventArgs e) => SaveBaselineRequested?.Invoke(this, EventArgs.Empty);
     private void SaveHistory_Click(object sender, RoutedEventArgs e) => SaveHistoryRequested?.Invoke(this, EventArgs.Empty);

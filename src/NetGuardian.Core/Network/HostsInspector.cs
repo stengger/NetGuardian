@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using NetGuardian.Core.Settings;
@@ -54,7 +55,7 @@ public sealed record HostsInspectionReport(
     public int WarningAnomalyCount => Anomalies.Count(anomaly => anomaly.Severity == HostsAnomalySeverity.Warning);
 }
 
-/// <summary>系统 hosts 文件完整只读解析器与异常检查器。</summary>
+/// <summary>系统 hosts 文件只读解析器与异常检查器（支持 BOM / UTF-8 / UTF-16，按地址族识别双栈，限额 2 MiB 且舍弃截断末行）。</summary>
 public static class HostsInspector
 {
     public const int MaxReadBytes = 2 * 1024 * 1024;
@@ -117,7 +118,8 @@ public static class HostsInspector
     public static HostsInspectionReport Inspect(
         string? hostsFilePath = null,
         AppSettings? settings = null,
-        IReadOnlySet<string>? extraCriticalDomains = null)
+        IReadOnlySet<string>? extraCriticalDomains = null,
+        int maxReadBytes = MaxReadBytes)
     {
         var path = string.IsNullOrWhiteSpace(hostsFilePath) ? DefaultHostsPath : hostsFilePath;
         if (!File.Exists(path))
@@ -141,9 +143,8 @@ public static class HostsInspector
             var lastModifiedUtc = fileInfo.LastWriteTimeUtc == DateTime.MinValue
                 ? (DateTimeOffset?)null
                 : new DateTimeOffset(DateTime.SpecifyKind(fileInfo.LastWriteTimeUtc, DateTimeKind.Utc));
-            var truncated = sizeBytes > MaxReadBytes;
+            var (content, truncated) = ReadLimitedText(path, Math.Max(64, maxReadBytes));
 
-            var content = ReadLimitedText(path, MaxReadBytes);
             var criticalDomains = new HashSet<string>(BuildCriticalDomains(settings), StringComparer.OrdinalIgnoreCase);
             if (extraCriticalDomains is not null)
             {
@@ -184,7 +185,8 @@ public static class HostsInspector
         var anomalies = new List<HostsAnomaly>();
         var lineNumber = 0;
 
-        using var reader = new StringReader(content);
+        var normalizedContent = content.Length > 0 && content[0] == '\uFEFF' ? content[1..] : content;
+        using var reader = new StringReader(normalizedContent);
         while (reader.ReadLine() is { } rawLine)
         {
             lineNumber++;
@@ -201,7 +203,7 @@ public static class HostsInspector
             if (effective.Length == 0) continue;
 
             var tokens = effective.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length < 2 || !TryNormalizeIp(tokens[0], out var normalizedIp, out var isLoopbackOrZero))
+            if (tokens.Length < 2 || !TryNormalizeIp(tokens[0], out var normalizedIp, out _, out var isLoopbackOrZero))
             {
                 anomalies.Add(new HostsAnomaly(
                     HostsAnomalyKind.MalformedLine,
@@ -213,10 +215,23 @@ public static class HostsInspector
                 continue;
             }
 
+            var validHostsOnLine = 0;
             for (var i = 1; i < tokens.Length; i++)
             {
                 var host = tokens[i].Trim();
-                if (host.Length == 0) continue;
+                if (!LooksLikeHostname(host))
+                {
+                    anomalies.Add(new HostsAnomaly(
+                        HostsAnomalyKind.MalformedLine,
+                        HostsAnomalySeverity.Warning,
+                        lineNumber,
+                        Hostname: null,
+                        IpAddress: normalizedIp,
+                        Detail: host.Length > 80 ? host[..80] + "..." : host));
+                    continue;
+                }
+
+                validHostsOnLine++;
                 var builtIn = BuiltInHosts.Contains(host);
                 activeEntries.Add(new HostsEntry(
                     LineNumber: lineNumber,
@@ -226,6 +241,17 @@ public static class HostsInspector
                     IsCommentedOut: false,
                     IsLoopbackOrZero: isLoopbackOrZero,
                     IsBuiltInDefault: builtIn));
+            }
+
+            if (validHostsOnLine == 0 && !anomalies.Any(a => a.LineNumber == lineNumber && a.Kind == HostsAnomalyKind.MalformedLine))
+            {
+                anomalies.Add(new HostsAnomaly(
+                    HostsAnomalyKind.MalformedLine,
+                    HostsAnomalySeverity.Warning,
+                    lineNumber,
+                    Hostname: null,
+                    IpAddress: normalizedIp,
+                    Detail: effective.Length > 120 ? effective[..120] + "..." : effective));
             }
         }
 
@@ -248,13 +274,18 @@ public static class HostsInspector
         IReadOnlySet<string> criticalDomains,
         List<HostsAnomaly> anomalies)
     {
-        var seenByHost = new Dictionary<string, List<HostsEntry>>(StringComparer.OrdinalIgnoreCase);
+        // 按 (Hostname, AddressFamily) 分组，允许正常的 IPv4 + IPv6 双栈映射共存。
+        var seenByHostAndFamily = new Dictionary<(string Host, AddressFamily Family), List<HostsEntry>>(HostFamilyComparer.Instance);
         foreach (var entry in activeEntries)
         {
-            if (!seenByHost.TryGetValue(entry.Hostname, out var list))
+            var family = IPAddress.TryParse(entry.IpAddress, out var parsedIp)
+                ? parsedIp.AddressFamily
+                : AddressFamily.Unspecified;
+            var key = (entry.Hostname, family);
+            if (!seenByHostAndFamily.TryGetValue(key, out var list))
             {
                 list = [];
-                seenByHost[entry.Hostname] = list;
+                seenByHostAndFamily[key] = list;
             }
             list.Add(entry);
 
@@ -280,7 +311,7 @@ public static class HostsInspector
             }
         }
 
-        foreach (var (hostname, entries) in seenByHost)
+        foreach (var ((hostname, _), entries) in seenByHostAndFamily)
         {
             if (entries.Count <= 1 || BuiltInHosts.Contains(hostname)) continue;
             var distinctIps = entries.Select(item => item.IpAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -303,7 +334,7 @@ public static class HostsInspector
         if (body.Length == 0) return;
         var (effective, inlineComment) = SplitInlineComment(body);
         var tokens = effective.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length < 2 || !TryNormalizeIp(tokens[0], out var normalizedIp, out var isLoopbackOrZero))
+        if (tokens.Length < 2 || !TryNormalizeIp(tokens[0], out var normalizedIp, out _, out var isLoopbackOrZero))
         {
             return;
         }
@@ -332,12 +363,14 @@ public static class HostsInspector
         return (effective, string.IsNullOrWhiteSpace(comment) ? null : comment);
     }
 
-    private static bool TryNormalizeIp(string token, out string normalizedIp, out bool isLoopbackOrZero)
+    private static bool TryNormalizeIp(string token, out string normalizedIp, out AddressFamily family, out bool isLoopbackOrZero)
     {
         normalizedIp = "";
+        family = AddressFamily.Unspecified;
         isLoopbackOrZero = false;
         if (!IPAddress.TryParse(token, out var ip)) return false;
         normalizedIp = ip.ToString();
+        family = ip.AddressFamily;
         isLoopbackOrZero = IPAddress.IsLoopback(ip)
             || ip.Equals(IPAddress.Any)
             || ip.Equals(IPAddress.IPv6Any);
@@ -347,8 +380,15 @@ public static class HostsInspector
     private static bool LooksLikeHostname(string token)
     {
         if (string.IsNullOrWhiteSpace(token) || token.Length > 253) return false;
-        if (token.StartsWith('.') || token.EndsWith('.')) return false;
-        return token.All(ch => char.IsLetterOrDigit(ch) || ch is '-' or '.' or '_');
+        if (token.StartsWith('.') || token.EndsWith('.') || token.Contains("..")) return false;
+        var labels = token.Split('.');
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (label.StartsWith('-') || label.EndsWith('-')) return false;
+            if (!label.All(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_')) return false;
+        }
+        return true;
     }
 
     private static string? TryExtractHost(string? raw)
@@ -366,9 +406,10 @@ public static class HostsInspector
         return null;
     }
 
-    private static string ReadLimitedText(string path, int maxBytes)
+    private static (string Content, bool Truncated) ReadLimitedText(string path, int maxBytes)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var truncated = fs.Length > maxBytes;
         var toRead = (int)Math.Min(fs.Length, maxBytes);
         var buffer = new byte[toRead];
         var offset = 0;
@@ -378,7 +419,34 @@ public static class HostsInspector
             if (read == 0) break;
             offset += read;
         }
-        return Encoding.UTF8.GetString(buffer, 0, offset);
+
+        var (encoding, preambleLen) = DetectEncoding(buffer, offset);
+        var byteLen = offset - preambleLen;
+        if (encoding == Encoding.Unicode || encoding == Encoding.BigEndianUnicode)
+        {
+            byteLen -= byteLen % 2;
+        }
+
+        var text = byteLen > 0 ? encoding.GetString(buffer, preambleLen, byteLen) : "";
+        if (truncated)
+        {
+            // 舍弃可能落在行中的截断残缺末行，避免产生虚假条目或误报畸形行。
+            var lastNewline = text.LastIndexOf('\n');
+            text = lastNewline >= 0 ? text[..lastNewline] : "";
+        }
+
+        return (text, truncated);
+    }
+
+    private static (Encoding Encoding, int PreambleLength) DetectEncoding(byte[] buffer, int length)
+    {
+        if (length >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+            return (Encoding.UTF8, 3);
+        if (length >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
+            return (Encoding.Unicode, 2);
+        if (length >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
+            return (Encoding.BigEndianUnicode, 2);
+        return (Encoding.UTF8, 0);
     }
 
     private static string ComputeEffectiveSha256(IReadOnlyList<HostsEntry> activeEntries)
@@ -390,5 +458,14 @@ public static class HostsInspector
                 .OrderBy(item => item, StringComparer.Ordinal));
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private sealed class HostFamilyComparer : IEqualityComparer<(string Host, AddressFamily Family)>
+    {
+        public static readonly HostFamilyComparer Instance = new();
+        public bool Equals((string Host, AddressFamily Family) x, (string Host, AddressFamily Family) y) =>
+            x.Family == y.Family && StringComparer.OrdinalIgnoreCase.Equals(x.Host, y.Host);
+        public int GetHashCode((string Host, AddressFamily Family) obj) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Host), obj.Family);
     }
 }

@@ -1,3 +1,4 @@
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Runtime;
 using NetGuardian.Core.Settings;
 
@@ -18,15 +19,50 @@ public enum HealthCheckIdentityScope
     GuardianRuntimeStatus
 }
 
+public enum ProcessVerificationState
+{
+    Verified,
+    NotRunningOrMismatch,
+    Inconclusive
+}
+
+public sealed record LocalizedMessageRef(string Key, IReadOnlyList<string>? Args = null)
+{
+    public string Format(Localizer localizer)
+    {
+        var template = localizer.T(Key);
+        if (Args is null || Args.Count == 0) return template;
+        try
+        {
+            return string.Format(template, Args.Cast<object>().ToArray());
+        }
+        catch (FormatException)
+        {
+            return template;
+        }
+    }
+}
+
 public sealed record UnattendedHealthItem(
     string Id,
     string CategoryKey,
     string TitleKey,
     HealthCheckSeverity Severity,
     HealthCheckIdentityScope IdentityScope,
-    string Summary,
+    IReadOnlyList<LocalizedMessageRef> SummaryParts,
     string Detail,
-    string Recommendation);
+    LocalizedMessageRef RecommendationRef,
+    IReadOnlyList<LocalizedMessageRef>? RedactedSummaryParts = null)
+{
+    public string FormatSummary(Localizer localizer) =>
+        string.Join("；", SummaryParts.Select(part => part.Format(localizer)));
+
+    public string FormatRedactedSummary(Localizer localizer) =>
+        string.Join("；", (RedactedSummaryParts ?? SummaryParts).Select(part => part.Format(localizer)));
+
+    public string FormatRecommendation(Localizer localizer) =>
+        RecommendationRef.Format(localizer);
+}
 
 public sealed record UnattendedHealthReport(
     DateTimeOffset CheckedAtUtc,
@@ -47,7 +83,20 @@ public sealed record ScheduledTaskInspection(
     bool Enabled,
     string? State,
     string? ExecutePath,
+    string? Arguments,
     string? PrincipalUserId,
+    string? Error = null);
+
+public sealed record GuardianStatusReadResult(
+    GuardianStatus? Status,
+    bool FromMachineDirectory,
+    bool FileExists,
+    string? Error = null);
+
+public sealed record MachineSettingsReadResult(
+    bool FileExists,
+    bool ReadSucceeded,
+    AppSettings? Settings,
     string? Error = null);
 
 public sealed record WindowsServiceSnapshot(
@@ -59,11 +108,18 @@ public sealed record WindowsServiceSnapshot(
     string? Error = null);
 
 public sealed record PowerPolicySnapshot(
-    bool QuerySucceeded,
+    bool AcSleepQuerySucceeded,
     int? AcSleepTimeoutSeconds,
+    bool WifiPowerQuerySucceeded,
     int? AcWifiPowerSavingMode,
+    bool NicPowerOffQuerySucceeded,
     bool? WifiAllowPowerOffToSavePower,
-    string? Error = null);
+    string? MatchedWifiAdapter = null,
+    string? Error = null)
+{
+    public bool AnySucceeded => AcSleepQuerySucceeded || WifiPowerQuerySucceeded || NicPowerOffQuerySucceeded;
+    public bool AllSucceeded => AcSleepQuerySucceeded && WifiPowerQuerySucceeded && NicPowerOffQuerySucceeded;
+}
 
 public sealed record PendingRebootSnapshot(
     bool QuerySucceeded,
@@ -83,11 +139,11 @@ public sealed record RemoteAppCheckSnapshot(
 public interface IUnattendedHealthEnvironment
 {
     bool IsCurrentProcessAdministrator();
-    bool IsMachineConfigPresent();
+    MachineSettingsReadResult ReadMachineSettings();
     bool IsProtectedInstallPath(string? executePath);
     Task<ScheduledTaskInspection> QueryScheduledTaskAsync(string taskName, CancellationToken cancellationToken);
-    GuardianStatus? ReadGuardianStatus();
-    bool IsProcessRunning(int processId);
+    GuardianStatusReadResult ReadMachineGuardianStatus();
+    ProcessVerificationState VerifyGuardianProcess(int processId, DateTimeOffset expectedStartedAt);
     Task<PowerPolicySnapshot> InspectPowerPolicyAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<WindowsServiceSnapshot>> InspectServicesAsync(IReadOnlyList<string> serviceNames, CancellationToken cancellationToken);
     PendingRebootSnapshot InspectPendingReboot();
@@ -106,4 +162,7 @@ public static class RemoteAppPresets
         new WatchedRemoteAppConfig { Id = "sshd", DisplayName = "OpenSSH Server (sshd)", ServiceName = "sshd", ProcessName = "sshd", Enabled = true },
         new WatchedRemoteAppConfig { Id = "rdp", DisplayName = "Windows 远程桌面 (RDP)", ServiceName = "TermService", ProcessName = null, Enabled = true }
     ];
+
+    public static bool IsPresetId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && All.Any(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 }

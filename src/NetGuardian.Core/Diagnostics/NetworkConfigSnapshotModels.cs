@@ -23,13 +23,15 @@ public sealed record ProxyVpnSummaryRecord(
     string? SystemProxyServer,
     string? AutoConfigUrl,
     IReadOnlyList<string> EnvProxyVariables,
-    IReadOnlyList<string> ActiveVpnInterfaces);
+    IReadOnlyList<string> ActiveVpnInterfaces,
+    IReadOnlyDictionary<string, string>? EnvProxyFingerprints = null);
 
 public sealed record HostsSnapshotRecord(
     bool ReadSucceeded,
     int CustomEntryCount,
     string? EffectiveSha256,
-    IReadOnlyList<HostsMappingRecord> CustomMappings);
+    IReadOnlyList<HostsMappingRecord> CustomMappings,
+    bool Truncated = false);
 
 public sealed record HostsMappingRecord(string Hostname, string IpAddress);
 

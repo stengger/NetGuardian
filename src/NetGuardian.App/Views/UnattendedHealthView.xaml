@@ -40,11 +40,13 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ui:TextBox x:Name="CustomAppNameTextBox" Margin="{DynamicResource SpacingInlineGap}" />
                         <ui:TextBox x:Name="CustomAppServiceTextBox" Grid.Column="1" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="AddCustomAppButton" Grid.Column="2" Style="{DynamicResource SecondaryButtonStyle}" Click="AddCustomApp_Click" />
+                        <ui:TextBox x:Name="CustomAppProcessTextBox" Grid.Column="2" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="AddCustomAppButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="AddCustomApp_Click" />
                     </Grid>
                     <ItemsControl x:Name="CustomAppsChips" Margin="{DynamicResource SpacingValidationGap}">
                         <ItemsControl.ItemsPanel>

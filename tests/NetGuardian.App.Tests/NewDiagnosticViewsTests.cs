@@ -71,9 +71,35 @@ public sealed class NewDiagnosticViewsTests
             healthView.ApplyLocalization(localizer);
             healthView.SetReport(new UnattendedHealthReport(
                 DateTimeOffset.UtcNow, true, true,
-                [new UnattendedHealthItem("guardian-tasks", "HealthCatGuardian", "HealthTitleGuardianTasks",
-                    HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem, "OK", "Running", "None")]), localizer);
+                [new UnattendedHealthItem(
+                    "remote-apps", "HealthCatRemoteApps", "HealthTitleRemoteApps",
+                    HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
+                    [new LocalizedMessageRef("HealthRemoteAppsHealthy", ["InternalLabBox"])],
+                    "svc=Running/Auto",
+                    new LocalizedMessageRef("NoActionNeeded"),
+                    [new LocalizedMessageRef("HealthRemoteAppsHealthy", ["CustomApp-01"])])]), localizer);
             Assert.False(string.IsNullOrWhiteSpace(healthView.RedactedSummary));
+            Assert.DoesNotContain("InternalLabBox", healthView.RedactedSummary);
+            Assert.Contains("CustomApp-01", healthView.RedactedSummary);
+            // 切换语言后动态重绘，不能残留旧语言。
+            var switched = new Localizer();
+            switched.SetLanguage(language == "zh-CN" ? "en-US" : "zh-CN");
+            healthView.ApplyLocalization(switched);
+            if (switched.Language == "en-US")
+            {
+                Assert.DoesNotMatch(@"[\u4e00-\u9fff]", healthView.RedactedSummary);
+            }
+
+            // 保存新基准时清除旧差异报告。
+            var snap1 = new NetworkConfigSnapshot(1, "s1", DateTimeOffset.UtcNow.AddHours(-1), "B1", true, "WLAN", "192.168.1.1",
+                [], new ProxyVpnSummaryRecord(false, null, null, [], []), new Dictionary<string, string>(),
+                new HostsSnapshotRecord(true, 0, "aaa", []), new PowerAndServicesRecord(0, 0, false, []));
+            var snap2 = snap1 with { SnapshotId = "s2", Label = "B2", DefaultGateway = "192.168.2.1" };
+            diffView.SetSnapshots(new NetworkConfigSnapshotCollection { PinnedBaseline = snap1 }, localizer);
+            diffView.SetDiffReport(NetworkConfigDiffCalculator.Compare(snap1, snap2), localizer);
+            Assert.False(string.IsNullOrWhiteSpace(diffView.RedactedSummary));
+            diffView.SetSnapshots(new NetworkConfigSnapshotCollection { PinnedBaseline = snap2 }, localizer, clearDiff: true);
+            Assert.Equal("", diffView.RedactedSummary);
         });
     }
 }

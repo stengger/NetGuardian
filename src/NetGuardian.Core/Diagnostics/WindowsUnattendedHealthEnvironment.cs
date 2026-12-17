@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -14,19 +15,22 @@ namespace NetGuardian.Core.Diagnostics;
 /// <summary>Windows 下的纯只读无人值守环境探针实现。</summary>
 public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnvironment
 {
-    private static readonly Regex SafeIdentifier = new(@"^[A-Za-z0-9_.-]{1,80}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SafeIdentifierRegex = new(@"^[A-Za-z0-9_.-]{1,80}$", RegexOptions.CultureInvariant);
     private static readonly Regex PowerCfgAcLine = new(
         @"(?:Current AC Power Setting Index|当前交流电源设置索引)\s*[:：]\s*0x(?<hex>[0-9a-fA-F]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly ISystemCommandRunner _commands;
-    private readonly string _dataDirectory;
+    private readonly string _machineDirectory;
 
-    public WindowsUnattendedHealthEnvironment(ISystemCommandRunner? commands = null, string? dataDirectory = null)
+    public WindowsUnattendedHealthEnvironment(ISystemCommandRunner? commands = null, string? machineDirectory = null)
     {
         _commands = commands ?? new ProcessCommandRunner(outputEncoding: Encoding.UTF8);
-        _dataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? GuardianPaths.DefaultDirectory : dataDirectory;
+        _machineDirectory = string.IsNullOrWhiteSpace(machineDirectory) ? GuardianPaths.MachineDirectory : machineDirectory;
     }
+
+    public static bool IsValidIdentifier(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && SafeIdentifierRegex.IsMatch(value.Trim());
 
     public bool IsCurrentProcessAdministrator()
     {
@@ -42,18 +46,50 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         }
     }
 
-    public bool IsMachineConfigPresent() => File.Exists(GuardianPaths.MachineSettingsPath);
+    public MachineSettingsReadResult ReadMachineSettings()
+    {
+        var path = Path.Combine(_machineDirectory, "settings.json");
+        if (!File.Exists(path))
+        {
+            return new MachineSettingsReadResult(false, true, null);
+        }
 
-    public bool IsProtectedInstallPath(string? executePath)
+        try
+        {
+            var store = new SettingsStore(path);
+            return store.TryLoadPrimary(out var settings)
+                ? new MachineSettingsReadResult(true, true, settings)
+                : new MachineSettingsReadResult(true, false, null, "无法读取或解析机器级 settings.json");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new MachineSettingsReadResult(true, false, null, ex.Message);
+        }
+    }
+
+    public bool IsProtectedInstallPath(string? executePath) =>
+        IsPathUnderProtectedRoots(
+            executePath,
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+
+    internal static bool IsPathUnderProtectedRoots(string? executePath, params string[] roots)
     {
         if (string.IsNullOrWhiteSpace(executePath)) return false;
         try
         {
             var full = Path.GetFullPath(executePath.Trim().Trim('"'));
-            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            return (!string.IsNullOrWhiteSpace(programFiles) && full.StartsWith(Path.GetFullPath(programFiles), StringComparison.OrdinalIgnoreCase))
-                || (!string.IsNullOrWhiteSpace(programFilesX86) && full.StartsWith(Path.GetFullPath(programFilesX86), StringComparison.OrdinalIgnoreCase));
+            foreach (var root in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                var normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                if (full.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         catch
         {
@@ -63,26 +99,35 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
 
     public async Task<ScheduledTaskInspection> QueryScheduledTaskAsync(string taskName, CancellationToken cancellationToken)
     {
-        if (!SafeIdentifier.IsMatch(taskName))
+        if (!IsValidIdentifier(taskName))
         {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, "Invalid task name.");
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, "Invalid task name.");
         }
 
         if (!OperatingSystem.IsWindows())
         {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, "Windows only.");
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, "Windows only.");
         }
 
         var script = $$"""
             $ErrorActionPreference='Stop'
-            $t = Get-ScheduledTask -TaskName '{{taskName}}' -ErrorAction SilentlyContinue
-            if ($null -eq $t) { '{"Exists":false}'; exit 0 }
+            try {
+                $t = Get-ScheduledTask -TaskName '{{taskName}}' -ErrorAction Stop
+            } catch {
+                $msg = $_.Exception.Message
+                if ($msg -match 'No MSFT_ScheduledTask|cannot find|找不到|不存在') {
+                    '{"Exists":false}'
+                    exit 0
+                }
+                throw
+            }
             $a = $t.Actions | Select-Object -First 1
             [pscustomobject]@{
                 Exists = $true
                 Enabled = ($t.Settings.Enabled -ne $false -and $t.State.ToString() -ne 'Disabled')
                 State = $t.State.ToString()
                 ExecutePath = if ($a) { [string]$a.Execute } else { $null }
+                Arguments = if ($a) { [string]$a.Arguments } else { $null }
                 PrincipalUserId = if ($t.Principal) { [string]$t.Principal.UserId } else { $null }
             } | ConvertTo-Json -Compress
             """;
@@ -90,7 +135,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
         if (!result.Ok)
         {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, FirstErrorLine(result.Output));
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, FirstErrorLine(result.Output));
         }
 
         return ParseScheduledTaskJson(taskName, result.Output);
@@ -100,7 +145,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, "Empty output.");
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, "Empty output.");
         }
 
         try
@@ -110,39 +155,93 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             var exists = root.TryGetProperty("Exists", out var exProp) && exProp.ValueKind == JsonValueKind.True;
             if (!exists)
             {
-                return new ScheduledTaskInspection(taskName, true, false, false, null, null, null);
+                return new ScheduledTaskInspection(taskName, true, false, false, null, null, null, null);
             }
 
             var enabled = root.TryGetProperty("Enabled", out var enProp) && enProp.ValueKind == JsonValueKind.True;
             var state = root.TryGetProperty("State", out var stProp) && stProp.ValueKind == JsonValueKind.String ? stProp.GetString() : null;
             var execPath = root.TryGetProperty("ExecutePath", out var epProp) && epProp.ValueKind == JsonValueKind.String ? epProp.GetString() : null;
+            var arguments = root.TryGetProperty("Arguments", out var argProp) && argProp.ValueKind == JsonValueKind.String ? argProp.GetString() : null;
             var principal = root.TryGetProperty("PrincipalUserId", out var prProp) && prProp.ValueKind == JsonValueKind.String ? prProp.GetString() : null;
-            return new ScheduledTaskInspection(taskName, true, true, enabled, state, execPath, principal);
+            return new ScheduledTaskInspection(taskName, true, true, enabled, state, execPath, arguments, principal);
         }
         catch (JsonException ex)
         {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, ex.Message);
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, ex.Message);
         }
     }
 
-    public GuardianStatus? ReadGuardianStatus()
+    public GuardianStatusReadResult ReadMachineGuardianStatus()
     {
-        var machine = GuardianStatusStore.Read(GuardianPaths.MachineDirectory);
-        if (machine is not null) return machine;
-        return GuardianStatusStore.Read(_dataDirectory);
+        var path = Path.Combine(_machineDirectory, "guardian-status.json");
+        if (!File.Exists(path))
+        {
+            return new GuardianStatusReadResult(null, true, false);
+        }
+
+        try
+        {
+            var status = JsonSerializer.Deserialize<GuardianStatus>(File.ReadAllText(path));
+            return status is not null
+                ? new GuardianStatusReadResult(status, true, true)
+                : new GuardianStatusReadResult(null, true, true, "guardian-status.json 内容无效");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new GuardianStatusReadResult(null, true, true, ex.Message);
+        }
     }
 
-    public bool IsProcessRunning(int processId)
+    public ProcessVerificationState VerifyGuardianProcess(int processId, DateTimeOffset expectedStartedAt)
     {
-        if (processId <= 0) return false;
+        if (processId <= 0) return ProcessVerificationState.NotRunningOrMismatch;
         try
         {
             using var process = Process.GetProcessById(processId);
-            return !process.HasExited;
+            if (process.HasExited) return ProcessVerificationState.NotRunningOrMismatch;
+
+            if (!string.Equals(process.ProcessName, "NetGuardian.Guardian", StringComparison.OrdinalIgnoreCase))
+            {
+                return ProcessVerificationState.NotRunningOrMismatch;
+            }
+
+            try
+            {
+                var startUtc = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+                if (Math.Abs((startUtc - expectedStartedAt.ToUniversalTime()).TotalSeconds) > 15)
+                {
+                    return ProcessVerificationState.NotRunningOrMismatch;
+                }
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                // 普通用户查询 SYSTEM 进程时无法读取 StartTime/MainModule，必须诚实返回 Inconclusive。
+                return ProcessVerificationState.Inconclusive;
+            }
+
+            try
+            {
+                var modulePath = process.MainModule?.FileName;
+                if (!string.IsNullOrWhiteSpace(modulePath)
+                    && !Path.GetFileName(modulePath).Equals("NetGuardian.Guardian.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ProcessVerificationState.NotRunningOrMismatch;
+                }
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                return ProcessVerificationState.Inconclusive;
+            }
+
+            return ProcessVerificationState.Verified;
+        }
+        catch (ArgumentException)
+        {
+            return ProcessVerificationState.NotRunningOrMismatch;
         }
         catch
         {
-            return false;
+            return ProcessVerificationState.Inconclusive;
         }
     }
 
@@ -150,7 +249,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     {
         if (!OperatingSystem.IsWindows())
         {
-            return new PowerPolicySnapshot(false, null, null, null, "Windows only.");
+            return new PowerPolicySnapshot(false, null, false, null, false, null, null, "Windows only.");
         }
 
         var sleepResult = await _commands.RunAsync(
@@ -165,29 +264,67 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         var acSleepSeconds = sleepResult.Ok ? ParsePowerCfgAcHexValue(sleepResult.Output) : null;
         var acWifiMode = wifiPowerResult.Ok ? ParsePowerCfgAcHexValue(wifiPowerResult.Output) : null;
 
-        bool? allowPowerOff = null;
-        const string pnpScript = """
-            $ErrorActionPreference='SilentlyContinue'
-            $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-            $caps = Get-ChildItem $base | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object {
-                $_.DriverDesc -match 'Wi-Fi|Wireless|802\.11|WLAN' -and $_.PnPCapabilities -ne $null
-            } | Select-Object -First 1 -ExpandProperty PnPCapabilities
-            if ($null -ne $caps) { [int]$caps }
-            """;
-        var pnpResult = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", pnpScript], cancellationToken).ConfigureAwait(false);
-        if (pnpResult.Ok && int.TryParse(pnpResult.Output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pnpCaps))
+        var activeWifi = FindPrimaryWirelessAdapter();
+        var (nicOk, allowPowerOff, matchedName) = await QueryWirelessNicPowerOffAsync(activeWifi, cancellationToken).ConfigureAwait(false);
+
+        string? error = null;
+        if (!acSleepSeconds.HasValue && !acWifiMode.HasValue && !nicOk)
         {
-            // PnPCapabilities bit 0x10 (16) = 禁止系统关闭此设备以节约电源。
-            allowPowerOff = (pnpCaps & 0x10) == 0;
+            error = FirstErrorLine(sleepResult.Output);
         }
 
-        var succeeded = acSleepSeconds.HasValue || acWifiMode.HasValue || allowPowerOff.HasValue;
         return new PowerPolicySnapshot(
-            succeeded,
-            acSleepSeconds,
-            acWifiMode,
-            allowPowerOff,
-            succeeded ? null : FirstErrorLine(sleepResult.Output));
+            AcSleepQuerySucceeded: acSleepSeconds.HasValue,
+            AcSleepTimeoutSeconds: acSleepSeconds,
+            WifiPowerQuerySucceeded: acWifiMode.HasValue,
+            AcWifiPowerSavingMode: acWifiMode,
+            NicPowerOffQuerySucceeded: nicOk,
+            WifiAllowPowerOffToSavePower: allowPowerOff,
+            MatchedWifiAdapter: matchedName,
+            Error: error);
+    }
+
+    private static NetworkInterface? FindPrimaryWirelessAdapter()
+    {
+        try
+        {
+            var all = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                .ToArray();
+            return all.FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up) ?? all.FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<(bool Ok, bool? AllowPowerOff, string? MatchedAdapter)> QueryWirelessNicPowerOffAsync(
+        NetworkInterface? adapter,
+        CancellationToken cancellationToken)
+    {
+        if (adapter is null) return (false, null, null);
+        var guid = adapter.Id.Trim();
+        if (!Regex.IsMatch(guid, @"^\{?[0-9a-fA-F-]{36}\}?$")) return (false, null, adapter.Name);
+        if (!guid.StartsWith('{')) guid = "{" + guid + "}";
+
+        var script = $$"""
+            $ErrorActionPreference='Stop'
+            $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+            $entry = Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object {
+                $_.NetCfgInstanceId -ieq '{{guid}}'
+            } | Select-Object -First 1
+            if ($null -ne $entry -and $null -ne $entry.PnPCapabilities) {
+                [int]$entry.PnPCapabilities
+            }
+            """;
+
+        var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
+        if (result.Ok && int.TryParse(result.Output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pnpCaps))
+        {
+            return (true, (pnpCaps & 0x10) == 0, adapter.Name);
+        }
+        return (false, null, adapter.Name);
     }
 
     internal static int? ParsePowerCfgAcHexValue(string? output)
@@ -205,7 +342,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         CancellationToken cancellationToken)
     {
         var validNames = serviceNames
-            .Where(name => !string.IsNullOrWhiteSpace(name) && SafeIdentifier.IsMatch(name.Trim()))
+            .Where(IsValidIdentifier)
             .Select(name => name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -287,20 +424,20 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             return new PendingRebootSnapshot(false, false, false, "Windows only.");
         }
 
-        try
+        var wu = QueryRegistrySubKeyExists(
+            HkeyLocalMachine,
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+        var cbs = QueryRegistrySubKeyExists(
+            HkeyLocalMachine,
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+
+        if (!wu.QueryOk || !cbs.QueryOk)
         {
-            var wuReboot = RegistrySubKeyExists(
-                HkeyLocalMachine,
-                @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
-            var cbsReboot = RegistrySubKeyExists(
-                HkeyLocalMachine,
-                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
-            return new PendingRebootSnapshot(true, wuReboot, cbsReboot);
+            var err = $"WU={wu.ErrorCode}, CBS={cbs.ErrorCode}";
+            return new PendingRebootSnapshot(false, wu.Exists, cbs.Exists, err);
         }
-        catch (Exception ex)
-        {
-            return new PendingRebootSnapshot(false, false, false, ex.Message);
-        }
+
+        return new PendingRebootSnapshot(true, wu.Exists, cbs.Exists);
     }
 
     public async Task<RemoteAppCheckSnapshot> InspectRemoteAppAsync(WatchedRemoteAppConfig app, CancellationToken cancellationToken)
@@ -328,11 +465,13 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         }
 
         var hasRunKey = false;
-        if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(app.ProcessName) && SafeIdentifier.IsMatch(app.ProcessName))
+        if (OperatingSystem.IsWindows() && IsValidIdentifier(app.ProcessName))
         {
+            var targetExe = app.ProcessName!.Trim();
+            if (!targetExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) targetExe += ".exe";
             var runScript = $$"""
                 $ErrorActionPreference='SilentlyContinue'
-                $needle = '{{app.ProcessName}}'
+                $targetExe = '{{targetExe}}'
                 $keys = @(
                     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
                     'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
@@ -342,8 +481,12 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
                     $props = Get-ItemProperty $k
                     if ($props) {
                         foreach ($p in $props.PSObject.Properties) {
-                            if ($p.Name -notlike 'PS*' -and ($p.Name -like "*$needle*" -or ([string]$p.Value) -like "*$needle*")) {
-                                $matched = $true
+                            if ($p.Name -notlike 'PS*') {
+                                $cmd = ([string]$p.Value).Trim()
+                                $exe = if ($cmd.StartsWith('"')) { ($cmd.Substring(1) -split '"')[0] } else { ($cmd -split '\s+')[0] }
+                                if ($exe -and [IO.Path]::GetFileName($exe) -ieq $targetExe) {
+                                    $matched = $true
+                                }
                             }
                         }
                     }
@@ -367,6 +510,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     private static readonly UIntPtr HkeyLocalMachine = new(0x80000002);
     private const int KeyRead = 0x20019;
     private const int KeyWow6464Key = 0x0100;
+    private const int ErrorFileNotFound = 2;
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegOpenKeyExW(UIntPtr hKey, string lpSubKey, uint ulOptions, int samDesired, out IntPtr phkResult);
@@ -374,14 +518,18 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     [DllImport("advapi32.dll")]
     private static extern int RegCloseKey(IntPtr hKey);
 
-    private static bool RegistrySubKeyExists(UIntPtr root, string subKey)
+    private static (bool QueryOk, bool Exists, int ErrorCode) QueryRegistrySubKeyExists(UIntPtr root, string subKey)
     {
         var status = RegOpenKeyExW(root, subKey, 0, KeyRead | KeyWow6464Key, out var handle);
         if (status == 0 && handle != IntPtr.Zero)
         {
             RegCloseKey(handle);
-            return true;
+            return (true, true, 0);
         }
-        return false;
+        if (status == ErrorFileNotFound)
+        {
+            return (true, false, ErrorFileNotFound);
+        }
+        return (false, false, status);
     }
 }
