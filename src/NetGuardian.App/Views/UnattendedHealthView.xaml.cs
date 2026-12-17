@@ -14,10 +14,11 @@ namespace NetGuardian.App.Views;
 
 public sealed record HealthDisplayRow(
     string SeverityText,
+    string Tone,
     string TitleText,
     string ScopeText,
     string Summary,
-    string Recommendation,
+    string RecommendationLine,
     string Detail);
 
 public sealed record CustomRemoteAppChip(string Id, string DisplayLabel);
@@ -44,7 +45,7 @@ public partial class UnattendedHealthView : UserControl
     public UnattendedHealthView()
     {
         InitializeComponent();
-        ResultsGrid.ItemsSource = _rows;
+        ResultsList.ItemsSource = _rows;
         CustomAppsChips.ItemsSource = _customChips;
         BuildPresetCheckboxes();
     }
@@ -119,13 +120,11 @@ public partial class UnattendedHealthView : UserControl
         AutomationProperties.SetName(CustomAppServiceTextBox, localizer.T("HealthCustomAppServicePlaceholder"));
         AutomationProperties.SetName(CustomAppProcessTextBox, localizer.T("HealthCustomAppProcessPlaceholder"));
         AddCustomAppButton.Content = localizer.T("HealthAddCustomApp");
-        AutomationProperties.SetName(ResultsGrid, localizer.T("HealthTab"));
-        SeverityColumn.Header = localizer.T("HealthColSeverity");
-        TitleColumn.Header = localizer.T("HealthColItem");
-        ScopeColumn.Header = localizer.T("HealthColScope");
-        SummaryColumn.Header = localizer.T("HealthColSummary");
-        RecommendationColumn.Header = localizer.T("HealthColRecommendation");
-        DetailColumn.Header = localizer.T("HealthColDetail");
+        AutomationProperties.SetName(ResultsList, localizer.T("HealthTab"));
+        SummaryHealthyLabel.Text = localizer.T("HealthSeverityHealthy");
+        SummaryWarningLabel.Text = localizer.T("HealthSeverityWarning");
+        SummaryErrorLabel.Text = localizer.T("HealthSeverityError");
+        SummaryUnknownLabel.Text = localizer.T("HealthSeverityUnknown");
         RenderCurrent();
     }
 
@@ -152,14 +151,14 @@ public partial class UnattendedHealthView : UserControl
 
     private void RenderCurrent(string? statusOverride = null)
     {
-        if (!IsInitialized || ResultsGrid is null || EmptyState is null) return;
+        if (!IsInitialized || ResultsScrollViewer is null || EmptyState is null) return;
         _rows.Clear();
         if (_report is null)
         {
             StatusText.Text = statusOverride ?? _localizer.T("HealthIdleStatus");
             SummaryStrip.Visibility = Visibility.Collapsed;
             CopyButton.IsEnabled = false;
-            ResultsGrid.Visibility = Visibility.Collapsed;
+            ResultsScrollViewer.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
             EmptyText.Text = _localizer.T("HealthEmpty");
             RedactedSummary = "";
@@ -172,27 +171,29 @@ public partial class UnattendedHealthView : UserControl
             _report.CheckedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
 
         SummaryStrip.Visibility = Visibility.Visible;
-        SummaryHealthyText.Text = string.Format(_localizer.T("HealthCountHealthy"), _report.HealthyCount);
-        SummaryWarningText.Text = string.Format(_localizer.T("HealthCountWarning"), _report.WarningCount);
-        SummaryErrorText.Text = string.Format(_localizer.T("HealthCountError"), _report.ErrorCount);
-        SummaryUnknownText.Text = string.Format(_localizer.T("HealthCountUnknown"), _report.UnknownCount);
+        SummaryHealthyCount.Text = _report.HealthyCount.ToString();
+        SummaryWarningCount.Text = _report.WarningCount.ToString();
+        SummaryErrorCount.Text = _report.ErrorCount.ToString();
+        SummaryUnknownCount.Text = _report.UnknownCount.ToString();
         IdentityContextText.Text = string.Format(
             _localizer.T("HealthIdentityContext"),
             _localizer.T(_report.IsCurrentProcessAdmin ? "HealthRoleAdmin" : "HealthRoleStandard"),
             _localizer.T(_report.IsMachineMode ? "HealthModeMachine" : "HealthModeUser"));
 
+        var recPrefix = _localizer.T("HealthColRecommendation");
         foreach (var item in _report.Items)
         {
             _rows.Add(new HealthDisplayRow(
                 SeverityLabel(item.Severity),
+                SeverityTone(item.Severity),
                 _localizer.T(item.TitleKey),
                 ScopeLabel(item.IdentityScope),
                 item.FormatSummary(_localizer),
-                item.FormatRecommendation(_localizer),
+                $"{recPrefix}：{item.FormatRecommendation(_localizer)}",
                 item.Detail));
         }
 
-        ResultsGrid.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ResultsScrollViewer.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = _localizer.T("HealthEmpty");
         RedactedSummary = BuildRedactedSummary(_report);
@@ -216,6 +217,14 @@ public partial class UnattendedHealthView : UserControl
         HealthCheckSeverity.Warning => _localizer.T("HealthSeverityWarning"),
         HealthCheckSeverity.Error => _localizer.T("HealthSeverityError"),
         _ => _localizer.T("HealthSeverityUnknown")
+    };
+
+    private static string SeverityTone(HealthCheckSeverity severity) => severity switch
+    {
+        HealthCheckSeverity.Healthy => "Healthy",
+        HealthCheckSeverity.Warning => "Warning",
+        HealthCheckSeverity.Error => "Danger",
+        _ => "Muted"
     };
 
     private string ScopeLabel(HealthCheckIdentityScope scope) => scope switch

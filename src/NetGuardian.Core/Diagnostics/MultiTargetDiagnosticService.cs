@@ -22,6 +22,7 @@ public sealed class MultiTargetDiagnosticService
     private static readonly (string Label, string Host)[] BuiltInPublicReferences =
     [
         ("Alibaba DNS", "223.5.5.5"),
+        ("DNSPod", "119.29.29.29"),
         ("Cloudflare", "1.1.1.1")
     ];
 
@@ -112,7 +113,9 @@ public sealed class MultiTargetDiagnosticService
         {
             if (seenHosts.Add(dns))
             {
-                specs.Add(new DiagnosticTargetSpec($"DNS ({dns})", dns, dns, DiagnosticTargetKind.DnsServer));
+                var isBuiltInPublic = BuiltInPublicReferences.Any(item => item.Host.Equals(dns, StringComparison.OrdinalIgnoreCase))
+                    || IsPublicIpv4(dns);
+                specs.Add(new DiagnosticTargetSpec($"DNS ({dns})", dns, dns, DiagnosticTargetKind.DnsServer, IsPublicReference: isBuiltInPublic));
             }
         }
 
@@ -120,7 +123,7 @@ public sealed class MultiTargetDiagnosticService
         {
             if (seenHosts.Add(host))
             {
-                specs.Add(new DiagnosticTargetSpec(label, host, host, DiagnosticTargetKind.PublicProbe));
+                specs.Add(new DiagnosticTargetSpec(label, host, host, DiagnosticTargetKind.PublicProbe, IsPublicReference: true));
             }
         }
 
@@ -128,7 +131,7 @@ public sealed class MultiTargetDiagnosticService
         var dnsDomainRef = PickDefaultDomainReference(settings);
         if (seenHosts.Add(dnsDomainRef))
         {
-            specs.Add(new DiagnosticTargetSpec($"DNS Ref ({dnsDomainRef})", dnsDomainRef, dnsDomainRef, DiagnosticTargetKind.PublicProbe));
+            specs.Add(new DiagnosticTargetSpec($"DNS Ref ({dnsDomainRef})", dnsDomainRef, dnsDomainRef, DiagnosticTargetKind.PublicProbe, IsPublicReference: true));
         }
 
         if (settings?.CustomDiagnosticTargets is { Count: > 0 } customTargets)
@@ -266,21 +269,20 @@ public sealed class MultiTargetDiagnosticService
         }
 
         var gateway = outcomes.FirstOrDefault(item => item.Spec.Kind == DiagnosticTargetKind.Gateway);
-        var publicIpTargets = outcomes.Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe && !item.IsDomainTarget).ToArray();
-        var publicAllTargets = outcomes.Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe).ToArray();
+        var publicReferences = outcomes
+            .Where(item => item.Spec.Kind == DiagnosticTargetKind.PublicProbe || item.Spec.IsPublicReference)
+            .ToArray();
+        var publicIpReferences = publicReferences.Where(item => !item.IsDomainTarget).ToArray();
         var customTargets = outcomes.Where(item => item.Spec.Kind is DiagnosticTargetKind.CustomHost or DiagnosticTargetKind.LabService).ToArray();
         var domainTargets = outcomes.Where(item => item.IsDomainTarget).ToArray();
 
         static bool IsPingSeverelyDegraded(TargetDiagnosticOutcome outcome) =>
             outcome.Ping.Received == 0 || outcome.Ping.PacketLossPercent >= 10 || outcome.Ping.Rating == BurstPingRating.Poor;
 
-        static bool IsPingHealthy(TargetDiagnosticOutcome outcome) =>
-            outcome.Ping.Received > 0 && outcome.Ping.PacketLossPercent < 5 && outcome.Ping.Rating is BurstPingRating.Excellent or BurstPingRating.Good;
-
         static bool IsHttpFailed(TargetDiagnosticOutcome outcome) => outcome.HttpReachable == false;
 
         var hints = new List<string>();
-        var anyExternalHealthy = publicIpTargets.Any(IsPingHealthy)
+        var anyExternalHealthy = publicReferences.Any(item => !IsPingSeverelyDegraded(item))
             || customTargets.Any(item => item.HttpReachable == true);
         var gatewayIcmpBlockedButExternalOk = gateway is not null
             && gateway.Ping.Received == 0
@@ -308,16 +310,18 @@ public sealed class MultiTargetDiagnosticService
             return (FaultLayerConclusion.DnsResolution, hints);
         }
 
-        var upstreamCheckSet = publicIpTargets.Length > 0 ? publicIpTargets : publicAllTargets;
-        if (gatewayUsable && upstreamCheckSet.Length > 0 && upstreamCheckSet.All(IsPingSeverelyDegraded))
+        // 仅当全部公网参照（含公网 IP、公网 DNS 及公网域名）普遍不可达且缺乏其他公网可达反证时，才判为上游出口故障。
+        var allPublicDegraded = publicReferences.Length > 0 && publicReferences.All(IsPingSeverelyDegraded);
+        var anyHttpPositiveEvidence = customTargets.Any(item => item.HttpReachable == true);
+        if (gatewayUsable && allPublicDegraded && !anyHttpPositiveEvidence)
         {
             hints.Add("MultiTargetHintUpstreamIssue");
             return (FaultLayerConclusion.UpstreamOrIsp, hints);
         }
 
-        var publicHealthy = upstreamCheckSet.Length == 0 || upstreamCheckSet.Any(IsPingHealthy);
+        var publicPartiallyHealthy = publicReferences.Length == 0 || publicReferences.Any(item => !IsPingSeverelyDegraded(item));
         var degradedCustom = customTargets.Where(item => IsPingSeverelyDegraded(item) || IsHttpFailed(item)).ToArray();
-        if (gatewayUsable && publicHealthy && degradedCustom.Length > 0)
+        if (gatewayUsable && publicPartiallyHealthy && degradedCustom.Length > 0)
         {
             hints.Add("MultiTargetHintSpecificTarget");
             if (degradedCustom.Any(item => IsPingSeverelyDegraded(item) && item.HttpReachable == true))
@@ -342,12 +346,32 @@ public sealed class MultiTargetDiagnosticService
             return (FaultLayerConclusion.Healthy, hints);
         }
 
-        hints.Add("MultiTargetHintMixed");
+        if (gatewayUsable && publicReferences.Any(IsPingSeverelyDegraded) && publicReferences.Any(item => !IsPingSeverelyDegraded(item)))
+        {
+            hints.Add("MultiTargetHintPartialPublicIssue");
+        }
+        else
+        {
+            hints.Add("MultiTargetHintMixed");
+        }
+
         if (outcomes.Any(item => item.Ping.SuspectedPeriodicSpikes))
         {
             hints.Add("MultiTargetHintPeriodicSpikes");
         }
         return (FaultLayerConclusion.MixedOrInconclusive, hints);
+    }
+
+    private static bool IsPublicIpv4(string raw)
+    {
+        if (!IPAddress.TryParse(raw, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        if (b[0] is 10 or 127 or 0) return false;
+        if (b[0] == 172 && b[1] is >= 16 and <= 31) return false;
+        if (b[0] == 192 && b[1] == 168) return false;
+        if (b[0] == 169 && b[1] == 254) return false;
+        if (b[0] == 100 && b[1] is >= 64 and <= 127) return false;
+        return true;
     }
 
     private static MultiTargetNetworkContext ReadActiveNetworkContext()

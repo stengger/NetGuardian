@@ -5,79 +5,141 @@
              Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
              Focusable="False" UseLayoutRounding="True"
              FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}">
-    <Border Style="{DynamicResource SectionBorderStyle}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Themes/Common.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="HostsStatusPillBorder" TargetType="Border">
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="8,2" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Info">
+                        <Setter Property="Background" Value="{DynamicResource WifiPriorityBadgeBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="HostsStatusPillText" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Info">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
 
-            <Grid Margin="{DynamicResource SpacingBlockGap}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="{DynamicResource SpacingBlockGap}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}" VerticalAlignment="Center">
+                        <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SummaryText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <Button x:Name="LocateFileButton" Style="{DynamicResource SecondaryButtonStyle}" Click="LocateFile_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="RefreshButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Refresh_Click" />
+                    </WrapPanel>
+                </Grid>
+
+                <Grid Margin="{DynamicResource SpacingBlockStart}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox x:Name="SearchTextBox" TextChanged="Filter_Changed" Margin="{DynamicResource SpacingInlineGap}" />
+                    <ComboBox x:Name="FilterComboBox" Grid.Column="1" MinWidth="170" SelectedIndex="0" SelectionChanged="Filter_Changed">
+                        <ComboBoxItem x:Name="FilterActiveItem" Tag="active" />
+                        <ComboBoxItem x:Name="FilterAnomaliesItem" Tag="anomalies" />
+                        <ComboBoxItem x:Name="FilterAllItem" Tag="all" />
+                    </ComboBox>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border x:Name="AnomalyBanner" Grid.Row="1" Visibility="Collapsed"
+                Background="{DynamicResource WarningSurfaceBrush}"
+                BorderBrush="{DynamicResource StatusWarningBrush}"
+                BorderThickness="{DynamicResource StrokeControlThickness}"
+                CornerRadius="{DynamicResource CornerCard}"
+                Padding="{DynamicResource SpacingCompactCardPadding}"
+                Margin="{DynamicResource SpacingBlockGap}">
+            <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}">
-                    <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    <TextBlock x:Name="SummaryText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <Button x:Name="LocateFileButton" Style="{DynamicResource SecondaryButtonStyle}" Click="LocateFile_Click" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="RefreshButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Refresh_Click" />
-                </WrapPanel>
-            </Grid>
-
-            <Border x:Name="AnomalyBanner" Grid.Row="1" Visibility="Collapsed"
-                    Background="{DynamicResource WarningSurfaceBrush}"
-                    BorderBrush="{DynamicResource StatusWarningBrush}"
-                    BorderThickness="{DynamicResource StrokeControlThickness}"
-                    CornerRadius="{DynamicResource CornerCard}"
-                    Padding="{DynamicResource SpacingCompactCardPadding}"
-                    Margin="{DynamicResource SpacingBlockGap}">
-                <StackPanel>
+                <ui:SymbolIcon Symbol="Warning24" FontSize="20" VerticalAlignment="Top" Margin="0,2,10,0" Foreground="{DynamicResource StatusWarningBrush}" />
+                <StackPanel Grid.Column="1">
                     <TextBlock x:Name="AnomalyBannerTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock x:Name="AnomalyBannerDetail" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
-            </Border>
-
-            <Grid Grid.Row="2" Margin="{DynamicResource SpacingBlockGap}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <ui:TextBox x:Name="SearchTextBox" TextChanged="Filter_Changed" Margin="{DynamicResource SpacingInlineGap}" />
-                <ComboBox x:Name="FilterComboBox" Grid.Column="1" MinWidth="170" SelectedIndex="0" SelectionChanged="Filter_Changed">
-                    <ComboBoxItem x:Name="FilterActiveItem" Tag="active" />
-                    <ComboBoxItem x:Name="FilterAnomaliesItem" Tag="anomalies" />
-                    <ComboBoxItem x:Name="FilterAllItem" Tag="all" />
-                </ComboBox>
             </Grid>
+        </Border>
 
-            <Grid Grid.Row="3">
+        <Border Grid.Row="2" Style="{DynamicResource SectionBorderStyle}" Padding="0">
+            <Grid>
                 <DataGrid x:Name="EntriesGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
-                          RowStyle="{DynamicResource GridRowStyle}" ColumnHeaderStyle="{DynamicResource GridHeaderStyle}"
+                          HeadersVisibility="Column" RowHeaderWidth="0"
+                          RowStyle="{StaticResource GridRowStyle}"
+                          ColumnHeaderStyle="{StaticResource GridHeaderStyle}"
                           ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                     <DataGrid.Columns>
-                        <DataGridTextColumn x:Name="LineColumn" Binding="{Binding LineText}" Width="64" MinWidth="56" ElementStyle="{DynamicResource GridCenteredTextStyle}" HeaderStyle="{DynamicResource GridCenteredHeaderStyle}" />
-                        <DataGridTextColumn x:Name="IpColumn" Binding="{Binding IpAddress}" Width="150" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="HostColumn" Binding="{Binding Hostname}" Width="1.6*" MinWidth="170" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="StatusColumn" Binding="{Binding StatusText}" Width="160" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="CommentColumn" Binding="{Binding Comment}" Width="1.4*" MinWidth="120" ElementStyle="{DynamicResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="LineColumn" Binding="{Binding LineText}" Width="60" MinWidth="54" ElementStyle="{StaticResource GridCenteredTextStyle}" HeaderStyle="{StaticResource GridCenteredHeaderStyle}" />
+                        <DataGridTemplateColumn x:Name="StatusColumn" Width="126" MinWidth="112" HeaderStyle="{StaticResource GridCenteredHeaderStyle}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource HostsStatusPillBorder}" ToolTip="{Binding StatusText}">
+                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource HostsStatusPillText}" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn x:Name="IpColumn" Binding="{Binding IpAddress}" Width="148" MinWidth="130" ElementStyle="{StaticResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="HostColumn" Binding="{Binding Hostname}" Width="1.8*" MinWidth="180" ElementStyle="{StaticResource GridTextStyle}" />
+                        <DataGridTextColumn x:Name="CommentColumn" Binding="{Binding Comment}" Width="1.2*" MinWidth="110" ElementStyle="{StaticResource GridTextStyle}" />
                     </DataGrid.Columns>
                 </DataGrid>
-                <Border x:Name="EmptyState" Style="{DynamicResource EmptyStateStyle}" Visibility="Collapsed">
+                <Border x:Name="EmptyState" Style="{StaticResource EmptyStateStyle}" Visibility="Collapsed">
                     <StackPanel>
                         <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
                         <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
                     </StackPanel>
                 </Border>
             </Grid>
+        </Border>
 
-            <TextBlock x:Name="CopyFeedbackText" Grid.Row="4" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
-        </Grid>
-    </Border>
+        <TextBlock x:Name="CopyFeedbackText" Grid.Row="3" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
 </UserControl>

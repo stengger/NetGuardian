@@ -26,7 +26,8 @@ public sealed record DiagnosticTargetSpec(
     string RawTarget,
     string PingHost,
     DiagnosticTargetKind Kind,
-    string? HttpUrl = null);
+    string? HttpUrl = null,
+    bool IsPublicReference = false);
 
 public sealed record MultiTargetNetworkContext(
     string? AdapterName,

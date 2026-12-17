@@ -8,6 +8,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Localization;
+using Wpf.Ui.Controls;
 
 namespace NetGuardian.App.Views;
 
@@ -15,10 +16,12 @@ public sealed record SnapshotOptionItem(NetworkConfigSnapshot Snapshot, string D
 
 public sealed record ConfigDiffDisplayRow(
     string ImpactText,
+    string Tone,
     string CategoryText,
-    string Target,
-    string FieldText,
+    string HeadingText,
+    string BaselineHeader,
     string BaselineValue,
+    string CurrentHeader,
     string CurrentValue,
     string HintText);
 
@@ -45,7 +48,7 @@ public partial class ConfigSnapshotDiffView : UserControl
     {
         InitializeComponent();
         BaselineComboBox.ItemsSource = _options;
-        DiffGrid.ItemsSource = _rows;
+        DiffList.ItemsSource = _rows;
     }
 
     public void ApplyLocalization(Localizer localizer)
@@ -61,14 +64,7 @@ public partial class ConfigSnapshotDiffView : UserControl
         CompareButton.Content = localizer.T("ConfigDiffCompareNow");
         BaselineSelectLabel.Text = localizer.T("ConfigDiffBaselineLabel");
         AutomationProperties.SetName(BaselineComboBox, localizer.T("ConfigDiffBaselineLabel"));
-        AutomationProperties.SetName(DiffGrid, localizer.T("ConfigDiffTab"));
-        ImpactColumn.Header = localizer.T("ConfigDiffColImpact");
-        CategoryColumn.Header = localizer.T("ConfigDiffColCategory");
-        TargetColumn.Header = localizer.T("ConfigDiffColTarget");
-        FieldColumn.Header = localizer.T("ConfigDiffColField");
-        BaselineColumn.Header = localizer.T("ConfigDiffColBaseline");
-        CurrentColumn.Header = localizer.T("ConfigDiffColCurrent");
-        HintColumn.Header = localizer.T("ConfigDiffColHint");
+        AutomationProperties.SetName(DiffList, localizer.T("ConfigDiffTab"));
         RefreshOptions();
         RenderCurrent();
     }
@@ -137,14 +133,14 @@ public partial class ConfigSnapshotDiffView : UserControl
 
     private void RenderCurrent(string? statusOverride = null)
     {
-        if (!IsInitialized || DiffGrid is null || EmptyState is null) return;
+        if (!IsInitialized || DiffScrollViewer is null || EmptyState is null) return;
         _rows.Clear();
         if (_options.Count == 0)
         {
             StatusText.Text = statusOverride ?? _localizer.T("ConfigDiffNoBaselineStatus");
             SummaryBanner.Visibility = Visibility.Collapsed;
             CopyButton.IsEnabled = false;
-            DiffGrid.Visibility = Visibility.Collapsed;
+            DiffScrollViewer.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
             EmptyText.Text = _localizer.T("ConfigDiffEmptyNoBaseline");
             RedactedSummary = "";
@@ -156,7 +152,7 @@ public partial class ConfigSnapshotDiffView : UserControl
             StatusText.Text = statusOverride ?? string.Format(_localizer.T("ConfigDiffReadyStatus"), _options.Count);
             SummaryBanner.Visibility = Visibility.Collapsed;
             CopyButton.IsEnabled = false;
-            DiffGrid.Visibility = Visibility.Collapsed;
+            DiffScrollViewer.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
             EmptyText.Text = _localizer.T("ConfigDiffEmptyClickCompare");
             RedactedSummary = "";
@@ -174,6 +170,9 @@ public partial class ConfigSnapshotDiffView : UserControl
         {
             SummaryBannerTitle.Text = _localizer.T("ConfigDiffNoChangesTitle");
             SummaryBannerSubtitle.Text = _localizer.T("ConfigDiffNoChangesSubtitle");
+            SummaryIcon.Symbol = SymbolRegular.CheckmarkCircle24;
+            SummaryIcon.SetResourceReference(SymbolIcon.ForegroundProperty, "StatusHealthyBrush");
+            SummaryBanner.SetResourceReference(Border.BorderBrushProperty, "StatusHealthyBrush");
         }
         else
         {
@@ -183,21 +182,29 @@ public partial class ConfigSnapshotDiffView : UserControl
                 _report.HighImpactCount,
                 _report.MediumImpactCount);
             SummaryBannerSubtitle.Text = _localizer.T("ConfigDiffChangesSubtitle");
+            var high = _report.HighImpactCount > 0;
+            SummaryIcon.Symbol = high ? SymbolRegular.ErrorCircle24 : SymbolRegular.Warning24;
+            SummaryIcon.SetResourceReference(SymbolIcon.ForegroundProperty, high ? "StatusDangerBrush" : "StatusWarningBrush");
+            SummaryBanner.SetResourceReference(Border.BorderBrushProperty, high ? "StatusDangerBrush" : "StatusWarningBrush");
         }
 
+        var baselineHeader = _localizer.T("ConfigDiffColBaseline");
+        var currentHeader = _localizer.T("ConfigDiffColCurrent");
         foreach (var diff in _report.Changes)
         {
             _rows.Add(new ConfigDiffDisplayRow(
                 ImpactLabel(diff.Impact),
+                ImpactTone(diff.Impact),
                 _localizer.T(diff.CategoryKey),
-                diff.Target,
-                _localizer.T(diff.FieldKey),
+                $"{diff.Target} · {_localizer.T(diff.FieldKey)}",
+                baselineHeader,
                 diff.BaselineValue,
+                currentHeader,
                 diff.CurrentValue,
                 _localizer.T(diff.HintKey)));
         }
 
-        DiffGrid.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiffScrollViewer.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = _localizer.T("ConfigDiffNoChangesSubtitle");
         RedactedSummary = BuildRedactedSummary(_report);
@@ -220,6 +227,13 @@ public partial class ConfigSnapshotDiffView : UserControl
         ConfigDiffImpact.High => _localizer.T("ConfigDiffImpactHigh"),
         ConfigDiffImpact.Medium => _localizer.T("ConfigDiffImpactMedium"),
         _ => _localizer.T("ConfigDiffImpactLow")
+    };
+
+    private static string ImpactTone(ConfigDiffImpact impact) => impact switch
+    {
+        ConfigDiffImpact.High => "Danger",
+        ConfigDiffImpact.Medium => "Warning",
+        _ => "Info"
     };
 
     private void BaselineComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

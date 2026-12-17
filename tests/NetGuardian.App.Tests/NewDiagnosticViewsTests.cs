@@ -1,11 +1,18 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using NetGuardian.App.Presentation;
+using NetGuardian.App.Updates;
 using NetGuardian.App.Views;
 using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Optimization;
+using NetGuardian.Core.Updates;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -101,5 +108,238 @@ public sealed class NewDiagnosticViewsTests
             diffView.SetSnapshots(new NetworkConfigSnapshotCollection { PinnedBaseline = snap2 }, localizer, clearDiff: true);
             Assert.Equal("", diffView.RedactedSummary);
         });
+    }
+
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 新增诊断页面与更新说明在明暗主题下样式正确且无白块表头与多余展开箭头(Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        var auditDir = Environment.GetEnvironmentVariable("NETGUARDIAN_UI_AUDIT_DIR");
+        DesktopFixture.Run(window =>
+        {
+            var localizer = new Localizer();
+            localizer.SetLanguage("zh-CN");
+            UiAuditCaptureTests.PopulateLabels(window, localizer);
+            var expectedHeaderBg = ((SolidColorBrush)window.FindResource("SurfaceCardBrush")).Color;
+            var expectedHeaderFg = ((SolidColorBrush)window.FindResource("TextFillColorPrimaryBrush")).Color;
+
+            // 1. 多目标诊断（复现 223.5.5.5 + 1.1.1.1 100% 丢包 + 微软域名参照 0% 丢包场景）
+            PanelNavigationPresenter.Show(window, "MultiTargetToolsTab", localizer);
+            var multiView = Assert.IsType<MultiTargetDiagnosticView>(window.FindName("MultiTargetView"));
+            multiView.ApplyLocalization(localizer);
+            multiView.SetReport(new MultiTargetDiagnosticReport(
+                DateTimeOffset.UtcNow.AddSeconds(-4), DateTimeOffset.UtcNow, "WLAN", "192.168.31.1",
+                [
+                    new TargetDiagnosticOutcome(
+                        new DiagnosticTargetSpec("Gateway", "192.168.31.1", "192.168.31.1", DiagnosticTargetKind.Gateway),
+                        "192.168.31.1", null,
+                        new BurstPingResult("192.168.31.1", DateTimeOffset.UtcNow, 10, 10, 0, 1.0, 1.3, 4.0, 4.5, 1.5, 0, 0, false, null, BurstPingRating.Excellent, []),
+                        null, null, null),
+                    new TargetDiagnosticOutcome(
+                        new DiagnosticTargetSpec("DNS (223.5.5.5)", "223.5.5.5", "223.5.5.5", DiagnosticTargetKind.DnsServer, IsPublicReference: true),
+                        "223.5.5.5", null,
+                        new BurstPingResult("223.5.5.5", DateTimeOffset.UtcNow, 10, 10, 0, 9.5, 11.0, 13.0, 14.0, 1.0, 0, 0, false, null, BurstPingRating.Good, []),
+                        null, null, null),
+                    new TargetDiagnosticOutcome(
+                        new DiagnosticTargetSpec("Cloudflare", "1.1.1.1", "1.1.1.1", DiagnosticTargetKind.PublicProbe, IsPublicReference: true),
+                        "1.1.1.1", null,
+                        new BurstPingResult("1.1.1.1", DateTimeOffset.UtcNow, 10, 0, 100, null, null, null, null, null, 0, 0, false, null, BurstPingRating.Poor, []),
+                        null, null, null),
+                    new TargetDiagnosticOutcome(
+                        new DiagnosticTargetSpec("DNS Ref (www.msftconnecttest.com)", "www.msftconnecttest.com", "www.msftconnecttest.com", DiagnosticTargetKind.PublicProbe, IsPublicReference: true),
+                        "23.197.226.104", 17,
+                        new BurstPingResult("23.197.226.104", DateTimeOffset.UtcNow, 10, 10, 0, 62.0, 65.3, 68.0, 71.0, 1.3, 0, 0, false, null, BurstPingRating.Degraded, []),
+                        true, 200, null)
+                ],
+                FaultLayerConclusion.MixedOrInconclusive, ["MultiTargetHintPartialPublicIssue"]), localizer);
+            DesktopFixture.Layout(window, 1180, 760);
+
+            var multiGrid = Assert.Single(DesktopFixture.Descendants(multiView).OfType<DataGrid>());
+            Assert.Equal(DataGridHeadersVisibility.Column, multiGrid.HeadersVisibility);
+            AssertDataGridHeadersMatchTheme(multiGrid, expectedHeaderBg, expectedHeaderFg, $"MultiTarget-{theme}");
+            foreach (var col in multiGrid.Columns.OfType<DataGridTextColumn>())
+                Assert.NotNull(col.ElementStyle);
+            SaveAuditPng(window, auditDir, $"v182-MultiTarget-{theme}.png");
+
+            // 2. HOSTS 只读检查（含正常条目、关键域名覆盖、重复域名与长 IPv6）
+            PanelNavigationPresenter.Show(window, "HostsConfigTab", localizer);
+            var hostsView = Assert.IsType<HostsInspectorView>(window.FindName("HostsInspectorView"));
+            hostsView.ApplyLocalization(localizer);
+            hostsView.SetReport(new HostsInspectionReport(
+                @"C:\Windows\System32\drivers\etc\hosts", true, DateTimeOffset.UtcNow, 512, false, "e3b0c44298fc1c14",
+                [
+                    new HostsEntry(12, "127.0.0.1", "localhost", "系统默认回环", false, true, false),
+                    new HostsEntry(24, "127.0.0.1", "github.com", "临时调试残留", false, true, false),
+                    new HostsEntry(25, "2001:0db8:abcd:1234:5678:90ab:cdef:1234", "lab-cluster-node-01.internal.university.edu.cn", "实验室内网长域名测试", false, false, false),
+                    new HostsEntry(26, "192.168.31.88", "lab-cluster-node-01.internal.university.edu.cn", "重复映射示例", false, false, false)
+                ],
+                [],
+                [
+                    new HostsAnomaly(HostsAnomalyKind.CriticalDomainOverride, HostsAnomalySeverity.Critical, 24, "github.com", "127.0.0.1", "github.com -> 127.0.0.1"),
+                    new HostsAnomaly(HostsAnomalyKind.DuplicateHostname, HostsAnomalySeverity.Warning, 26, "lab-cluster-node-01.internal.university.edu.cn", "192.168.31.88", "duplicate")
+                ]), localizer);
+            DesktopFixture.Layout(window, 1180, 760);
+
+            var hostsGrid = Assert.Single(DesktopFixture.Descendants(hostsView).OfType<DataGrid>());
+            Assert.Equal(DataGridHeadersVisibility.Column, hostsGrid.HeadersVisibility);
+            AssertDataGridHeadersMatchTheme(hostsGrid, expectedHeaderBg, expectedHeaderFg, $"Hosts-{theme}");
+            foreach (var col in hostsGrid.Columns.OfType<DataGridTextColumn>())
+                Assert.NotNull(col.ElementStyle);
+            SaveAuditPng(window, auditDir, $"v182-Hosts-{theme}.png");
+
+            // 3. 无人值守体检（四类状态卡片，确认无 DataGrid 且 Expander 复用 ContentExpanderStyle）
+            PanelNavigationPresenter.Show(window, "UnattendedHealthToolsTab", localizer);
+            var healthView = Assert.IsType<UnattendedHealthView>(window.FindName("UnattendedHealthView"));
+            healthView.ApplyLocalization(localizer);
+            healthView.SetReport(new UnattendedHealthReport(
+                DateTimeOffset.UtcNow, true, true,
+                [
+                    new UnattendedHealthItem("wlan-svc", "HealthCatNetwork", "HealthTitleCriticalServices",
+                        HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
+                        [new LocalizedMessageRef("HealthServicesHealthy")],
+                        "WlanSvc=Running/Auto; Dhcp=Running/Auto; Dnscache=Running/Auto",
+                        new LocalizedMessageRef("NoActionNeeded")),
+                    new UnattendedHealthItem("power", "HealthCatSystem", "HealthTitlePowerPolicy",
+                        HealthCheckSeverity.Warning, HealthCheckIdentityScope.MachineOrSystem,
+                        [new LocalizedMessageRef("HealthPowerAcSleepEnabled", ["30"])],
+                        "AC Sleep=30m; Wi-Fi PowerSaving=0; PnPCapabilities=0x18",
+                        new LocalizedMessageRef("HealthPowerFixRec")),
+                    new UnattendedHealthItem("guardian", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
+                        HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
+                        [new LocalizedMessageRef("HealthHeartbeatStale", ["185"])],
+                        "Task=Running; LastHeartbeat=185s ago",
+                        new LocalizedMessageRef("HealthHeartbeatStaleRec")),
+                    new UnattendedHealthItem("reboot", "HealthCatSystem", "HealthTitlePendingReboot",
+                        HealthCheckSeverity.Unknown, HealthCheckIdentityScope.MachineOrSystem,
+                        [new LocalizedMessageRef("HealthRebootQueryFailed")],
+                        "AccessDenied on CBS key",
+                        new LocalizedMessageRef("HealthPowerQueryFailedRec"))
+                ]), localizer);
+            DesktopFixture.Layout(window, 1180, 760);
+
+            Assert.Empty(DesktopFixture.Descendants(healthView).OfType<DataGrid>());
+            var remoteExpander = Assert.IsType<Expander>(healthView.FindName("RemoteAppsExpander"));
+            Assert.Same(window.FindResource("ContentExpanderStyle"), remoteExpander.Style);
+            Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryHealthyCount")).Text);
+            Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryWarningCount")).Text);
+            Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryErrorCount")).Text);
+            Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryUnknownCount")).Text);
+            SaveAuditPng(window, auditDir, $"v182-UnattendedHealth-{theme}.png");
+
+            // 4. 配置快照对比（对比卡片，确认无 DataGrid 且新旧值清晰呈现）
+            PanelNavigationPresenter.Show(window, "ConfigDiffTab", localizer);
+            var diffView = Assert.IsType<ConfigSnapshotDiffView>(window.FindName("ConfigDiffView"));
+            diffView.ApplyLocalization(localizer);
+            var baseSnap = new NetworkConfigSnapshot(1, "s-base", DateTimeOffset.UtcNow.AddDays(-1), "昨天稳定基准", true, "WLAN", "192.168.31.1",
+                [new AdapterConfigRecord("WLAN", "Up", "192.168.31.1", ["223.5.5.5", "119.29.29.29"], true, 1500, 25, "23.60.0.1", "2024-05-01")],
+                new ProxyVpnSummaryRecord(false, null, null, [], []),
+                new Dictionary<string, string> { ["Roaming Aggressiveness"] = "1. Lowest" },
+                new HostsSnapshotRecord(true, 1, "hash-a", [new HostsMappingRecord("localhost", "127.0.0.1")]),
+                new PowerAndServicesRecord(0, 0, false, [new ServiceStateRecord("WlanSvc", "Running", "Auto")]));
+            var curSnap = baseSnap with
+            {
+                SnapshotId = "s-cur",
+                CapturedAtUtc = DateTimeOffset.UtcNow,
+                Label = "当前状态",
+                DefaultGateway = "192.168.31.254",
+                Adapters = [new AdapterConfigRecord("WLAN", "Up", "192.168.31.254", ["8.8.8.8", "1.1.1.1"], false, 1500, 25, "23.80.1.3", "2024-09-12")],
+                ProxyAndVpn = new ProxyVpnSummaryRecord(true, "127.0.0.1:7890", null, [], ["Clash TUN"]),
+                PowerAndServices = new PowerAndServicesRecord(1800, 2, true, [new ServiceStateRecord("WlanSvc", "Running", "Auto")])
+            };
+            diffView.SetSnapshots(new NetworkConfigSnapshotCollection { PinnedBaseline = baseSnap, History = [curSnap] }, localizer);
+            diffView.SetDiffReport(NetworkConfigDiffCalculator.Compare(baseSnap, curSnap), localizer);
+            DesktopFixture.Layout(window, 1180, 760);
+
+            Assert.Empty(DesktopFixture.Descendants(diffView).OfType<DataGrid>());
+            SaveAuditPng(window, auditDir, $"v182-ConfigDiff-{theme}.png");
+
+            // 5. 设置页更新说明 + 更新后弹窗（Markdown 渲染核验）
+            const string sampleMarkdown = "# NetGuardian v1.8.2 更新说明\n\n本版本重点修复更新日志 Markdown 渲染、深色主题表格样式及多目标诊断误判。\n\n## 核心修复\n\n- **多目标上游判定修复**: 当本地 DNS 为 `223.5.5.5` 且仅 `1.1.1.1` 丢包时，不再误报整体上游故障。\n- **发布说明 Markdown 渲染**: 弹窗与设置页共用 `ReleaseNotesView`，支持标题、粗体、行内代码与列表。";
+            PanelNavigationPresenter.Show(window, "SettingsPanel", localizer);
+            using var updateSession = new UpdateSession(new SampleUpdateService(sampleMarkdown), new Version(1, 8, 1));
+            updateSession.CheckAsync().GetAwaiter().GetResult();
+            UpdatePresentation.Apply(window, updateSession, new Version(1, 8, 1), localizer, true);
+            var notesExpander = (Expander)window.FindName("UpdateNotesExpander");
+            notesExpander.IsExpanded = true;
+            var settingsScroll = (ScrollViewer)window.FindName("SettingsScrollViewer");
+            DesktopFixture.Layout(window, 1180, 760);
+            settingsScroll.ScrollToEnd();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            window.UpdateLayout();
+            var settingsNotesView = Assert.IsType<ReleaseNotesView>(window.FindName("UpdateNotesView"));
+            Assert.DoesNotContain("##", settingsNotesView.GetPlainText());
+            Assert.DoesNotContain("**", settingsNotesView.GetPlainText());
+            SaveAuditPng(window, auditDir, $"v182-SettingsUpdateNotes-{theme}.png");
+
+            var dialog = new ReleaseNotesDialog(localizer, new Version(1, 8, 2), sampleMarkdown)
+            {
+                Owner = window, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
+            };
+            foreach (var res in window.Resources.MergedDictionaries)
+                dialog.Resources.MergedDictionaries.Add(res);
+            try
+            {
+                TestDesktopWindow.Show(dialog);
+                dialog.UpdateLayout();
+                var dlgNotes = Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>());
+                Assert.Contains(dlgNotes.Document!.Blocks, b => b is List);
+                Assert.DoesNotContain("##", dlgNotes.GetPlainText());
+                Assert.DoesNotContain("**", dlgNotes.GetPlainText());
+                SaveAuditPng(dialog, auditDir, $"v182-ReleaseNotesDialog-{theme}.png");
+            }
+            finally { dialog.Close(); }
+        }, theme);
+    }
+
+    private static void AssertDataGridHeadersMatchTheme(DataGrid grid, Color expectedBg, Color expectedFg, string context)
+    {
+        var headers = DesktopFixture.Descendants(grid).OfType<DataGridColumnHeader>()
+            .Where(h => h.Column is not null && h.Visibility == Visibility.Visible)
+            .OrderBy(h => h.Column.DisplayIndex)
+            .ToArray();
+        Assert.NotEmpty(headers);
+        Assert.Equal(0d, grid.RowHeaderWidth);
+        foreach (var header in headers)
+        {
+            var bg = Assert.IsType<SolidColorBrush>(header.Background);
+            var fg = Assert.IsType<SolidColorBrush>(header.Foreground);
+            Assert.True(bg.Color == expectedBg, $"{context} 列 [{header.Content}] 表头背景异常: 实际 {bg.Color}，期望 {expectedBg}");
+            Assert.True(fg.Color == expectedFg, $"{context} 列 [{header.Content}] 表头文字色异常: 实际 {fg.Color}，期望 {expectedFg}");
+        }
+        var firstCell = DesktopFixture.Descendants(grid).OfType<DataGridCell>()
+            .FirstOrDefault(c => c.Column == headers[0].Column && c.IsVisible);
+        if (firstCell is not null)
+        {
+            var headerLeft = headers[0].TransformToAncestor(grid).Transform(new Point(0, 0)).X;
+            var cellLeft = firstCell.TransformToAncestor(grid).Transform(new Point(0, 0)).X;
+            Assert.True(Math.Abs(headerLeft - cellLeft) <= 2d, $"{context} 表头与单元格左边缘错位：header={headerLeft:F1}, cell={cellLeft:F1}");
+        }
+    }
+
+    private static void SaveAuditPng(Window window, string? directory, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        Directory.CreateDirectory(directory);
+        var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
+        var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(directory, fileName));
+        encoder.Save(stream);
+        Assert.True(stream.Length > 0);
+    }
+
+    private sealed class SampleUpdateService(string markdownNotes) : IUpdateService
+    {
+        public Task<UpdateRelease?> CheckAsync(Version version, CancellationToken token) => Task.FromResult<UpdateRelease?>(new(
+            new Version(1, 8, 2), markdownNotes, new Uri("https://github.com/Qiu220/NetGuardian/releases/tag/v1.8.2"),
+            new UpdateAsset("NetGuardian-1.8.2-win-x64-Setup.exe", new Uri("https://github.com"), 12345678, null),
+            new UpdateAsset("NetGuardian-1.8.2-win-x64-Setup.exe.sha256", new Uri("https://github.com"), 128, null)));
+
+        public Task<DownloadedUpdate> DownloadAsync(UpdateRelease release, string directory, IProgress<UpdateProgress>? progress, CancellationToken token) =>
+            Task.FromResult(new DownloadedUpdate(release.Version, "setup.exe", new string('a', 64)));
     }
 }

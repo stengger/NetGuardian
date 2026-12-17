@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Updates;
+using NetGuardian.App.Views;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Updates;
 
@@ -35,7 +36,7 @@ internal static class UpdatePresentation
         Get<TextBlock>("UpdateVersionText").Text = string.Format(text.T("UpdateCurrentVersion"), version);
         Get<Expander>("UpdateNotesExpander").Header = text.T("UpdateNotes");
         Get<Expander>("UpdateNotesExpander").Visibility = session.Release is null ? Visibility.Collapsed : Visibility.Visible;
-        Get<TextBlock>("UpdateNotesText").Text = session.Release?.Notes ?? "";
+        Get<ReleaseNotesView>("UpdateNotesView").Markdown = session.Release?.Notes ?? "";
         var canDownload = session.Release is not null && session.Phase is UpdatePhase.Available or UpdatePhase.Cancelled or UpdatePhase.Failed;
         var canResume = canDownload && session.Progress is { Received: > 0 };
         var ready = session.Phase is UpdatePhase.Ready or UpdatePhase.Installing or UpdatePhase.WaitingForExit;

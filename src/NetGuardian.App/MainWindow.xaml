@@ -1387,7 +1387,7 @@
                                     <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LiveSetting="Polite" />
                                     <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LabeledBy="{Binding ElementName=UpdateStatusText}" />
                                     <Expander x:Name="UpdateNotesExpander" Style="{DynamicResource ContentExpanderStyle}" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}">
-                                        <TextBlock x:Name="UpdateNotesText" TextWrapping="Wrap" Margin="{DynamicResource SpacingOptionGap}" />
+                                        <views:ReleaseNotesView x:Name="UpdateNotesView" IsInlineMode="True" Margin="{DynamicResource SpacingOptionGap}" />
                                     </Expander>
                                     <Expander x:Name="UpdateHistoryExpander" AutomationProperties.Name="{Binding Text, ElementName=UpdatePreviousResultText}" Style="{DynamicResource ContentExpanderStyle}" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}">
                                         <Expander.Header>

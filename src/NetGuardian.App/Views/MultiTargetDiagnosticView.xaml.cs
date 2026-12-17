@@ -10,6 +10,8 @@ using System.Windows.Input;
 using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Optimization;
+using Wpf.Ui.Controls;
+using Button = System.Windows.Controls.Button;
 
 namespace NetGuardian.App.Views;
 
@@ -19,9 +21,9 @@ public sealed record MultiTargetDisplayRow(
     string AddressText,
     string LossText,
     string LatencyText,
-    string JitterText,
-    string RatingText,
-    string HttpText);
+    string RatingBadgeText,
+    string Tone,
+    string DetailTooltip);
 
 public partial class MultiTargetDiagnosticView : UserControl
 {
@@ -67,9 +69,7 @@ public partial class MultiTargetDiagnosticView : UserControl
         AddressColumn.Header = localizer.T("MultiTargetColAddress");
         LossColumn.Header = localizer.T("MultiTargetColLoss");
         AvgP95Column.Header = localizer.T("MultiTargetColLatency");
-        JitterColumn.Header = localizer.T("MultiTargetColJitter");
         RatingColumn.Header = localizer.T("MultiTargetColRating");
-        HttpColumn.Header = localizer.T("MultiTargetColHttp");
         FooterHintText.Text = localizer.T("MultiTargetNonRecoveryDisclaimer");
         RenderState();
     }
@@ -116,6 +116,7 @@ public partial class MultiTargetDiagnosticView : UserControl
 
     private void RenderState(string? statusOverride = null)
     {
+        if (!IsInitialized || ResultsGrid is null || EmptyState is null) return;
         _rows.Clear();
         if (_report is null)
         {
@@ -139,10 +140,11 @@ public partial class MultiTargetDiagnosticView : UserControl
         ConclusionBanner.Visibility = Visibility.Visible;
         ConclusionTitleText.Text = ConclusionTitle(_report.Conclusion);
         ConclusionHintText.Text = string.Join(" ", _report.HintKeys.Select(key => _localizer.T(key)));
+        ApplyConclusionVisual(_report.Conclusion);
 
         foreach (var item in _report.Outcomes)
         {
-            var latency = item.Ping.AvgMs is { } avg && item.Ping.P95Ms is { } p95
+            var latency = item.Ping.Received > 0 && item.Ping.AvgMs is { } avg && item.Ping.P95Ms is { } p95
                 ? $"{avg:F1} / {p95:F1} ms"
                 : "—";
             var jitter = item.Ping.StdDevMs is { } sd
@@ -153,12 +155,18 @@ public partial class MultiTargetDiagnosticView : UserControl
                 : item.DnsLatencyMs is { } dnsMs
                     ? $"{item.ResolvedAddress} ({dnsMs:F0} ms)"
                     : item.ResolvedAddress ?? "—";
-            var httpText = item.HttpReachable switch
+            var httpSuffix = item.HttpReachable switch
             {
-                true => $"HTTP {item.HttpStatusCode?.ToString() ?? "OK"}",
-                false => _localizer.T("Fail"),
-                null => "—"
+                true => $" · HTTP {item.HttpStatusCode?.ToString() ?? "OK"}",
+                false => $" · HTTP {item.HttpStatusCode?.ToString() ?? _localizer.T("Fail")}",
+                null => ""
             };
+            var tone = item.HttpReachable == false || item.DnsFailed || item.Ping.Rating == BurstPingRating.Poor
+                ? "Danger"
+                : item.Ping.Rating == BurstPingRating.Degraded
+                    ? "Warning"
+                    : "Healthy";
+            var tooltip = $"{item.Spec.Label} ({address}) | {_localizer.T("MultiTargetColLoss")}: {item.Ping.PacketLossPercent:F0}% | {_localizer.T("MultiTargetColJitter")}: {jitter}{httpSuffix}";
 
             _rows.Add(new MultiTargetDisplayRow(
                 LayerLabel(item.Spec.Kind),
@@ -166,9 +174,9 @@ public partial class MultiTargetDiagnosticView : UserControl
                 address,
                 $"{item.Ping.PacketLossPercent:F0}%",
                 latency,
-                jitter,
-                RatingLabel(item.Ping.Rating),
-                httpText));
+                RatingLabel(item.Ping.Rating) + httpSuffix,
+                tone,
+                tooltip));
         }
 
         var hasRows = _rows.Count > 0;
@@ -176,6 +184,19 @@ public partial class MultiTargetDiagnosticView : UserControl
         EmptyState.Visibility = hasRows ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = _localizer.T("MultiTargetEmpty");
         RedactedSummary = BuildRedactedSummary(_report);
+    }
+
+    private void ApplyConclusionVisual(FaultLayerConclusion conclusion)
+    {
+        var (symbol, brushKey) = conclusion switch
+        {
+            FaultLayerConclusion.Healthy => (SymbolRegular.CheckmarkCircle24, "StatusHealthyBrush"),
+            FaultLayerConclusion.MixedOrInconclusive => (SymbolRegular.Warning24, "StatusWarningBrush"),
+            _ => (SymbolRegular.ErrorCircle24, "StatusDangerBrush")
+        };
+        ConclusionIcon.Symbol = symbol;
+        ConclusionIcon.SetResourceReference(SymbolIcon.ForegroundProperty, brushKey);
+        ConclusionBanner.SetResourceReference(Border.BorderBrushProperty, brushKey);
     }
 
     private string BuildRedactedSummary(MultiTargetDiagnosticReport report)

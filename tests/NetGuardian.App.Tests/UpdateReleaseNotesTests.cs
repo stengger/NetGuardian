@@ -1,7 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using NetGuardian.App.Updates;
+using NetGuardian.App.Views;
 using NetGuardian.Core.Localization;
 using Xunit;
 
@@ -63,11 +65,12 @@ public sealed class UpdateReleaseNotesTests
     [InlineData("en-US", "Updated to NetGuardian v1.4.0", "Got it", "Software updates")]
     public void 更新日志以当前语言渲染并可选择复制(string language, string title, string buttonText, string fallback)
     {
+        const string markdownNotes = "# NetGuardian v1.4.0\n\n## 核心改进\n\n- **隐私脱敏**: 替换 `Adapter-01` 并保留结构。\n- 支持 [发布页](https://github.com/Qiu220/NetGuardian) 链接。";
         DesktopFixture.Run(owner =>
         {
             var localizer = new Localizer();
             localizer.SetLanguage(language);
-            var dialog = new ReleaseNotesDialog(localizer, CurrentVersion, CurrentNotes.Notes)
+            var dialog = new ReleaseNotesDialog(localizer, CurrentVersion, markdownNotes)
             {
                 Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
             };
@@ -78,11 +81,28 @@ public sealed class UpdateReleaseNotesTests
                 TestDesktopWindow.Show(dialog);
                 dialog.UpdateLayout();
                 Assert.Equal(title, dialog.Title);
-                var body = Assert.Single(DesktopFixture.Descendants(dialog).OfType<TextBox>());
-                Assert.True(body.IsReadOnly);
-                Assert.Equal(ScrollBarVisibility.Auto, body.VerticalScrollBarVisibility);
-                body.SelectAll();
-                Assert.Equal(CurrentNotes.Notes, body.SelectedText);
+                var notesView = Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>());
+                var viewer = Assert.Single(DesktopFixture.Descendants(notesView).OfType<FlowDocumentScrollViewer>());
+                Assert.Equal(ScrollBarVisibility.Auto, viewer.VerticalScrollBarVisibility);
+                var doc = Assert.IsType<FlowDocument>(notesView.Document);
+                Assert.Contains(doc.Blocks, b => b is Paragraph p && p.FontWeight == FontWeights.SemiBold);
+                var list = Assert.Single(doc.Blocks.OfType<List>());
+                Assert.Equal(2, list.ListItems.Count);
+                var firstItemPara = Assert.Single(list.ListItems.FirstListItem.Blocks.OfType<Paragraph>());
+                Assert.Contains(firstItemPara.Inlines, i => i is Bold);
+                Assert.Contains(firstItemPara.Inlines, i => i is Span s && s is not Bold && s is not Hyperlink);
+                var secondItemPara = Assert.Single(list.ListItems.LastListItem.Blocks.OfType<Paragraph>());
+                Assert.Contains(secondItemPara.Inlines, i => i is Hyperlink);
+
+                var plainText = notesView.GetPlainText();
+                Assert.Contains("隐私脱敏", plainText);
+                Assert.Contains("Adapter-01", plainText);
+                Assert.DoesNotContain("##", plainText);
+                Assert.DoesNotContain("**", plainText);
+                Assert.DoesNotContain("`", plainText);
+
+                notesView.SelectAll();
+                Assert.Contains("隐私脱敏", notesView.SelectedText);
                 Assert.Contains(DesktopFixture.Descendants(dialog).OfType<Button>(), button => Equals(buttonText, button.Content));
             }
             finally { dialog.Close(); }
@@ -91,8 +111,9 @@ public sealed class UpdateReleaseNotesTests
             try
             {
                 var shell = Assert.IsType<Grid>(withoutNotes.Content);
-                var body = Assert.IsAssignableFrom<TextBox>(Assert.Single(shell.Children.OfType<ScrollViewer>()).Content);
-                Assert.Contains(fallback, body.Text);
+                var border = Assert.IsType<Border>(Assert.Single(shell.Children.OfType<ScrollViewer>()).Content);
+                var notesView = Assert.IsType<ReleaseNotesView>(border.Child);
+                Assert.Contains(fallback, notesView.GetPlainText());
             }
             finally { withoutNotes.Close(); }
         });

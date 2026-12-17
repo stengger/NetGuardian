@@ -17,6 +17,7 @@ public sealed record HostsDisplayRow(
     string IpAddress,
     string Hostname,
     string StatusText,
+    string Tone,
     string Comment,
     bool HasAnomaly,
     bool IsCommentedOut);
@@ -163,12 +164,19 @@ public partial class HostsInspectorView : UserControl
                         ? _localizer.T("HostsStatusBuiltIn")
                         : _localizer.T("HostsStatusCustom");
 
+            var tone = hasAnomaly
+                ? (matchedAnomalies!.Any(a => a.Severity == HostsAnomalySeverity.Critical) ? "Danger" : "Warning")
+                : entry.IsCommentedOut || entry.IsBuiltInDefault
+                    ? "Muted"
+                    : "Info";
+
             _rows.Add(new HostsDisplayRow(
                 entry.LineNumber,
                 $"L{entry.LineNumber}",
                 entry.IpAddress,
                 entry.Hostname,
                 statusText,
+                tone,
                 entry.InlineComment ?? "—",
                 hasAnomaly,
                 entry.IsCommentedOut));
@@ -185,6 +193,7 @@ public partial class HostsInspectorView : UserControl
                     malformed.IpAddress ?? "—",
                     malformed.Detail,
                     AnomalyKindLabel(HostsAnomalyKind.MalformedLine),
+                    "Warning",
                     "—",
                     true,
                     false));

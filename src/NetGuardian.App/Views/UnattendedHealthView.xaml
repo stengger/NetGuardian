@@ -5,105 +5,177 @@
              Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
              Focusable="False" UseLayoutRounding="True"
              FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}">
-    <Border Style="{DynamicResource SectionBorderStyle}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Themes/Common.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="HealthPillBorder" TargetType="Border">
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="8,2" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tone}" Value="Healthy">
+                        <Setter Property="Background" Value="{DynamicResource WifiConnectedBadgeBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="HealthPillText" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tone}" Value="Healthy">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusHealthyBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                        <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
 
-            <Grid Margin="{DynamicResource SpacingBlockGap}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}">
-                    <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
-                </WrapPanel>
-            </Grid>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-            <Expander x:Name="RemoteAppsExpander" Grid.Row="1" IsExpanded="False" Margin="{DynamicResource SpacingBlockGap}">
-                <StackPanel Margin="0,8,0,0">
-                    <TextBlock x:Name="RemoteAppsHintText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="{DynamicResource SpacingBlockGap}" />
-                    <WrapPanel x:Name="RemotePresetsPanel" Margin="{DynamicResource SpacingBlockGap}" />
-                    <Grid Margin="{DynamicResource SpacingValidationGap}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ui:TextBox x:Name="CustomAppNameTextBox" Margin="{DynamicResource SpacingInlineGap}" />
-                        <ui:TextBox x:Name="CustomAppServiceTextBox" Grid.Column="1" Margin="{DynamicResource SpacingInlineGap}" />
-                        <ui:TextBox x:Name="CustomAppProcessTextBox" Grid.Column="2" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="AddCustomAppButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="AddCustomApp_Click" />
-                    </Grid>
-                    <ItemsControl x:Name="CustomAppsChips" Margin="{DynamicResource SpacingValidationGap}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="{DynamicResource StrokeControlThickness}" CornerRadius="{DynamicResource CornerControl}" Padding="8,3" Margin="0,0,6,6">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" />
-                                        <Button Content="×" Tag="{Binding Id}" Click="RemoveCustomApp_Click" Margin="6,0,0,0" Padding="4,0" MinHeight="20" MinWidth="20" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Expander>
+        <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="{DynamicResource SpacingBlockGap}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}" VerticalAlignment="Center">
+                        <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
+                    </WrapPanel>
+                </Grid>
 
-            <ProgressBar x:Name="ActivityBar" Grid.Row="2" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
+                <Expander x:Name="RemoteAppsExpander" Style="{DynamicResource ContentExpanderStyle}" IsExpanded="False" Margin="{DynamicResource SpacingBlockStart}">
+                    <StackPanel Margin="{DynamicResource SpacingOptionGap}">
+                        <TextBlock x:Name="RemoteAppsHintText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="{DynamicResource SpacingBlockGap}" />
+                        <WrapPanel x:Name="RemotePresetsPanel" Margin="{DynamicResource SpacingBlockGap}" />
+                        <Grid Margin="{DynamicResource SpacingValidationGap}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox x:Name="CustomAppNameTextBox" Margin="{DynamicResource SpacingInlineGap}" />
+                            <ui:TextBox x:Name="CustomAppServiceTextBox" Grid.Column="1" Margin="{DynamicResource SpacingInlineGap}" />
+                            <ui:TextBox x:Name="CustomAppProcessTextBox" Grid.Column="2" Margin="{DynamicResource SpacingInlineGap}" />
+                            <Button x:Name="AddCustomAppButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="AddCustomApp_Click" />
+                        </Grid>
+                        <ItemsControl x:Name="CustomAppsChips" Margin="{DynamicResource SpacingValidationGap}" Visibility="Collapsed">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="{DynamicResource StrokeControlThickness}" CornerRadius="{DynamicResource CornerControl}" Padding="8,2" Margin="0,0,6,4">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" />
+                                            <Button Content="×" Tag="{Binding Id}" Click="RemoveCustomApp_Click" Margin="6,0,0,0" Padding="4,0" MinHeight="20" MinWidth="20" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
+        </Border>
 
-            <Border x:Name="SummaryStrip" Grid.Row="3" Visibility="Collapsed"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    CornerRadius="{DynamicResource CornerCard}"
-                    Padding="{DynamicResource SpacingCompactCardPadding}"
-                    Margin="{DynamicResource SpacingBlockGap}">
-                <WrapPanel>
-                    <TextBlock x:Name="SummaryHealthyText" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}" Margin="0,0,16,0" />
-                    <TextBlock x:Name="SummaryWarningText" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,0,16,0" />
-                    <TextBlock x:Name="SummaryErrorText" FontWeight="SemiBold" Foreground="{DynamicResource StatusDangerBrush}" Margin="0,0,16,0" />
-                    <TextBlock x:Name="SummaryUnknownText" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,16,0" />
-                    <TextBlock x:Name="IdentityContextText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                </WrapPanel>
-            </Border>
+        <ProgressBar x:Name="ActivityBar" Grid.Row="1" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
 
-            <Grid Grid.Row="4">
-                <DataGrid x:Name="ResultsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
-                          RowStyle="{DynamicResource GridRowStyle}" ColumnHeaderStyle="{DynamicResource GridHeaderStyle}"
-                          ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn x:Name="SeverityColumn" Binding="{Binding SeverityText}" Width="80" MinWidth="72" ElementStyle="{DynamicResource GridCenteredTextStyle}" HeaderStyle="{DynamicResource GridCenteredHeaderStyle}" />
-                        <DataGridTextColumn x:Name="TitleColumn" Binding="{Binding TitleText}" Width="1.2*" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="ScopeColumn" Binding="{Binding ScopeText}" Width="116" MinWidth="104" ElementStyle="{DynamicResource GridCenteredTextStyle}" HeaderStyle="{DynamicResource GridCenteredHeaderStyle}" />
-                        <DataGridTextColumn x:Name="SummaryColumn" Binding="{Binding Summary}" Width="1.8*" MinWidth="160" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="RecommendationColumn" Binding="{Binding Recommendation}" Width="1.8*" MinWidth="160" ElementStyle="{DynamicResource GridTextStyle}" />
-                        <DataGridTextColumn x:Name="DetailColumn" Binding="{Binding Detail}" Width="1.4*" MinWidth="130" ElementStyle="{DynamicResource GridTextStyle}" />
-                    </DataGrid.Columns>
-                </DataGrid>
-                <Border x:Name="EmptyState" Style="{DynamicResource EmptyStateStyle}" Visibility="Visible">
+        <StackPanel x:Name="SummaryStrip" Grid.Row="2" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}">
+            <UniformGrid Columns="4">
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
                     <StackPanel>
-                        <ui:SymbolIcon Symbol="Shield24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
-                        <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                        <TextBlock x:Name="SummaryHealthyLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="SummaryHealthyCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}" />
                     </StackPanel>
                 </Border>
-            </Grid>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock x:Name="SummaryWarningLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="SummaryWarningCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock x:Name="SummaryErrorLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="SummaryErrorCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusDangerBrush}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8">
+                    <StackPanel>
+                        <TextBlock x:Name="SummaryUnknownLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="SummaryUnknownCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+            <TextBlock x:Name="IdentityContextText" Margin="2,6,0,0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+        </StackPanel>
 
-            <TextBlock x:Name="FooterFeedbackText" Grid.Row="5" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <Grid Grid.Row="3">
+            <ScrollViewer x:Name="ResultsScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Padding="0,0,4,0">
+                <ItemsControl x:Name="ResultsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel LastChildFill="True">
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4" Padding="8,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding ScopeText}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Style="{StaticResource HealthPillBorder}" Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding SeverityText}" Style="{StaticResource HealthPillText}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding TitleText}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Summary}" Margin="0,6,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding RecommendationLine}" Margin="0,4,0,0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Detail}" Margin="0,4,0,0" FontSize="11.5" FontFamily="Cascadia Mono, Consolas, Courier New" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Opacity="0.85" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <Border x:Name="EmptyState" Style="{StaticResource EmptyStateStyle}" Visibility="Visible">
+                <StackPanel>
+                    <ui:SymbolIcon Symbol="Shield24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                    <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                </StackPanel>
+            </Border>
         </Grid>
-    </Border>
+
+        <TextBlock x:Name="FooterFeedbackText" Grid.Row="4" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
 </UserControl>

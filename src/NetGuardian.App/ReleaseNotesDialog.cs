@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using NetGuardian.App.Presentation;
+using NetGuardian.App.Views;
 using NetGuardian.Core.Localization;
 using Button = Wpf.Ui.Controls.Button;
 
@@ -14,17 +15,26 @@ internal sealed class ReleaseNotesDialog : FluentDialogWindow
     {
         Language = XmlLanguage.GetLanguage(localizer.Language);
         Title = string.Format(localizer.T("UpdateReleaseNotesTitle"), version);
-        var text = new TextBox
+        Width = 600;
+        MinWidth = 480;
+        MaxWidth = 660;
+
+        var viewer = new ReleaseNotesView
         {
-            Text = string.IsNullOrWhiteSpace(notes) ? localizer.T("UpdateReleaseNotesFallback") : notes,
-            TextWrapping = TextWrapping.Wrap,
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            MaxHeight = 400,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            Markdown = string.IsNullOrWhiteSpace(notes) ? localizer.T("UpdateReleaseNotesFallback") : notes,
+            IsInlineMode = false,
+            MaxHeight = 420
         };
-        text.SetResourceReference(StyleProperty, "DialogTextBoxStyle");
-        Body.Content = text;
+        var container = new Border
+        {
+            Child = viewer,
+            Padding = new Thickness(12, 10, 8, 10)
+        };
+        container.SetResourceReference(Border.BackgroundProperty, "SurfaceCardBrush");
+        container.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+        container.SetResourceReference(Border.BorderThicknessProperty, "StrokeControlThickness");
+        container.SetResourceReference(Border.CornerRadiusProperty, "CornerCard");
+        Body.Content = container;
 
         var close = new Button { Content = localizer.T("UpdateReleaseNotesDismiss"), IsDefault = true, IsCancel = true };
         close.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
