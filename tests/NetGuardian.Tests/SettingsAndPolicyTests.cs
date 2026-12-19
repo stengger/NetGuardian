@@ -64,6 +64,32 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("Office", profiles[1].GetProperty("ssid").GetString());
     }
 
+    [Fact]
+    public void Save_保护Webhook并可恢复旧明文配置()
+    {
+        const string secret = "https://example.invalid/hook?token=PRIVATE_WEBHOOK_SECRET";
+        var store = new SettingsStore(_path);
+        store.Save(new AppSettings { Notifications = new() { Enabled = true, WebhookUrl = secret } });
+
+        var json = File.ReadAllText(_path);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.DoesNotContain(secret, json, StringComparison.Ordinal);
+            Assert.Contains("dpapi:v1:", json, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(secret, json, StringComparison.Ordinal);
+        }
+        Assert.Equal(secret, store.Load().Notifications.WebhookUrl);
+
+        File.WriteAllText(_path, "{\"notifications\":{\"enabled\":true,\"webhookUrl\":\"" + secret + "\"}}");
+        Assert.Equal(secret, store.Load().Notifications.WebhookUrl);
+        store.Save(store.Load());
+        json = File.ReadAllText(_path);
+        if (OperatingSystem.IsWindows()) Assert.DoesNotContain(secret, json, StringComparison.Ordinal);
+    }
+
     public void Dispose()
     {
         foreach (var item in new[] { _path, _path + ".bak", _path + ".tmp" })

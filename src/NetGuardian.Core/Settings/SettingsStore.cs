@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Settings;
@@ -50,7 +51,7 @@ public sealed class SettingsStore
                 if (unavailable is null && TryRead(BackupPath, out var latest, out _))
                 {
                     backup = latest;
-                    AtomicStateFile.Write(Path, JsonSerializer.Serialize(backup, JsonOptions));
+                    AtomicStateFile.Write(Path, SerializeForStorage(backup));
                 }
             }
             catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
@@ -67,7 +68,7 @@ public sealed class SettingsStore
         lock (_syncRoot)
         {
             Normalize(settings);
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            var json = SerializeForStorage(settings);
             try
             {
                 using var lease = AtomicStateFile.Acquire(Path);
@@ -126,7 +127,7 @@ public sealed class SettingsStore
         unavailable = null;
         try
         {
-            var loaded = JsonSerializer.Deserialize<AppSettings>(AtomicStateFile.Read(path), JsonOptions);
+            var loaded = DeserializeFromStorage(AtomicStateFile.Read(path));
             if (loaded?.Policy is null || loaded.Profiles is null || loaded.Profiles.Any(profile => profile is null)) return false;
             Normalize(loaded);
             settings = loaded;
@@ -146,5 +147,30 @@ public sealed class SettingsStore
     private static string GetDefaultPath()
     {
         return System.IO.Path.Combine(GuardianPaths.DefaultDirectory, "settings.json");
+    }
+
+    private static string SerializeForStorage(AppSettings settings)
+    {
+        var node = JsonNode.Parse(JsonSerializer.Serialize(settings, JsonOptions))?.AsObject()
+            ?? throw new JsonException("无法序列化应用配置。");
+        if (node["notifications"] is JsonObject notifications)
+        {
+            notifications["webhookUrl"] = DpapiSecretProtection.Protect(settings.Notifications?.WebhookUrl ?? string.Empty);
+        }
+
+        return node.ToJsonString(JsonOptions);
+    }
+
+    private static AppSettings? DeserializeFromStorage(string json)
+    {
+        var node = JsonNode.Parse(json)?.AsObject();
+        if (node is null) return null;
+        if (node["notifications"] is JsonObject notifications
+            && notifications["webhookUrl"]?.GetValue<string>() is { } storedWebhook)
+        {
+            notifications["webhookUrl"] = DpapiSecretProtection.Unprotect(storedWebhook);
+        }
+
+        return node.Deserialize<AppSettings>(JsonOptions);
     }
 }
