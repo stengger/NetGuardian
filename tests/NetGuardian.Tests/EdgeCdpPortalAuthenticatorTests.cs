@@ -13,19 +13,7 @@ using Xunit;
 
 namespace NetGuardian.Tests;
 
-[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
-public sealed class EdgeFetchIntegrationFactAttribute : FactAttribute
-{
-    public EdgeFetchIntegrationFactAttribute()
-    {
-        var edgePath = EdgeCdpPortalAuthenticator.FindEdgeExecutable();
-        var version = edgePath is null ? null : FileVersionInfo.GetVersionInfo(edgePath).FileVersion;
-        if (version?.StartsWith("159.", StringComparison.Ordinal) == true)
-            Skip = $"当前 Edge {version} 在 Windows 私有 CDP 管道上会在 Fetch 请求处理后关闭进程，等待兼容版本后重试。";
-    }
-}
-
-public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncDisposable
+public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
 {
     private const string FakeOrigin = "https://portal-prototype.invalid";
     private const string TestUser = "fixture-student";
@@ -45,8 +33,8 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncDisposable
         _server.Handler = HandleRequestAsync;
     }
 
-    private EdgeCdpPortalAuthenticator CreateAuthenticator() => new(
-        EdgeCdpPortalAuthenticator.FindEdgeExecutable(),
+    private EdgeCdpPortalAuthenticator CreateAuthenticator(string? edgePath = null) => new(
+        edgePath ?? EdgeCdpPortalAuthenticator.FindEdgeExecutable(),
         _tempRoot,
         (_, _, cookies) => new HttpClient(new SocketsHttpHandler
         {
@@ -84,10 +72,67 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncDisposable
             FixedSelectValues = includeSelect ? [new PortalFieldSelection { Selector = "select", Value = "campus" }] : []
         };
 
-    [EdgeFetchIntegrationFact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 浏览器无法启动或握手前退出时认证和探测均明确失败且不提交(bool failsToStart)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // timeout.exe 不接受浏览器参数，会立即退出并关闭继承的管道，无需让真实浏览器崩溃。
+        var stub = Path.Combine(Environment.SystemDirectory, "timeout.exe");
+        if (failsToStart)
+        {
+            stub = Path.Combine(_tempRoot, "invalid.exe");
+            File.WriteAllBytes(stub, []);
+        }
+        Assert.True(File.Exists(stub));
+        var authenticator = CreateAuthenticator(stub);
+        var entry = new Uri($"{FakeOrigin}/portal?s=private-session");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var result = await authenticator.AuthenticateAsync(
+            new PortalAuthRequest("CampusNet", CreateConfig(), entry, IPAddress.Loopback, 1),
+            new PortalCredential(TestUser, TestPassword), cts.Token);
+        Assert.Equal(PortalAuthOutcome.BrowserUnavailable, result.Outcome);
+        Assert.False(result.ShouldPause);
+        Assert.Contains("Edge", result.Detail);
+        Assert.DoesNotContain("private-session", result.Detail);
+        Assert.DoesNotContain(TestPassword, result.Detail);
+
+        var inspection = await authenticator.InspectEntryAsync(entry, IPAddress.Loopback, 1, false, cts.Token);
+        Assert.False(inspection.Success);
+        Assert.Contains("Edge", inspection.Detail);
+        Assert.DoesNotContain("private-session", inspection.Detail);
+        Assert.False(cts.IsCancellationRequested);
+        Assert.Empty(_submissions);
+        Assert.Empty(Directory.GetDirectories(_tempRoot));
+    }
+
+    [Fact]
+    public async Task 真实Edge退出后后续调用立即报告私有管道关闭()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var path = EdgeCdpPortalAuthenticator.FindEdgeExecutable();
+        Assert.NotNull(path);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using (var edge = EdgePipeProcess.Start(path, Path.Combine(_tempRoot, "closed")))
+        {
+            using var process = Process.GetProcessById(edge.ProcessId);
+            await edge.CallAsync("Browser.getVersion", cancellationToken: cts.Token);
+            await edge.CallAsync("Browser.close", cancellationToken: cts.Token);
+            await process.WaitForExitAsync(cts.Token);
+            var afterExit = edge.CallAsync("Browser.getVersion", cancellationToken: cts.Token);
+            await Assert.ThrowsAsync<EndOfStreamException>(() => afterExit);
+        }
+        Assert.Empty(Directory.GetDirectories(_tempRoot));
+    }
+
+    [Fact]
     public async Task 真实Edge无头私有管道覆盖全套门户认证场景()
     {
-        if (EdgeCdpPortalAuthenticator.FindEdgeExecutable() is null) return;
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.NotNull(EdgeCdpPortalAuthenticator.FindEdgeExecutable());
 
         var authenticator = CreateAuthenticator();
         var cred = new PortalCredential(TestUser, TestPassword);
@@ -361,13 +406,13 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncDisposable
         return (404, "text/plain", "not found", null);
     }
 
-    public async ValueTask DisposeAsync()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
         if (Directory.Exists(_tempRoot))
-        {
-            try { Directory.Delete(_tempRoot, recursive: true); } catch { }
-        }
+            Directory.Delete(_tempRoot, recursive: true);
     }
 
     private sealed class LoopbackPortalServer : IAsyncDisposable

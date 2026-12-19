@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 namespace NetGuardian.Core.Portal;
 
 /// <summary>
-/// 通过 Win32 继承匿名管道（FD 3/4）与无头 Edge 建立不暴露本机调试端口的私有 CDP 通道，
+/// 通过 Win32 继承匿名管道句柄与无头 Edge 建立不暴露本机调试端口的私有 CDP 通道，
 /// 并借助 Job Object 确保任意异常或取消时整棵浏览器进程树及临时配置目录被彻底清理。
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -23,6 +23,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint JobObjectExtendedLimitInformation = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const string PipeClosed = "Edge 私有管道已关闭，请检查当前环境能否运行 Edge 及其子进程。";
 
     private readonly string _profileDirectory;
     private readonly IntPtr _jobHandle;
@@ -34,6 +35,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _pending = new();
     private readonly CancellationTokenSource _readerCts = new();
     private readonly Task _readLoop;
+    private string? _closedReason;
     private long _nextId;
     private int _disposed;
 
@@ -65,6 +67,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Edge 私有管道仅支持 Windows。");
 
+        var createdProfile = !Directory.Exists(profileDirectory);
         Directory.CreateDirectory(profileDirectory);
 
         SafeFileHandle? parentWrite = null;
@@ -167,7 +170,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
 
             return new EdgePipeProcess(profileDirectory, jobHandle, processHandle, processInfo.dwProcessId, writer, reader);
         }
-        catch
+        catch (Exception ex)
         {
             if (processHandle != IntPtr.Zero)
             {
@@ -175,6 +178,9 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
                 NativeMethods.CloseHandle(processHandle);
             }
             if (jobHandle != IntPtr.Zero) NativeMethods.CloseHandle(jobHandle);
+            if (createdProfile) CleanupProfileDirectory(profileDirectory);
+            if (ex is Win32Exception native)
+                throw new Win32Exception(native.NativeErrorCode, $"无法启动 Edge 私有会话（Windows 错误 {native.NativeErrorCode}）：{native.Message}");
             throw;
         }
         finally
@@ -224,8 +230,18 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             await _writeLock.WaitAsync(cancellationToken);
             try
             {
-                await _pipeWriter.WriteAsync(frame, cancellationToken);
-                await _pipeWriter.FlushAsync(cancellationToken);
+                // 先注册等待者，再检查终止状态，覆盖读循环已退出或正好在排队期间退出的情况。
+                if (Volatile.Read(ref _closedReason) is { } reason)
+                    tcs.TrySetException(new EndOfStreamException(reason));
+                else
+                {
+                    await _pipeWriter.WriteAsync(frame, cancellationToken);
+                    await _pipeWriter.FlushAsync(cancellationToken);
+                }
+            }
+            catch (IOException ex)
+            {
+                CloseChannel(PipeClosed, ex);
             }
             finally
             {
@@ -234,10 +250,9 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
 
             return await tcs.Task.WaitAsync(cancellationToken);
         }
-        catch
+        finally
         {
             _pending.TryRemove(id, out _);
-            throw;
         }
     }
 
@@ -270,15 +285,16 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         catch (Exception) when (_readerCts.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            FailAllPending(ex);
+            CloseChannel(ex is IOException ? PipeClosed : "读取 Edge 私有管道失败。", ex);
             return;
         }
 
-        FailAllPending(new EndOfStreamException("Edge CDP 管道已关闭。"));
+        CloseChannel(PipeClosed);
     }
 
     private void HandleIncomingMessage(byte[] frame)
     {
+        if (Volatile.Read(ref _closedReason) is not null) return;
         JsonObject? node;
         try
         {
@@ -308,17 +324,38 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             return;
         }
 
-        if (node.TryGetPropertyValue("method", out var methodNode)
-            && methodNode?.GetValue<string>() is { } methodName
-            && NotificationReceived is { } handler)
+        if (node["method"]?.GetValue<string>() is not { } methodName) return;
+        // 每个隔离进程只附加一个门户页面。渲染进程崩溃后不得继续填表或重发请求。
+        if (methodName == "Inspector.targetCrashed")
+        {
+            CloseChannel("Edge 页面进程异常退出，请检查当前环境能否运行 Edge 子进程。");
+            return;
+        }
+        if (NotificationReceived is { } handler)
         {
             var paramObj = node["params"] as JsonObject ?? new JsonObject();
             _ = Task.Run(async () =>
             {
-                try { await handler(methodName, paramObj); }
+                try
+                {
+                    if (Volatile.Read(ref _closedReason) is null)
+                        await handler(methodName, paramObj);
+                }
                 catch { }
             });
         }
+    }
+
+    public void ThrowIfClosed()
+    {
+        if (Volatile.Read(ref _closedReason) is { } reason)
+            throw new EndOfStreamException(reason);
+    }
+
+    private void CloseChannel(string reason, Exception? cause = null)
+    {
+        if (Interlocked.CompareExchange(ref _closedReason, reason, null) is null)
+            FailAllPending(new EndOfStreamException(reason, cause));
     }
 
     private void FailAllPending(Exception ex)

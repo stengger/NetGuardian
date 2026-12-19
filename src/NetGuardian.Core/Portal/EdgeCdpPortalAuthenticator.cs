@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -168,6 +169,7 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
             while (DateTimeOffset.UtcNow < deadline)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                edge.ThrowIfClosed();
                 if (forwarder.PayloadTransformed)
                     return new PortalAuthResult(PortalAuthOutcome.PayloadTransformed, forwarder.FailureDetail ?? "凭据在页面中被变换，已停止提交。", sanitizedEntry);
                 if (forwarder.SubmitTargetBlocked)
@@ -210,6 +212,10 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
         catch (TimeoutException ex)
         {
             return new PortalAuthResult(PortalAuthOutcome.TimedOut, ex.Message, sanitizedEntry);
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or Win32Exception)
+        {
+            return new PortalAuthResult(PortalAuthOutcome.BrowserUnavailable, ex.Message, sanitizedEntry);
         }
         catch (Exception ex)
         {
@@ -296,6 +302,10 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
         catch (OperationCanceledException)
         {
             return new PortalInspectionResult(false, "门户检测已取消。", origin, loginPath, null, null, isHttps, [], [], [], []);
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or Win32Exception)
+        {
+            return new PortalInspectionResult(false, ex.Message, origin, loginPath, null, null, isHttps, [], [], [], []);
         }
         catch (Exception ex)
         {

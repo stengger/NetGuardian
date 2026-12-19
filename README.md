@@ -1,6 +1,6 @@
 # NetGuardian
 
-最新版本为 1.8.7，修复无人值守 Wi-Fi 切换预算竞态、Windows 更新锁重试、Edge 私有 CDP 管道兼容性以及任务计划程序和日志测试环境问题。详见 [更新说明](docs/2026-12-19-release-1.8.7.md)。
+最新版本为 1.8.8，已在 Edge 159 上验证网页认证和控件探测。浏览器启动失败、页面进程崩溃或私有管道中断时，会结束本次认证并提示原因。详见 [更新说明](docs/2026-12-19-release-1.8.8.md)。
 
 面向远程 Windows 实验室电脑的 Wi-Fi 监控与恢复工具。包含 WPF 管理界面和无界面后台守护。Setup 安装版内置 .NET 8 运行时；默认 ZIP 发布版需要另装 .NET 8 桌面运行时，开发、构建才需要 SDK。
 
@@ -90,6 +90,8 @@ $env:NETGUARDIAN_DOTNET = '你的 dotnet.exe 完整路径'
 .\tests\Test-GuardianScripts.ps1
 .\scripts\publish.ps1
 ```
+
+Windows 上的门户集成测试需要安装 Edge，并在允许浏览器启动子进程的用户会话中运行。测试使用临时浏览器配置和本机模拟门户，无需真实账号。受限执行环境可能阻止 Edge 子进程运行，请在正常用户会话中复核，保留浏览器沙箱和私有管道。
 
 显式 SDK 路径用户也可用 `& $env:NETGUARDIAN_DOTNET test ...`。发布脚本先还原、测试，再输出：
 
