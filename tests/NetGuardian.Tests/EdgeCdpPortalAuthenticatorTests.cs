@@ -1,11 +1,18 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using Microsoft.Win32.SafeHandles;
 using NetGuardian.Core.Connectivity;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Portal;
@@ -135,6 +142,147 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
         }
 
         Assert.False(Directory.Exists(profile));
+    }
+
+    [Fact]
+    public async Task 真实Edge仅继承本次管道且系统宿主使用低权限浏览器()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = EdgeCdpPortalAuthenticator.FindEdgeExecutable();
+        Assert.NotNull(path);
+        using var host = WindowsIdentity.GetCurrent();
+        var marker = Path.Combine(_tempRoot, "宿主独占.tmp");
+        using var unrelated = File.Open(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Inheritable);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var profile = Path.Combine(_tempRoot, "隔离 会话");
+        await using var edge = EdgePipeProcess.Start(path, profile);
+        if (host.IsSystem) AssertServiceAccess(new DirectoryInfo(profile).GetAccessControl());
+        using var process = Process.GetProcessById(edge.ProcessId);
+        await edge.CallAsync("Browser.getVersion", cancellationToken: cts.Token);
+
+        using var current = Process.GetCurrentProcess();
+        Assert.Equal(current.SessionId, process.SessionId);
+        Assert.True(OpenProcessToken(process.SafeHandle, TokenAccessLevels.Query, out var token));
+        using (token)
+        using (var browser = new WindowsIdentity(token.DangerousGetHandle()))
+        {
+            var expected = host.IsSystem ? new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null) : host.User;
+            Assert.Equal(expected, browser.User);
+        }
+
+        // 浏览器仍在运行时，宿主关闭自己的副本后，文件应可立即独占打开。
+        unrelated.Dispose();
+        using var exclusive = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await edge.CallAsync("Browser.getVersion", cancellationToken: cts.Token);
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(SafeProcessHandle process, TokenAccessLevels access, out SafeAccessTokenHandle token);
+
+    [Fact]
+    public void 服务浏览器只获得临时目录内的读写权限()
+    {
+        if (OperatingSystem.IsWindows()) AssertServiceAccess(EdgeBrowserLauncher.ServiceProfileSecurity());
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AssertServiceAccess(DirectorySecurity acl)
+    {
+        Assert.True(acl.AreAccessRulesProtected);
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+        Assert.All(rules, rule => Assert.Equal(AccessControlType.Allow, rule.AccessControlType));
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var service = new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null);
+        Assert.Equal(3, rules.Length);
+        var owner = Assert.Single(rules, rule => system.Equals(rule.IdentityReference));
+        Assert.Equal(FileSystemRights.FullControl, owner.FileSystemRights);
+        var grants = rules.Where(rule => service.Equals(rule.IdentityReference)).ToArray();
+        Assert.Equal(2, grants.Length);
+        var root = Assert.Single(grants, rule => rule.PropagationFlags == PropagationFlags.None);
+        Assert.Equal(InheritanceFlags.None, root.InheritanceFlags);
+        const FileSystemRights forbidden = FileSystemRights.Delete | FileSystemRights.ChangePermissions |
+            FileSystemRights.TakeOwnership | FileSystemRights.DeleteSubdirectoriesAndFiles;
+        Assert.Equal(0, (int)(root.FileSystemRights & forbidden));
+        var children = Assert.Single(grants, rule => rule.PropagationFlags == PropagationFlags.InheritOnly);
+        Assert.Equal(InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, children.InheritanceFlags);
+        Assert.Equal(FileSystemRights.Modify | FileSystemRights.Synchronize, children.FileSystemRights);
+    }
+
+    [Fact]
+    public void 不复用也不删除已存在的浏览器配置目录()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var existing = Directory.CreateDirectory(Path.Combine(_tempRoot, "已有目录")).FullName;
+        var marker = Path.Combine(existing, "existing.txt");
+        File.WriteAllText(marker, "原有内容");
+        var stub = Path.Combine(Environment.SystemDirectory, "timeout.exe");
+        try
+        {
+            using var unexpected = EdgePipeProcess.Start(stub, existing);
+            Assert.Fail("浏览器不应接管已有配置目录。");
+        }
+        catch (Win32Exception error)
+        {
+            Assert.Equal(183, error.NativeErrorCode);
+        }
+        Assert.Equal("原有内容", File.ReadAllText(marker));
+    }
+
+    [Fact]
+    public async Task 临时配置不可写时报告浏览器不可用且不泄露路径或暂停认证()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var blocked = Path.Combine(_tempRoot, "private-marker");
+        File.WriteAllText(blocked, "占用");
+        var authenticator = new EdgeCdpPortalAuthenticator(tempRoot: blocked);
+        var entry = new Uri($"{FakeOrigin}/portal");
+        var request = new PortalAuthRequest("CampusNet", CreateConfig(), entry, IPAddress.Loopback, 1);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var result = await authenticator.AuthenticateAsync(request, new PortalCredential(TestUser, TestPassword), deadline.Token);
+        var inspection = await authenticator.InspectEntryAsync(entry, IPAddress.Loopback, 1, false, deadline.Token);
+        Assert.Equal(PortalAuthOutcome.BrowserUnavailable, result.Outcome);
+        Assert.False(result.ShouldPause);
+        Assert.False(inspection.Success);
+        Assert.DoesNotContain("private-marker", result.Detail);
+        Assert.DoesNotContain("private-marker", inspection.Detail);
+        Assert.Equal("占用", File.ReadAllText(blocked));
+    }
+
+    [Fact]
+    public async Task 真实Edge使用机器级凭据和实际回环接口完成认证后重新探测()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = deadline.Token;
+        var origin = $"http://127.0.0.1:{_server.Port}";
+        var endpoint = new Uri(origin + "/probe");
+        var index = NetworkInterface.LoopbackInterfaceIndex;
+        using var client = WifiSocketConnector.CreateHttpClient(IPAddress.Loopback, index);
+        _scenario = "首次认证";
+        _server.Handler = async (method, path, kind, body) =>
+        {
+            var response = await HandleRequestAsync(method, path, kind, body);
+            response.Location = response.Location?.Replace(FakeOrigin, origin, StringComparison.Ordinal);
+            return response;
+        };
+        var config = CreateConfig();
+        config.AllowedOrigin = origin;
+        config.AllowInsecureHttp = true;
+        var store = new DpapiPortalCredentialStore(_tempRoot, useMachineScope: true);
+        store.Save(config.CredentialId!, new PortalCredential(TestUser, TestPassword));
+        Assert.True(store.TryLoad(config.CredentialId!, out var credential));
+        var discovery = await PortalProbe.DiscoverAsync(client, token, endpoint);
+        Assert.Equal(PortalEvidence.Redirect, discovery.Evidence);
+
+        var authenticator = new EdgeCdpPortalAuthenticator(tempRoot: _tempRoot);
+        var request = new PortalAuthRequest("CampusNet", config, discovery.EntryUri, IPAddress.Loopback, index);
+        var result = await authenticator.AuthenticateAsync(request, credential, token);
+        Assert.Equal(PortalAuthOutcome.Submitted, result.Outcome);
+        Assert.False(result.ShouldPause);
+        Assert.Single(_submissions);
+        Assert.Equal(0, _forbiddenHits);
+        Assert.Equal("expected", await client.GetStringAsync(endpoint, token));
+        Assert.Empty(Directory.GetDirectories(_tempRoot, "NetGuardian-Portal-*"));
     }
 
     [Fact]

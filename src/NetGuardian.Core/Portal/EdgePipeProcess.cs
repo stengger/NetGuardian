@@ -11,16 +11,12 @@ namespace NetGuardian.Core.Portal;
 
 /// <summary>
 /// 通过 Win32 继承匿名管道句柄与无头 Edge 建立不暴露本机调试端口的私有 CDP 通道，
-/// 并借助 Job Object 确保任意异常或取消时整棵浏览器进程树及临时配置目录被彻底清理。
+/// 通过 Job Object 关闭浏览器进程树，退出后限时清理本次创建的临时配置目录。
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
 {
     private const uint HandleFlagInherit = 0x00000001;
-    private const uint CreateNoWindow = 0x08000000;
-    private const uint CreateSuspended = 0x00000004;
-    private const uint CreateNewProcessGroup = 0x00000200;
-    private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint JobObjectExtendedLimitInformation = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
     private const string PipeClosed = "Edge 私有管道已关闭，请检查当前环境能否运行 Edge 及其子进程。";
@@ -67,56 +63,36 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Edge 私有管道仅支持 Windows。");
 
-        var createdProfile = !Directory.Exists(profileDirectory);
-        Directory.CreateDirectory(profileDirectory);
-
+        var createdProfile = false;
         SafeFileHandle? parentWrite = null;
         SafeFileHandle? childRead = null;
         SafeFileHandle? childWrite = null;
         SafeFileHandle? parentRead = null;
-        var environmentBuffer = IntPtr.Zero;
         var jobHandle = IntPtr.Zero;
         var processHandle = IntPtr.Zero;
         var threadHandle = IntPtr.Zero;
 
         try
         {
-            var sa = new SecurityAttributes
-            {
-                nLength = Marshal.SizeOf<SecurityAttributes>(),
-                bInheritHandle = true,
-                lpSecurityDescriptor = IntPtr.Zero
-            };
+            using var serviceToken = EdgeBrowserLauncher.OpenServiceTokenIfSystem();
+            EdgeBrowserLauncher.CreateProfile(profileDirectory, serviceToken is not null);
+            createdProfile = true;
 
-            if (!NativeMethods.CreatePipe(out childRead, out parentWrite, ref sa, 0)
-                || !NativeMethods.CreatePipe(out parentRead, out childWrite, ref sa, 0))
+            if (!NativeMethods.CreatePipe(out childRead, out parentWrite, IntPtr.Zero, 0)
+                || !NativeMethods.CreatePipe(out parentRead, out childWrite, IntPtr.Zero, 0))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "创建 Edge 控制管道失败。");
             }
 
-            if (!NativeMethods.SetHandleInformation(parentWrite, HandleFlagInherit, 0)
-                || !NativeMethods.SetHandleInformation(parentRead, HandleFlagInherit, 0))
+            if (!NativeMethods.SetHandleInformation(childRead, HandleFlagInherit, HandleFlagInherit)
+                || !NativeMethods.SetHandleInformation(childWrite, HandleFlagInherit, HandleFlagInherit))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "配置管道继承标志失败。");
             }
 
-            var startupInfo = new StartupInfo
-            {
-                cb = Marshal.SizeOf<StartupInfo>()
-            };
-
-            var commandLine = BuildCommandLine(
-                edgePath,
-                profileDirectory,
-                childRead.DangerousGetHandle(),
-                childWrite.DangerousGetHandle());
-            // 宿主的 Windows 应用健康检测兼容层会令 Edge 在初始化 CDP 前正常退出。
-            // 只为隔离浏览器移除此兼容层，保留宿主环境及其余浏览器环境变量。
-            var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .Where(entry => !string.Equals((string)entry.Key, "__COMPAT_LAYER", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(entry => (string)entry.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(entry => $"{entry.Key}={entry.Value}");
-            environmentBuffer = Marshal.StringToHGlobalUni(string.Join('\0', environment) + '\0');
+            var readHandle = childRead.DangerousGetHandle();
+            var writeHandle = childWrite.DangerousGetHandle();
+            var commandLine = BuildCommandLine(edgePath, profileDirectory, readHandle, writeHandle);
 
             jobHandle = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
             if (jobHandle == IntPtr.Zero)
@@ -133,21 +109,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "配置浏览器作业清理规则失败。");
             }
 
-            if (!NativeMethods.CreateProcessW(
-                    edgePath,
-                    commandLine,
-                    IntPtr.Zero,
-                    IntPtr.Zero,
-                    bInheritHandles: true,
-                    CreateNoWindow | CreateSuspended | CreateNewProcessGroup | CreateUnicodeEnvironment,
-                    environmentBuffer,
-                    Path.GetDirectoryName(edgePath),
-                    ref startupInfo,
-                    out var processInfo))
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "启动受限浏览器进程失败。");
-            }
-
+            var processInfo = EdgeBrowserLauncher.CreateSuspended(edgePath, commandLine, readHandle, writeHandle, serviceToken);
             processHandle = processInfo.hProcess;
             threadHandle = processInfo.hThread;
 
@@ -164,11 +126,11 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             childWrite = null;
 
             var writer = new FileStream(parentWrite, FileAccess.Write, 4096, isAsync: false);
-            parentWrite = null;
             var reader = new FileStream(parentRead, FileAccess.Read, 4096, isAsync: false);
+            var edge = new EdgePipeProcess(profileDirectory, jobHandle, processHandle, processInfo.dwProcessId, writer, reader);
+            parentWrite = null;
             parentRead = null;
-
-            return new EdgePipeProcess(profileDirectory, jobHandle, processHandle, processInfo.dwProcessId, writer, reader);
+            return edge;
         }
         catch (Exception ex)
         {
@@ -186,7 +148,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         finally
         {
             if (threadHandle != IntPtr.Zero) NativeMethods.CloseHandle(threadHandle);
-            if (environmentBuffer != IntPtr.Zero) Marshal.FreeHGlobal(environmentBuffer);
             childRead?.Dispose();
             childWrite?.Dispose();
             parentWrite?.Dispose();
@@ -454,47 +415,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SecurityAttributes
-    {
-        public int nLength;
-        public IntPtr lpSecurityDescriptor;
-        [MarshalAs(UnmanagedType.Bool)]
-        public bool bInheritHandle;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
-    {
-        public int cb;
-        public IntPtr lpReserved;
-        public IntPtr lpDesktop;
-        public IntPtr lpTitle;
-        public int dwX;
-        public int dwY;
-        public int dwXSize;
-        public int dwYSize;
-        public int dwXCountChars;
-        public int dwYCountChars;
-        public int dwFillAttribute;
-        public int dwFlags;
-        public short wShowWindow;
-        public ushort cbReserved2;
-        public IntPtr lpReserved2;
-        public IntPtr hStdInput;
-        public IntPtr hStdOutput;
-        public IntPtr hStdError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        public IntPtr hProcess;
-        public IntPtr hThread;
-        public int dwProcessId;
-        public int dwThreadId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct JobObjectBasicLimitInformation
     {
         public long PerProcessUserTimeLimit;
@@ -537,7 +457,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         internal static extern bool CreatePipe(
             out SafeFileHandle hReadPipe,
             out SafeFileHandle hWritePipe,
-            ref SecurityAttributes lpPipeAttributes,
+            IntPtr lpPipeAttributes,
             uint nSize);
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -546,20 +466,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             SafeFileHandle hObject,
             uint dwMask,
             uint dwFlags);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool CreateProcessW(
-            string lpApplicationName,
-            string lpCommandLine,
-            IntPtr lpProcessAttributes,
-            IntPtr lpThreadAttributes,
-            [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,
-            uint dwCreationFlags,
-            IntPtr lpEnvironment,
-            string? lpCurrentDirectory,
-            ref StartupInfo lpStartupInfo,
-            out ProcessInformation lpProcessInformation);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern uint ResumeThread(IntPtr hThread);
