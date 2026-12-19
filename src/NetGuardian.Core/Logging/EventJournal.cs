@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Logging;
 
@@ -200,11 +201,31 @@ public sealed partial class EventJournal
             if (_observesIncidents) record.Schema = 2;
             System.IO.Directory.CreateDirectory(_directory);
             var path = Path.Combine(_directory, $"events-{record.Timestamp:yyyyMM}.jsonl");
-            File.AppendAllText(path, JsonSerializer.Serialize(record, JsonOptions) + Environment.NewLine, Encoding.UTF8);
+            AppendShared(path, JsonSerializer.Serialize(record, JsonOptions) + Environment.NewLine);
             CleanupExpiredMonths(record.Timestamp);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+        }
+    }
+
+    private static void AppendShared(string path, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var appendLock = AtomicStateFile.Acquire(path);
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush();
+                return;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
         }
     }
 

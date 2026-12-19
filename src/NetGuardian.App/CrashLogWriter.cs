@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace NetGuardian.App;
 
@@ -28,7 +29,7 @@ internal sealed class CrashLogWriter
                 var file = new FileInfo(Path.Combine(directory, "crash.log"));
                 if (file.Exists && file.Length + Encoding.UTF8.GetByteCount(text) > MaxBytes)
                     Rotate(directory, file, now);
-                File.AppendAllText(file.FullName, text);
+                AppendShared(file.FullName, text);
                 if (_recent.Count >= 64) _recent.Remove(_recent.MinBy(pair => pair.Value).Key);
                 _recent[key] = now;
             }
@@ -60,5 +61,26 @@ internal sealed class CrashLogWriter
             else File.Move(previous.FullName, Backup(i + 1));
         }
         File.Move(current.FullName, Backup(1));
+    }
+
+    private static void AppendShared(string path, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var appendLock = File.Open(path + ".write.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush();
+                return;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+        }
     }
 }

@@ -46,6 +46,25 @@ public sealed class FileLogSinkTests : IDisposable
         Assert.Equal(90, sink.RetentionDays);
     }
 
+    [Fact]
+    public void MultipleSinks_CanAppendSameDailyFile()
+    {
+        using (var first = new FileLogSink(_dir))
+        using (var second = new FileLogSink(_dir))
+        {
+            Parallel.For(0, 200, index =>
+            {
+                first.Write($"first-{index}");
+                second.Write($"second-{index}");
+            });
+        }
+
+        var file = Path.Combine(_dir, $"app-{DateTimeOffset.Now:yyyyMMdd}.log");
+        var text = File.ReadAllText(file);
+        Assert.Contains("first-199", text);
+        Assert.Contains("second-199", text);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_dir))
@@ -163,6 +182,22 @@ public sealed class EventJournalTests : IDisposable
 
         var summary = Journal().GetSummary();
         Assert.Equal(1, summary.RecoveryAttempts);
+    }
+
+    [Fact]
+    public void MultipleJournals_CanAppendSameMonthlyFile()
+    {
+        var first = Journal();
+        var second = Journal();
+
+        Parallel.For(0, 100, index =>
+        {
+            first.RecordRecoveryStarted(index);
+            second.RecordRecoveryStarted(index);
+        });
+
+        var file = Path.Combine(_dir, $"events-{DateTimeOffset.Now:yyyyMM}.jsonl");
+        Assert.Equal(200, File.ReadAllLines(file).Count(line => !string.IsNullOrWhiteSpace(line)));
     }
 
     public void Dispose()

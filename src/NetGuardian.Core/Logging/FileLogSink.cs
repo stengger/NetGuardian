@@ -1,5 +1,6 @@
 using System.Text;
 using System.Threading.Channels;
+using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Logging;
 
@@ -16,12 +17,14 @@ public interface ILogSink
 public sealed class FileLogSink : ILogSink, IDisposable
 {
     public const int DefaultRetentionDays = 14;
+    public const int QueueCapacity = 4096;
 
     private readonly string _directory;
     private readonly TimeProvider _time;
-    private readonly Channel<string> _queue = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+    private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(QueueCapacity)
     {
-        SingleReader = true
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropOldest
     });
     private readonly Task _writerTask;
     private string? _lastCleanupDate;
@@ -59,11 +62,37 @@ public sealed class FileLogSink : ILogSink, IDisposable
                 }
 
                 var path = Path.Combine(_directory, $"app-{date}.log");
-                await File.AppendAllTextAsync(path, line + Environment.NewLine, Encoding.UTF8);
+                await AppendSharedAsync(path, line + Environment.NewLine);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Logging must never take the app down. Drop the line.
+            }
+        }
+    }
+
+    private static async Task AppendSharedAsync(string path, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var appendLock = AtomicStateFile.Acquire(path);
+                await using var stream = new FileStream(
+                    path,
+                    FileMode.Append,
+                    FileAccess.Write,
+                    FileShare.ReadWrite,
+                    bufferSize: 4096,
+                    options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await stream.WriteAsync(bytes.AsMemory()).ConfigureAwait(false);
+                await stream.FlushAsync().ConfigureAwait(false);
+                return;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1))).ConfigureAwait(false);
             }
         }
     }
