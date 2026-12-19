@@ -43,7 +43,7 @@ internal static class UiTransitionWait
         return condition();
     }
 
-    internal static void Settle(Window window)
+    internal static void Settle(Window window, Func<bool>? completed = null)
     {
         Drain(window);
         var duration = new[] { "ExpansionAnimationDuration", "WifiDetailsTransitionDuration", "FeedbackEnterDuration", "FeedbackExitDuration" }
@@ -61,14 +61,15 @@ internal static class UiTransitionWait
             var snapshot = string.Join(';', DesktopFixture.Descendants(window).OfType<FrameworkElement>().Select(element =>
                 $"{element.ActualWidth:R},{element.ActualHeight:R},{element.Visibility},{element.Opacity:R},{element.RenderTransform.Value}"));
             if (snapshot != previous) { previous = snapshot; stableSince = elapsed.Elapsed; }
-            settled = elapsed.Elapsed >= minimum && elapsed.Elapsed - stableSince >= TimeSpan.FromMilliseconds(100);
+            settled = elapsed.Elapsed >= minimum && elapsed.Elapsed - stableSince >= TimeSpan.FromMilliseconds(100)
+                && (completed?.Invoke() ?? true);
             if (settled || elapsed.Elapsed >= TimeSpan.FromSeconds(3)) frame.Continue = false;
         };
         timer.Start();
         try { Dispatcher.PushFrame(frame); }
         finally { timer.Stop(); }
         Drain(window);
-        Assert.True(settled, "UI 动画与渲染布局未在 3 秒内稳定。");
+        Assert.True(settled, "UI 动画与渲染布局未在 3 秒内稳定并达到预期状态。");
     }
 
     private static void Drain(Window window)
