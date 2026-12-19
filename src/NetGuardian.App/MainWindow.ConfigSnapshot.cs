@@ -56,7 +56,8 @@ public partial class MainWindow
         try
         {
             var label = _localizer.T(isPinned ? "ConfigDiffDefaultBaselineLabel" : "ConfigDiffDefaultHistoryLabel");
-            var snapshot = await _configSnapshotService.CaptureAsync(_settings, label, isPinned, token);
+            var settingsSnapshot = _settings.CreateSnapshot();
+            var snapshot = await _configSnapshotService.CaptureAsync(settingsSnapshot, label, isPinned, token);
             token.ThrowIfCancellationRequested();
             if (_resourcesCleaned || version != _configSnapshotOpVersion) return;
 
@@ -107,7 +108,8 @@ public partial class MainWindow
         ConfigDiffView.SetBusy(true, statusOverride: _localizer.T("Checking"));
         try
         {
-            var current = await _configSnapshotService.CaptureAsync(_settings, _localizer.T("ConfigDiffCurrentLabel"), false, token);
+            var settingsSnapshot = _settings.CreateSnapshot();
+            var current = await _configSnapshotService.CaptureAsync(settingsSnapshot, _localizer.T("ConfigDiffCurrentLabel"), false, token);
             token.ThrowIfCancellationRequested();
             if (_resourcesCleaned || version != _configSnapshotOpVersion) return;
 

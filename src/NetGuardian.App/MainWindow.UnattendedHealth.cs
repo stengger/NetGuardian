@@ -30,8 +30,9 @@ public partial class MainWindow
     private async Task RunUnattendedHealthCheckAsync()
     {
         if (_resourcesCleaned || _unattendedHealthSession.IsBusy) return;
+        var settingsSnapshot = _settings.CreateSnapshot();
         await _unattendedHealthSession.RunAsync(
-            token => _unattendedHealthService.RunAsync(_settings, _localizer, token),
+            token => _unattendedHealthService.RunAsync(settingsSnapshot, _localizer, token),
             RefreshUnattendedHealthUi);
         if (_resourcesCleaned) return;
         if (_unattendedHealthSession.Result is { } report)

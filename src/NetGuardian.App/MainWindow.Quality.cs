@@ -18,6 +18,7 @@ public partial class MainWindow
     private async Task RunQualityCheckAsync()
     {
         if (_qualityCancellation is not null || _resourcesCleaned) return;
+        var policySnapshot = _settings.CreateSnapshot().Policy;
         using var cancellation = new CancellationTokenSource();
         _qualityCancellation = cancellation;
         var runId = _qualitySession.Begin();
@@ -26,7 +27,7 @@ public partial class MainWindow
         {
             var ssid = await _wifi.GetCurrentSsidAsync(cancellation.Token);
             var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(cancellation.Token);
-            var report = await _connectivityTester.RunFullCheckAsync(_settings.Policy, ssid, diagnostics, cancellation.Token);
+            var report = await _connectivityTester.RunFullCheckAsync(policySnapshot, ssid, diagnostics, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             _qualitySession.Complete(runId, report);
             ApplyReport(report, ConnectivityReportOrigin.Manual);

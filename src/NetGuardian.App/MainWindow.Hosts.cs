@@ -25,7 +25,7 @@ public partial class MainWindow
     {
         if (_resourcesCleaned) return;
         var version = Interlocked.Increment(ref _hostsInspectVersion);
-        var settingsSnapshot = _settings;
+        var settingsSnapshot = _settings.CreateSnapshot();
         HostsInspectionReport report;
         try
         {

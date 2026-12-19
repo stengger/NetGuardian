@@ -31,8 +31,9 @@ public partial class MainWindow
     {
         if (_resourcesCleaned || _multiTargetSession.IsBusy) return;
         MultiTargetView.ShowValidationMessage(null);
+        var settingsSnapshot = _settings.CreateSnapshot();
         await _multiTargetSession.RunAsync(
-            token => _multiTargetService.RunAsync(_settings, options, progress: null, token),
+            token => _multiTargetService.RunAsync(settingsSnapshot, options, progress: null, token),
             RefreshMultiTargetUi);
         if (_resourcesCleaned) return;
         DiagnosticLog(

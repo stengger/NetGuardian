@@ -95,12 +95,13 @@ public partial class MainWindow
 
     private async Task<PortalDetectionFeedback> DetectPortalForProfileAsync(string ssid, bool allowInsecureHttp, CancellationToken token)
     {
+        var policySnapshot = _settings.CreateSnapshot().Policy;
         var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(token);
         var connection = await _wifi.GetConnectionInfoAsync(token);
         if (!connection.ReadSucceeded || !connection.Connected || !SsidEquals(connection.Ssid, ssid))
             return new PortalDetectionFeedback(false, string.Format(_localizer.T("ManualWifiFailed"), DisplaySsid(ssid)));
 
-        var report = await _connectivityTester.RunFullCheckAsync(_settings.Policy, ssid, diagnostics, token);
+        var report = await _connectivityTester.RunFullCheckAsync(policySnapshot, ssid, diagnostics, token);
         if (report.Ok || report.PortalEntryUri is null)
             return new PortalDetectionFeedback(false, _localizer.T("PortalDetectNotNeeded"));
 
@@ -117,6 +118,7 @@ public partial class MainWindow
         Uri? knownEntryUri,
         CancellationToken token)
     {
+        var policySnapshot = _settings.CreateSnapshot().Policy;
         PortalTestFeedback? outcome = null;
         await RunExclusiveNetworkActionAsync(async opToken =>
         {
@@ -141,7 +143,7 @@ public partial class MainWindow
                 return false;
             }
 
-            var before = await _connectivityTester.RunFullCheckAsync(_settings.Policy, profile.Ssid, diagnostics, ct);
+            var before = await _connectivityTester.RunFullCheckAsync(policySnapshot, profile.Ssid, diagnostics, ct);
             if (before.Ok)
             {
                 draft.LastAuthenticatedAt = DateTimeOffset.Now;
@@ -169,7 +171,7 @@ public partial class MainWindow
             }
 
             var afterDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(ct);
-            var after = await _connectivityTester.RunFullCheckAsync(_settings.Policy, profile.Ssid, afterDiagnostics, ct);
+            var after = await _connectivityTester.RunFullCheckAsync(policySnapshot, profile.Ssid, afterDiagnostics, ct);
             if (!after.Ok)
             {
                 outcome = new PortalTestFeedback(false, $"{after.State} · {after.Summary}");

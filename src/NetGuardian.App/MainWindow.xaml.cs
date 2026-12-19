@@ -431,7 +431,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 var connecting = string.Format(_localizer.T("ConnectingTo"), profile.Ssid);
                 SetWifiSelectionMessage(connecting);
                 NetworkLog(connecting);
-                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(profile, _settings.Policy, token);
+                var policySnapshot = _settings.CreateSnapshot().Policy;
+                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(profile, policySnapshot, token);
                 if (_resourcesCleaned) return result.Connected;
                 if (result.Report is { } report) ApplyReport(report, ConnectivityReportOrigin.Manual);
                 var key = !result.Connected ? string.IsNullOrWhiteSpace(result.Error) ? "ManualWifiFailed" : "ManualWifiRejected"
@@ -891,6 +892,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         UpdateMonitorStatus();
         try
         {
+            var policySnapshot = _settings.CreateSnapshot().Policy;
             if (_engine.IsMonitoring)
             {
                 await _engine.CheckNowAsync();
@@ -900,7 +902,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 // 手动检测只读，不能绕过后台控制锁自动启用网卡。
                 var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(cancellation.Token);
                 var ssid = await _wifi.GetCurrentSsidAsync(cancellation.Token);
-                var report = await _connectivityTester.RunFullCheckAsync(_settings.Policy, ssid, diagnostics, cancellation.Token);
+                var report = await _connectivityTester.RunFullCheckAsync(policySnapshot, ssid, diagnostics, cancellation.Token);
                 if (!_resourcesCleaned) ApplyReport(report, ConnectivityReportOrigin.Manual);
             }
         }

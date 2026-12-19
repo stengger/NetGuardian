@@ -64,13 +64,14 @@ public partial class MainWindow
     private async Task RunDiagnosticReportAsync()
     {
         if (_resourcesCleaned || _diagnosticSession.IsBusy) return;
+        var policySnapshot = _settings.CreateSnapshot().Policy;
         await _diagnosticSession.RunAsync(async token =>
         {
             var currentSsid = await _wifi.GetCurrentSsidAsync(token);
             var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(token);
             _latestHostsSummary = await Task.Run(() => NetworkEnvironmentInspector.InspectHostsFile(), token);
             _latestProxySnapshot = await Task.Run(() => ProxyAndVpnInspector.Inspect(), token);
-            return await _connectivityTester.RunFullCheckAsync(_settings.Policy, currentSsid, diagnostics, token);
+            return await _connectivityTester.RunFullCheckAsync(policySnapshot, currentSsid, diagnostics, token);
         }, RefreshDiagnosticReportUi);
         if (!_resourcesCleaned) DiagnosticLog(ReportStatusText.Text, _diagnosticSession.Phase == DiagnosticPhase.Failed ? UiLogLevel.Error
             : _diagnosticSession.Result is { Ok: false } ? UiLogLevel.Warning : UiLogLevel.Information);

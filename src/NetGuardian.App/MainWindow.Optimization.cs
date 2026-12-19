@@ -592,6 +592,7 @@ public partial class MainWindow
             ShowOptimizationFeedback("WifiConnectNeedCredential", FeedbackSeverity.Warning);
             return;
         }
+        var policySnapshot = _settings.CreateSnapshot().Policy;
         await RunOptimizationNetworkChangeAsync(async () =>
         {
             if (!await ConfirmActionAsync(_localizer.T("OptimizationSwitchWifi"),
@@ -604,7 +605,7 @@ public partial class MainWindow
                     ShowOptimizationFeedback("WifiConnectNeedCredential", FeedbackSeverity.Warning);
                     return false;
                 }
-                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(profile, _settings.Policy, token);
+                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(profile, policySnapshot, token);
                 if (_resourcesCleaned) return result.Connected;
                 if (result.Report is { } report) ApplyReport(report, ConnectivityReportOrigin.Manual);
                 var key = !result.Connected ? "ManualWifiFailed"

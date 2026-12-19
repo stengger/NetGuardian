@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Notifications;
 
@@ -5,6 +6,8 @@ namespace NetGuardian.Core.Settings;
 
 public sealed class AppSettings
 {
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new();
+
     public int SchemaVersion { get; set; } = 1;
     public string Language { get; set; } = "zh-CN";
     private string _homeViewMode = "standard";
@@ -34,6 +37,14 @@ public sealed class AppSettings
     public List<string> ExcludedWifiSsids { get; set; } = [];
     public List<string> CustomDiagnosticTargets { get; set; } = [];
     public List<WatchedRemoteAppConfig> WatchedRemoteApps { get; set; } = [];
+
+    /// <summary>创建供后台任务使用的独立配置副本，避免与界面编辑共享可变对象。</summary>
+    public AppSettings CreateSnapshot()
+    {
+        var json = JsonSerializer.Serialize(this, SnapshotJsonOptions);
+        return JsonSerializer.Deserialize<AppSettings>(json, SnapshotJsonOptions)
+            ?? throw new JsonException("无法创建应用配置快照。");
+    }
 }
 
 public sealed class WatchedRemoteAppConfig

@@ -423,8 +423,7 @@ public partial class MainWindow
             // 在 UI 线程固定导出参数和完整设置副本，后台不访问对话框或绑定对象。
             var path = dlg.FileName;
             var dataDir = Path.GetDirectoryName(_store.Path);
-            var snapshot = System.Text.Json.JsonSerializer.Deserialize<NetGuardian.Core.Settings.AppSettings>(
-                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(_settings))!;
+            var snapshot = _settings.CreateSnapshot();
             var result = await Task.Run(() => DiagnosticBundleExporter.Export(path, snapshot, dataDir, mode: mode));
             if (_resourcesCleaned || _isExiting) return;
             var msg = string.Format(_localizer.T("DiagnosticBundleExportSuccess"), label, result.FileCount, result.OutputZipPath);
