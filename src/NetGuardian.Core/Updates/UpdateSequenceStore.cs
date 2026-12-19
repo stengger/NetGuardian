@@ -8,35 +8,51 @@ internal sealed record AcceptedRelease(long Sequence, string Identity, Version V
 internal sealed class UpdateSequenceStore(Func<string> prepareDirectory, Action<FileInfo>? validate = null,
     Func<FileInfo, FileStream>? create = null)
 {
+    private const int LockAttempts = 10;
+    private static readonly TimeSpan LockRetryDelay = TimeSpan.FromMilliseconds(50);
+
     private FileStream Create(FileInfo file) => create?.Invoke(file) ?? new(file.FullName, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+
+    private FileStream OpenGate(FileInfo gate)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                gate.Refresh();
+                if (gate.Exists)
+                {
+                    validate?.Invoke(gate);
+                    return new(gate.FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                }
+
+                return Create(gate);
+            }
+            catch (IOException) when (attempt < LockAttempts)
+            {
+                Thread.Sleep(LockRetryDelay);
+            }
+        }
+    }
 
     private T Locked<T>(Func<FileInfo, AcceptedRelease?, T> action)
     {
         var root = prepareDirectory();
         var gate = new FileInfo(Path.Combine(root, "signed-release.lock"));
-        FileStream handle;
-        if (gate.Exists)
+        using var handle = OpenGate(gate);
+        var state = new FileInfo(Path.Combine(root, "signed-release.json"));
+        AcceptedRelease? previous = null;
+        if (state.Exists)
         {
-            validate?.Invoke(gate);
-            handle = new(gate.FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            validate?.Invoke(state);
+            if (state.Length is 0 or > 16384) throw SignedManifest.Security("本机发行序号记录损坏。");
+            using var input = state.OpenRead();
+            try { previous = JsonSerializer.Deserialize<AcceptedRelease>(input); }
+            catch (JsonException) { throw SignedManifest.Security("本机发行序号记录无法识别。"); }
+            if (previous is not { Sequence: > 0, Identity.Length: 64, PackageHash.Length: 64, Length: > 0, Version: not null } || previous.Checked == default)
+                throw SignedManifest.Security("本机发行序号记录无效。");
         }
-        else handle = Create(gate);
-        using (handle)
-        {
-            var state = new FileInfo(Path.Combine(root, "signed-release.json"));
-            AcceptedRelease? previous = null;
-            if (state.Exists)
-            {
-                validate?.Invoke(state);
-                if (state.Length is 0 or > 16384) throw SignedManifest.Security("本机发行序号记录损坏。");
-                using var input = state.OpenRead();
-                try { previous = JsonSerializer.Deserialize<AcceptedRelease>(input); }
-                catch (JsonException) { throw SignedManifest.Security("本机发行序号记录无法识别。"); }
-                if (previous is not { Sequence: > 0, Identity.Length: 64, PackageHash.Length: 64, Length: > 0, Version: not null } || previous.Checked == default)
-                    throw SignedManifest.Security("本机发行序号记录无效。");
-            }
-            return action(state, previous);
-        }
+        return action(state, previous);
     }
 
     internal AcceptedRelease? Read() => Locked((_, previous) => previous);
