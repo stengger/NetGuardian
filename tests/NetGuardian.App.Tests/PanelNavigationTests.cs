@@ -184,17 +184,8 @@ public sealed class PanelNavigationTests
             var navigation = (PanelNavigationView)window.FindName("RootNavigation");
             Assert.True(navigation.SelectPanel("StatusPanel"));
             // 仅向本测试创建的窗口请求 UIA 根，建立 provider 所需的 HWND 连接。
-            var nativeResult = SendMessage(new WindowInteropHelper(window).Handle, 0x003D, IntPtr.Zero, new IntPtr(-25));
-            var rootPeer = UIElementAutomationPeer.CreatePeerForElement(window)!;
-            var tree = new System.Text.StringBuilder($"原生结果：{nativeResult}\n");
-            void Visit(AutomationPeer node, int depth)
-            {
-                tree.AppendLine($"{new string(' ', depth)}{node.GetType().Name} / {node.GetName()}");
-                if (depth > 8) return;
-                foreach (var child in node.GetChildren() ?? []) Visit(child, depth + 1);
-            }
-            Visit(rootPeer, 0);
-            File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("TEMP")!, "navigation-uia-tree.txt"), tree.ToString());
+            _ = SendMessage(new WindowInteropHelper(window).Handle, 0x003D, IntPtr.Zero, new IntPtr(-25));
+            _ = UIElementAutomationPeer.CreatePeerForElement(window);
             var peer = UIElementAutomationPeer.CreatePeerForElement(navigation);
             Assert.NotNull(peer);
             var container = Assert.IsAssignableFrom<ISelectionProvider>(peer.GetPattern(PatternInterface.Selection));

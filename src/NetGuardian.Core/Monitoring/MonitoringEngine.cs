@@ -864,7 +864,11 @@ public sealed partial class MonitoringEngine : IDisposable
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            if (attempt is not null) attempt.Error = _wifi.LastConnectionFailure ?? "超时";
+            if (attempt is not null)
+            {
+                attempt.BudgetExpired = roundDeadline is { } deadlineAt && _time.GetUtcNow() >= deadlineAt;
+                attempt.Error = _wifi.LastConnectionFailure ?? "超时";
+            }
             Observe(IncidentStepKind.ActionResult, ssid, "连接或公网验证超时");
             Raise(EngineEventKind.CheckError, $"网络“{ssid}”在 {timeout.TotalSeconds:g} 秒内未完成连接或公网验证。");
             return false;

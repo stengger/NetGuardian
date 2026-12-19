@@ -70,6 +70,7 @@ public sealed partial class MonitoringEngine
     {
         public string Stage { get; set; } = "连接请求";
         public bool Rejected { get; set; }
+        public bool BudgetExpired { get; set; }
         public bool PortalReported { get; set; }
         public string? Error { get; set; }
         public string Probe { get; set; } = "未执行";
@@ -242,7 +243,7 @@ public sealed partial class MonitoringEngine
                 }
                 failed.Add(ssid);
                 token.ThrowIfCancellationRequested();
-                if (window.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
+                if (attempt.BudgetExpired || window.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
                 {
                     limited = true;
                     reason = "切换预算耗尽";

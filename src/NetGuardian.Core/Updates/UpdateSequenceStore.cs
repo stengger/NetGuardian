@@ -8,7 +8,7 @@ internal sealed record AcceptedRelease(long Sequence, string Identity, Version V
 internal sealed class UpdateSequenceStore(Func<string> prepareDirectory, Action<FileInfo>? validate = null,
     Func<FileInfo, FileStream>? create = null)
 {
-    private const int LockAttempts = 10;
+    private const int LockAttempts = 30;
     private static readonly TimeSpan LockRetryDelay = TimeSpan.FromMilliseconds(50);
 
     private FileStream Create(FileInfo file) => create?.Invoke(file) ?? new(file.FullName, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);

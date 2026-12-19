@@ -23,8 +23,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint JobObjectExtendedLimitInformation = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
-    private const byte CrtFileOpen = 0x01;
-    private const byte CrtFilePipe = 0x08;
 
     private readonly string _profileDirectory;
     private readonly IntPtr _jobHandle;
@@ -60,7 +58,9 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
 
     public int ProcessId => _processId;
 
-    public static EdgePipeProcess Start(string edgePath, string profileDirectory)
+    public static EdgePipeProcess Start(
+        string edgePath,
+        string profileDirectory)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Edge 私有管道仅支持 Windows。");
@@ -71,7 +71,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         SafeFileHandle? childRead = null;
         SafeFileHandle? childWrite = null;
         SafeFileHandle? parentRead = null;
-        var reserved2Buffer = IntPtr.Zero;
         var environmentBuffer = IntPtr.Zero;
         var jobHandle = IntPtr.Zero;
         var processHandle = IntPtr.Zero;
@@ -98,25 +97,16 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "配置管道继承标志失败。");
             }
 
-            // 构造 MSVC CRT 5 槽位继承信息：fd 3 读取父端指令，fd 4 写入回执。
-            const int fdCount = 5;
-            var reservedSize = 4 + fdCount + fdCount * IntPtr.Size;
-            reserved2Buffer = Marshal.AllocHGlobal(reservedSize);
-            for (var i = 0; i < reservedSize; i++) Marshal.WriteByte(reserved2Buffer, i, 0);
-            Marshal.WriteInt32(reserved2Buffer, 0, fdCount);
-            Marshal.WriteByte(reserved2Buffer, 4 + 3, CrtFileOpen | CrtFilePipe);
-            Marshal.WriteByte(reserved2Buffer, 4 + 4, CrtFileOpen | CrtFilePipe);
-            Marshal.WriteIntPtr(reserved2Buffer, 4 + fdCount + 3 * IntPtr.Size, childRead.DangerousGetHandle());
-            Marshal.WriteIntPtr(reserved2Buffer, 4 + fdCount + 4 * IntPtr.Size, childWrite.DangerousGetHandle());
-
             var startupInfo = new StartupInfo
             {
-                cb = Marshal.SizeOf<StartupInfo>(),
-                cbReserved2 = (ushort)reservedSize,
-                lpReserved2 = reserved2Buffer
+                cb = Marshal.SizeOf<StartupInfo>()
             };
 
-            var commandLine = BuildCommandLine(edgePath, profileDirectory);
+            var commandLine = BuildCommandLine(
+                edgePath,
+                profileDirectory,
+                childRead.DangerousGetHandle(),
+                childWrite.DangerousGetHandle());
             // 宿主的 Windows 应用健康检测兼容层会令 Edge 在初始化 CDP 前正常退出。
             // 只为隔离浏览器移除此兼容层，保留宿主环境及其余浏览器环境变量。
             var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
@@ -190,7 +180,6 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         finally
         {
             if (threadHandle != IntPtr.Zero) NativeMethods.CloseHandle(threadHandle);
-            if (reserved2Buffer != IntPtr.Zero) Marshal.FreeHGlobal(reserved2Buffer);
             if (environmentBuffer != IntPtr.Zero) Marshal.FreeHGlobal(environmentBuffer);
             childRead?.Dispose();
             childWrite?.Dispose();
@@ -341,8 +330,14 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         }
     }
 
-    private static string BuildCommandLine(string edgePath, string profileDirectory)
+    private static string BuildCommandLine(
+        string edgePath,
+        string profileDirectory,
+        IntPtr readHandle,
+        IntPtr writeHandle)
     {
+        var readValue = unchecked((ulong)readHandle.ToInt64());
+        var writeValue = unchecked((ulong)writeHandle.ToInt64());
         var args = new[]
         {
             edgePath,
@@ -352,6 +347,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             "--disable-extensions",
             "--no-default-browser-check",
             "--remote-debugging-pipe",
+            $"--remote-debugging-io-pipes={readValue},{writeValue}",
             "--disable-quic",
             "--disable-gpu",
             "--proxy-server=http://127.0.0.1:1",

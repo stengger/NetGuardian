@@ -26,13 +26,11 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
     {
         var trust = new UpdateTrust(signer.ExportSubjectPublicKeyInfo(),
             new(new(main.Root, "stable.json"), main.Root), new(new(mirror.Root, "stable.json"), mirror.Root));
-        return new(trust, new(() => root), () => allowDirect, () => now, useProxy => new HttpClientHandler
+        return new(trust, new(() => root), () => allowDirect, () => now, useProxy => new LoopbackTransport(new HttpClientHandler
         {
             AllowAutoRedirect = false, UseProxy = useProxy && brokenProxy,
-            Proxy = brokenProxy ? new WebProxy("http://127.0.0.1:1") { BypassProxyOnLocal = false } : null,
-            ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null &&
-                (cert.Equals(main.Certificate) || cert.Equals(mirror.Certificate))
-        }) { DownloadIdleTimeout = TimeSpan.FromSeconds(idleSeconds) };
+            Proxy = brokenProxy ? new WebProxy("http://127.0.0.1:1") { BypassProxyOnLocal = false } : null
+        })) { DownloadIdleTimeout = TimeSpan.FromSeconds(idleSeconds) };
     }
 
     private byte[] Manifest(long serial = 1, string? bad = null, DateTimeOffset? until = null)
@@ -61,6 +59,37 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
         }
     }
 
+    private sealed class LoopbackTransport(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri is not { Scheme: "https", Host: "127.0.0.1" } uri)
+                return await base.SendAsync(request, token);
+
+            var mapped = new HttpRequestMessage(request.Method, new UriBuilder(uri) { Scheme = "http" }.Uri)
+            {
+                Version = request.Version,
+                VersionPolicy = request.VersionPolicy
+            };
+            foreach (var header in request.Headers)
+                mapped.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            if (request.Content is not null)
+            {
+                var bytes = await request.Content.ReadAsByteArrayAsync(token);
+                mapped.Content = new ByteArrayContent(bytes);
+                foreach (var header in request.Content.Headers)
+                    mapped.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+
+            using (mapped)
+            {
+                var response = await base.SendAsync(mapped, token);
+                response.RequestMessage = request;
+                return response;
+            }
+        }
+    }
+
     [Theory]
     [InlineData("开发")][InlineData("签名")][InlineData("过期")][InlineData("离线")]
     public async Task 构建只选一次协议且签名客户端永不降级(string scenario)
@@ -72,8 +101,7 @@ public sealed class SignedDualSourceTests : IAsyncLifetime
         var envelope = Manifest(bad: scenario, until: scenario == "过期" ? now : now.AddDays(1));
         main.Respond = mirror.Respond = (_, _) => scenario == "离线" ? new(503, []) : new(200, envelope);
         using var build = UpdateClient.Create(trust, () => root, null, null, () => false, () => now,
-            _ => new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false,
-                ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null && (cert.Equals(main.Certificate) || cert.Equals(mirror.Certificate)) },
+            _ => new LoopbackTransport(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }),
             () => { legacyClients++; return new HttpClient(legacy); });
         if (scenario == "开发")
         {
