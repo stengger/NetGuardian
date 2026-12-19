@@ -109,11 +109,22 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, "Windows only.");
         }
 
-        var script = $$"""
+        var script = BuildScheduledTaskQueryScript(taskName);
+
+        var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
+        if (!result.Ok)
+        {
+            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, FirstErrorLine(result.Output));
+        }
+
+        return ParseScheduledTaskJson(taskName, result.Output);
+    }
+
+    internal static string BuildScheduledTaskQueryScript(string taskName) => $$"""
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='Stop'
             try {
-                $t = Get-ScheduledTask -TaskName '{{taskName}}' -ErrorAction Stop
+                $t = Get-ScheduledTask -TaskName '{{taskName}}' -TaskPath '\' -ErrorAction Stop
             } catch {
                 $msg = $_.Exception.Message
                 if ($msg -match 'No MSFT_ScheduledTask|cannot find|找不到|不存在') {
@@ -132,15 +143,6 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
                 PrincipalUserId = if ($t.Principal) { [string]$t.Principal.UserId } else { $null }
             } | ConvertTo-Json -Compress
             """;
-
-        var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
-        if (!result.Ok)
-        {
-            return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, FirstErrorLine(result.Output));
-        }
-
-        return ParseScheduledTaskJson(taskName, result.Output);
-    }
 
     internal static ScheduledTaskInspection ParseScheduledTaskJson(string taskName, string json)
     {
@@ -170,6 +172,17 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
         {
             return new ScheduledTaskInspection(taskName, false, false, false, null, null, null, null, ex.Message);
         }
+    }
+
+    internal static bool IsGuardianModulePath(string? modulePath, params string[] protectedRoots)
+    {
+        if (string.IsNullOrWhiteSpace(modulePath)
+            || !string.Equals(Path.GetFileName(modulePath.Trim().Trim('"')), "NetGuardian.Guardian.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return IsPathUnderProtectedRoots(modulePath, protectedRoots);
     }
 
     public GuardianStatusReadResult ReadMachineGuardianStatus()
@@ -223,8 +236,15 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             try
             {
                 var modulePath = process.MainModule?.FileName;
-                if (!string.IsNullOrWhiteSpace(modulePath)
-                    && !Path.GetFileName(modulePath).Equals("NetGuardian.Guardian.exe", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrWhiteSpace(modulePath))
+                {
+                    return ProcessVerificationState.Inconclusive;
+                }
+
+                if (!IsGuardianModulePath(
+                        modulePath,
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
                 {
                     return ProcessVerificationState.NotRunningOrMismatch;
                 }
@@ -355,13 +375,28 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             return validNames.Select(n => new WindowsServiceSnapshot(n, false, false, null, null, "Windows only.")).ToArray();
         }
 
-        var filterList = string.Join(",", validNames.Select(n => $"'{n}'"));
-        var script = $$"""
+        var script = BuildServiceQueryScript(validNames);
+        var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
+        if (!result.Ok)
+        {
+            var err = FirstErrorLine(result.Output);
+            return validNames.Select(n => new WindowsServiceSnapshot(n, false, false, null, null, err)).ToArray();
+        }
+
+        return ParseServicesJson(validNames, result.Output);
+    }
+
+    internal static string BuildServiceQueryScript(IReadOnlyList<string> serviceNames)
+    {
+        var filterList = string.Join(",", serviceNames.Select(n => $"'{n}'"));
+        var filterExpression = string.Join(" OR ", serviceNames.Select(name => $"Name='{name}'"));
+        return $$"""
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $ErrorActionPreference='Stop'
             $names = @({{filterList}})
+            $filter = "{{filterExpression}}"
             $found = @{}
-            Get-CimInstance Win32_Service | Where-Object { $names -contains $_.Name } | ForEach-Object {
+            Get-CimInstance Win32_Service -Filter $filter -Property Name,State,StartMode | ForEach-Object {
                 $found[$_.Name.ToLowerInvariant()] = [pscustomobject]@{
                     ServiceName = $_.Name
                     Exists = $true
@@ -376,15 +411,6 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
             }
             @($out) | ConvertTo-Json -Compress
             """;
-
-        var result = await _commands.RunAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], cancellationToken).ConfigureAwait(false);
-        if (!result.Ok)
-        {
-            var err = FirstErrorLine(result.Output);
-            return validNames.Select(n => new WindowsServiceSnapshot(n, false, false, null, null, err)).ToArray();
-        }
-
-        return ParseServicesJson(validNames, result.Output);
     }
 
     internal static IReadOnlyList<WindowsServiceSnapshot> ParseServicesJson(IReadOnlyList<string> requestedNames, string json)

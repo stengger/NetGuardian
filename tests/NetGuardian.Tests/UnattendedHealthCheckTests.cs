@@ -41,6 +41,32 @@ public sealed class UnattendedHealthCheckTests
     }
 
     [Fact]
+    public void IsGuardianModulePath_RequiresExpectedNameAndProtectedRoot()
+    {
+        Assert.True(WindowsUnattendedHealthEnvironment.IsGuardianModulePath(
+            @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe",
+            @"C:\Program Files"));
+        Assert.False(WindowsUnattendedHealthEnvironment.IsGuardianModulePath(
+            @"C:\Program Files\NetGuardian\guardian\Other.exe",
+            @"C:\Program Files"));
+        Assert.False(WindowsUnattendedHealthEnvironment.IsGuardianModulePath(
+            @"C:\Temp\NetGuardian.Guardian.exe",
+            @"C:\Program Files"));
+    }
+
+    [Fact]
+    public void HealthPowerShellQueries_AreScopedToRootTaskPathAndRequestedServices()
+    {
+        var taskScript = WindowsUnattendedHealthEnvironment.BuildScheduledTaskQueryScript("NetGuardian");
+        Assert.Contains("-TaskName 'NetGuardian' -TaskPath '\\'", taskScript);
+
+        var serviceScript = WindowsUnattendedHealthEnvironment.BuildServiceQueryScript(["WlanSvc", "Dhcp"]);
+        Assert.Contains("Get-CimInstance Win32_Service -Filter $filter -Property Name,State,StartMode", serviceScript);
+        Assert.Contains("Name='WlanSvc' OR Name='Dhcp'", serviceScript);
+        Assert.DoesNotContain("Get-CimInstance Win32_Service |", serviceScript);
+    }
+
+    [Fact]
     public void ParseScheduledTaskAndServicesJson_ParsesExpectedFields()
     {
         var task = WindowsUnattendedHealthEnvironment.ParseScheduledTaskJson(
