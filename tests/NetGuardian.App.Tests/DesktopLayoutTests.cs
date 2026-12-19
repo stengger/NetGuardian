@@ -133,9 +133,12 @@ public sealed class DesktopLayoutTests
             ((TextBlock)window.FindName("SidebarDownloadSpeedText")).Text = "512";
             ((TextBlock)window.FindName("SidebarDownloadUnitText")).Text = "KiB/s";
             DesktopFixture.Layout(window, 1040, 660);
-            foreach (var name in new[] { "SidebarSpeedScopeText", "SidebarUploadUnitText", "SidebarDownloadUnitText" })
+            UiTransitionWait.Settle(window);
+            foreach (var name in new[] { "SidebarSpeedScopeText", "SidebarSpeedTitle", "SidebarUploadUnitText", "SidebarDownloadUnitText" })
             {
                 var control = (FrameworkElement)window.FindName(name);
+                if (name != "SidebarSpeedScopeText")
+                    Assert.True(control.IsVisible && control.ActualWidth > 0, $"{name} 未显示");
                 var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
                 Assert.InRange(bounds.Left, 0, 224);
                 Assert.InRange(bounds.Bottom, 0, 610);

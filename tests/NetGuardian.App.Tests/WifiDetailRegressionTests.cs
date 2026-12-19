@@ -52,32 +52,29 @@ public sealed class WifiDetailRegressionTests
             DesktopFixture.Layout(window, 1180, 758);
             var row = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(0);
             var presenter = DesktopFixture.Descendants(row).OfType<DataGridDetailsPresenter>().Single();
+            using var framesRequested = new UiTransitionWait.FrameRequests(window);
+            UiTransitionWait.Settle(window);
             row.DetailsVisibility = Visibility.Visible;
-            Wait(60);
             if (SystemParameters.ClientAreaAnimation)
+            {
+                Assert.True(UiTransitionWait.UntilFrame(() => presenter.Opacity is >= .01 and <= .99, 300),
+                    $"展开时未采到过渡帧，透明度为 {presenter.Opacity}");
                 Assert.InRange(presenter.Opacity, .01, .99);
+            }
             ExpansionInteractionTests.Settle(window);
             Assert.Equal(1, presenter.Opacity);
             Assert.True(double.IsNaN(presenter.Height));
             row.DetailsVisibility = Visibility.Collapsed;
-            Wait(60);
             if (SystemParameters.ClientAreaAnimation)
             {
+                Assert.True(UiTransitionWait.UntilFrame(() => presenter.Opacity is >= .01 and <= .99, 300),
+                    $"折叠时未采到过渡帧，透明度为 {presenter.Opacity}");
                 Assert.True(presenter.IsVisible);
                 Assert.InRange(presenter.Opacity, .01, .99);
             }
             ExpansionInteractionTests.Settle(window);
             Assert.Equal(40, row.ActualHeight);
         });
-    }
-
-    private static void Wait(int milliseconds)
-    {
-        var frame = new System.Windows.Threading.DispatcherFrame();
-        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
-        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-        timer.Start();
-        System.Windows.Threading.Dispatcher.PushFrame(frame);
     }
 
     [Theory]

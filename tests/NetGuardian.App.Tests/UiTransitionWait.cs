@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Xunit;
 
@@ -8,6 +9,40 @@ namespace NetGuardian.App.Tests;
 // 保留真实动画，先派发启动工作，再等待渲染值稳定；超时仍由测试报告失败。
 internal static class UiTransitionWait
 {
+    // 锁屏时离屏窗口的自然帧间隔可能超过整段动画。只请求重绘，仍从 WPF 真实渲染帧取值。
+    internal sealed class FrameRequests : IDisposable
+    {
+        private readonly DispatcherTimer _timer;
+
+        internal FrameRequests(Window window)
+        {
+            _timer = new DispatcherTimer(DispatcherPriority.Render, window.Dispatcher)
+                { Interval = TimeSpan.FromMilliseconds(16) };
+            _timer.Tick += (_, _) => window.InvalidateVisual();
+            _timer.Start();
+        }
+
+        public void Dispose() => _timer.Stop();
+    }
+
+    internal static bool UntilFrame(Func<bool> condition, int timeoutMs)
+    {
+        if (condition()) return true;
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(timeoutMs) };
+        EventHandler onRender = (_, _) => { if (condition()) frame.Continue = false; };
+        timer.Tick += (_, _) => frame.Continue = false;
+        CompositionTarget.Rendering += onRender;
+        timer.Start();
+        try { Dispatcher.PushFrame(frame); }
+        finally
+        {
+            timer.Stop();
+            CompositionTarget.Rendering -= onRender;
+        }
+        return condition();
+    }
+
     internal static void Settle(Window window)
     {
         Drain(window);

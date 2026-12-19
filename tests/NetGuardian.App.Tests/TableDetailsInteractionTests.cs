@@ -244,6 +244,8 @@ public sealed class TableDetailsInteractionTests
                 new { Name = "WLAN", Type = "无线网络", Status = "链路已连接", Ipv4 = "192.168.31.89", Gateway = "192.168.31.1", DnsServers = "223.5.5.5, 114.114.114.114" }
             };
             DesktopFixture.Layout(window, width, height);
+            using var framesRequested = new UiTransitionWait.FrameRequests(window);
+            UiTransitionWait.Settle(window);
 
             var row0 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
             var row1 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(1);
@@ -317,7 +319,7 @@ public sealed class TableDetailsInteractionTests
             toggle.IsChecked = false;
             if (SystemParameters.ClientAreaAnimation)
             {
-                var reachedMid = WaitUntil(window, () => row0.ActualHeight > 45 && row0.ActualHeight < settledHeight - 5, 300);
+                var reachedMid = UiTransitionWait.UntilFrame(() => row0.ActualHeight > 45 && row0.ActualHeight < settledHeight - 5, 300);
                 Assert.True(reachedMid, $"折叠未进入中间高度：{row0.ActualHeight}");
             }
             var reverseHeight = row0.ActualHeight;
@@ -353,6 +355,8 @@ public sealed class TableDetailsInteractionTests
                 new NetGuardian.Core.Models.WifiProfile { Ssid = "Lab-Backup", Priority = 2, CredentialSaved = false }
             };
             DesktopFixture.Layout(window, 1180, 758);
+            using var framesRequested = new UiTransitionWait.FrameRequests(window);
+            UiTransitionWait.Settle(window);
 
             var row0 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
             var row1 = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(1);
@@ -420,7 +424,7 @@ public sealed class TableDetailsInteractionTests
             toggle.IsChecked = false;
             if (SystemParameters.ClientAreaAnimation)
             {
-                var reachedMid = WaitUntil(window, () => row0.ActualHeight > 43 && row0.ActualHeight < settled - 3, 300);
+                var reachedMid = UiTransitionWait.UntilFrame(() => row0.ActualHeight > 43 && row0.ActualHeight < settled - 3, 300);
                 Assert.True(reachedMid, $"WiFi 折叠未进入中间高度：{row0.ActualHeight}");
             }
             var wifiReverseHeight = row0.ActualHeight;
@@ -599,27 +603,6 @@ public sealed class TableDetailsInteractionTests
             Assert.Equal("Adapter-01", firstRow.Item!.GetType().GetProperty("Name")!.GetValue(firstRow.Item));
             Assert.True(DesktopFixture.Descendants(grid).OfType<DataGridRow>().Count() < items.Length);
         });
-    }
-
-    private static bool WaitUntil(Window window, Func<bool> condition, int timeoutMs)
-    {
-        if (condition()) return true;
-        var frame = new System.Windows.Threading.DispatcherFrame();
-        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(timeoutMs) };
-        EventHandler onRender = (_, _) => { if (condition()) frame.Continue = false; };
-        timer.Tick += (_, _) => frame.Continue = false;
-        System.Windows.Media.CompositionTarget.Rendering += onRender;
-        timer.Start();
-        try
-        {
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
-        }
-        finally
-        {
-            timer.Stop();
-            System.Windows.Media.CompositionTarget.Rendering -= onRender;
-        }
-        return condition();
     }
 
     internal static void Click(UIElement element)
