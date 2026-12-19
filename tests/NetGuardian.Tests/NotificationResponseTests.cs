@@ -51,6 +51,42 @@ public sealed class NotificationResponseTests : IDisposable
         Assert.False((await svc.SendTestAsync(new NotificationSettings { Channel = NotificationChannelType.WeCom, WebhookUrl = "https://example.invalid/hook" })).Succeeded);
     }
 
+    [Fact]
+    public async Task 通用Webhook重定向不得确认送达()
+    {
+        var svc = new AlertNotificationService(directory, httpHandler: new MessageResponseHandler(() =>
+            new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri("https://portal.invalid/") }
+            }));
+
+        var result = await svc.SendTestAsync(new NotificationSettings
+        {
+            Channel = NotificationChannelType.GenericWebhook,
+            WebhookUrl = "https://example.invalid/hook"
+        });
+
+        Assert.False(result.Succeeded);
+    }
+
+    [Fact]
+    public async Task 通用Webhook返回HTML页面不得确认送达()
+    {
+        var svc = new AlertNotificationService(directory, httpHandler: new MessageResponseHandler(() =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>login</html>", System.Text.Encoding.UTF8, "text/html")
+            }));
+
+        var result = await svc.SendTestAsync(new NotificationSettings
+        {
+            Channel = NotificationChannelType.GenericWebhook,
+            WebhookUrl = "https://example.invalid/hook"
+        });
+
+        Assert.False(result.Succeeded);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -100,6 +136,12 @@ public sealed class NotificationResponseTests : IDisposable
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body()) });
+    }
+
+    private sealed class MessageResponseHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => Task.FromResult(response());
     }
     public void Dispose() => Directory.Delete(directory, true);
 }

@@ -8,7 +8,7 @@ public sealed class NetworkConfigurationService
 {
     private readonly ISystemCommandRunner _runner;
 
-    public NetworkConfigurationService(ISystemCommandRunner? runner = null) => _runner = runner ?? new ProcessCommandRunner();
+    public NetworkConfigurationService(ISystemCommandRunner? runner = null) => _runner = runner ?? ProcessCommandRunner.CreateWindowsDefault();
 
     public Task<NetworkCommandResult> SetAutomaticDnsAsync(string adapterName, CancellationToken cancellationToken = default)
     {

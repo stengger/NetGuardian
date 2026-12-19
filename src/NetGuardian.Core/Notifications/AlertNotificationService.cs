@@ -333,7 +333,7 @@ public sealed class AlertNotificationService
         try
         {
             using var client = handler is null
-                ? new HttpClient()
+                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                 : new HttpClient(handler, disposeHandler: false);
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 3, 30));
             using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
@@ -342,7 +342,12 @@ public sealed class AlertNotificationService
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode) return (false, $"HTTP {(int)response.StatusCode}");
-            if (channel == NotificationChannelType.GenericWebhook) return (true, null);
+            if (channel == NotificationChannelType.GenericWebhook)
+            {
+                if (string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+                    return (false, "通用 Webhook 返回了 HTML 页面，未确认通知送达。");
+                return (true, null);
+            }
             const int maxResponseBytes = 64 * 1024;
             if (response.Content.Headers.ContentLength > maxResponseBytes) return (false, "通知渠道响应超过64KiB限制。");
             using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);

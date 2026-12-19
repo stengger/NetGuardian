@@ -65,7 +65,7 @@ public sealed class WifiAdapterTuningService : IWifiAdapterTuningService
     private readonly Func<bool> _hasHealthyWiredFallback;
 
     public WifiAdapterTuningService(AdapterTuningBackupStore backupStore)
-        : this(new ProcessCommandRunner(outputEncoding: Encoding.UTF8), backupStore)
+        : this(ProcessCommandRunner.CreateWindowsDefault(), backupStore)
     {
     }
 

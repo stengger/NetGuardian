@@ -19,6 +19,8 @@ public interface ISystemCommandRunner
 
 public sealed class ProcessCommandRunner : ISystemCommandRunner
 {
+    private const int MaxOutputBytes = 4 * 1024 * 1024;
+    private const int OutputReadBufferSize = 81920;
     private readonly TimeSpan _timeout;
     private readonly Encoding? _outputEncoding;
     private readonly Encoding? _fallbackOutputEncoding;
@@ -68,12 +70,15 @@ public sealed class ProcessCommandRunner : ISystemCommandRunner
         process.Start();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_timeout);
-        var outputTask = ReadOutputAsync(process.StandardOutput);
-        var errorTask = ReadOutputAsync(process.StandardError);
+        var outputTask = ReadOutputAsync(process.StandardOutput, deadline.Token);
+        var errorTask = ReadOutputAsync(process.StandardError, deadline.Token);
         try
         {
             await process.WaitForExitAsync(deadline.Token);
-            return new SystemCommandResult(process.ExitCode, (await outputTask + await errorTask).Trim());
+            var output = await Task.WhenAll(
+                outputTask.WaitAsync(deadline.Token),
+                errorTask.WaitAsync(deadline.Token));
+            return new SystemCommandResult(process.ExitCode, (output[0] + output[1]).Trim());
         }
         catch (OperationCanceledException)
         {
@@ -82,19 +87,46 @@ public sealed class ProcessCommandRunner : ISystemCommandRunner
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
             catch (TimeoutException) { }
+            try { process.StandardOutput.Dispose(); process.StandardError.Dispose(); }
+            catch (ObjectDisposedException) { }
+            try { await Task.WhenAll(outputTask, errorTask).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or ObjectDisposedException or IOException) { }
             cancellationToken.ThrowIfCancellationRequested();
             return new SystemCommandResult(124, $"系统命令超时（{_timeout.TotalSeconds:g} 秒）：{fileName}");
         }
     }
 
-    private async Task<string> ReadOutputAsync(StreamReader reader)
+    private async Task<string> ReadOutputAsync(StreamReader reader, CancellationToken cancellationToken)
     {
-        if (_outputDecoder is null && _fallbackOutputEncoding is null) return await reader.ReadToEndAsync();
         using var buffer = new MemoryStream();
-        await reader.BaseStream.CopyToAsync(buffer);
+        var chunk = new byte[OutputReadBufferSize];
+        var captured = 0;
+        var truncated = false;
+        int read;
+        while ((read = await reader.BaseStream.ReadAsync(chunk.AsMemory(), cancellationToken)) > 0)
+        {
+            if (captured >= MaxOutputBytes)
+            {
+                truncated = true;
+                continue;
+            }
+
+            var take = Math.Min(read, MaxOutputBytes - captured);
+            buffer.Write(chunk, 0, take);
+            captured += take;
+            truncated |= take < read;
+        }
+
         var bytes = buffer.ToArray();
+        var text = DecodeOutput(bytes, reader);
+        return truncated ? text + Environment.NewLine + "[系统命令输出已截断，已限制为4MiB。]" : text;
+    }
+
+    private string DecodeOutput(byte[] bytes, StreamReader reader)
+    {
         if (_outputDecoder is not null) return _outputDecoder(bytes);
         var strict = (Encoding)(_outputEncoding ?? reader.CurrentEncoding).Clone();
+        if (_fallbackOutputEncoding is null) return strict.GetString(bytes).TrimStart('\uFEFF');
         strict.DecoderFallback = DecoderFallback.ExceptionFallback;
         try { return strict.GetString(bytes).TrimStart('\uFEFF'); }
         catch (DecoderFallbackException) { return _fallbackOutputEncoding!.GetString(bytes); }

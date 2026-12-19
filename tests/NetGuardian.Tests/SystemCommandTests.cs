@@ -40,4 +40,15 @@ public sealed class SystemCommandTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new ProcessCommandRunner().RunAsync(
             "powershell.exe", ["-NoProfile", "-Command", "Start-Sleep -Seconds 30"], cts.Token));
     }
+
+    [Fact]
+    public async Task 超长标准输出会继续排空并限制返回大小()
+    {
+        var result = await new ProcessCommandRunner(TimeSpan.FromSeconds(10)).RunAsync(
+            "powershell.exe", ["-NoProfile", "-Command", "[Console]::Write('x' * 5000000)"]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("输出已截断", result.Output);
+        Assert.True(result.Output.Length < 4 * 1024 * 1024 + 100);
+    }
 }

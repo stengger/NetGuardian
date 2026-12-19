@@ -2,6 +2,8 @@
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\installer-maintenance.ps1')
 . (Join-Path $root 'scripts\package-support.ps1')
+$registerScriptText = Get-Content -LiteralPath (Join-Path $root 'scripts\register-netguardian-task.ps1') -Raw
+if ($registerScriptText -notmatch "'update-netguardian\.ps1'") { throw '后台注册脚本必须复制应用内更新脚本。' }
 
 function Assert-Throws([scriptblock]$Action, [string]$Expected) {
     try { & $Action } catch {

@@ -35,7 +35,7 @@ if ([IO.Path]::GetFullPath($packageRoot) -ne [IO.Path]::GetFullPath($installDire
 }
 $installedScripts = Join-Path $installDirectory 'scripts'
 New-Item -ItemType Directory -Path $installedScripts -Force | Out-Null
-foreach ($scriptName in @('watch-netguardian.ps1','register-netguardian-task.ps1','unregister-netguardian-task.ps1','start-netguardian.ps1','installer-maintenance.ps1')) {
+foreach ($scriptName in @('watch-netguardian.ps1','register-netguardian-task.ps1','unregister-netguardian-task.ps1','start-netguardian.ps1','installer-maintenance.ps1','update-netguardian.ps1')) {
     $sourceScript = Join-Path $PSScriptRoot $scriptName
     $targetScript = Join-Path $installedScripts $scriptName
     if ([IO.Path]::GetFullPath($sourceScript) -ne [IO.Path]::GetFullPath($targetScript)) { Copy-Item -LiteralPath $sourceScript -Destination $targetScript -Force }
