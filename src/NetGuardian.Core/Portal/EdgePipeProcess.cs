@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -376,12 +375,8 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         if (_jobHandle != IntPtr.Zero) NativeMethods.CloseHandle(_jobHandle);
         if (_processHandle != IntPtr.Zero)
         {
-            try
-            {
-                using var proc = Process.GetProcessById(_processId);
-                await proc.WaitForExitAsync(new CancellationTokenSource(1500).Token);
-            }
-            catch { }
+            // 直接等待创建时持有的内核句柄，避免 PID 复用窗口和临时 CTS 泄漏。
+            _ = NativeMethods.WaitForSingleObject(_processHandle, 1500);
             NativeMethods.CloseHandle(_processHandle);
         }
 
@@ -544,5 +539,8 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern uint WaitForSingleObject(IntPtr hHandle, uint milliseconds);
     }
 }
