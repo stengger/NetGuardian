@@ -17,7 +17,7 @@ using NetGuardian.Core.Wifi;
 var settingsIndex = Array.IndexOf(args, "--settings");
 var settingsPath = settingsIndex >= 0 && settingsIndex + 1 < args.Length
     ? Path.GetFullPath(args[settingsIndex + 1]) : GuardianPaths.MachineSettingsPath;
-var directory = Path.GetDirectoryName(settingsPath)!;
+var directory = GuardianPaths.GetDirectoryForSettingsPath(settingsPath);
 var store = new SettingsStore(settingsPath);
 if (!store.TryLoad(out var initialSettings))
 {
@@ -68,7 +68,7 @@ if (args.Contains("--diagnose"))
     return diagnostic.ReadyForUnattendedRecovery ? 0 : 2;
 }
 
-var lease = MonitoringLease.TryAcquire(GuardianPaths.MachineDirectory);
+var lease = MonitoringLease.TryAcquire(directory);
 if (lease is null) { Console.Error.WriteLine("已有监控控制者或无权获取机器级控制锁。"); return 73; }
 using var cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
@@ -231,7 +231,7 @@ engine.EngineEvent += (_, e) =>
     }
 };
 engine.StateChanged += (_, _) => Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);
-using var control = new GuardianControlSession(GuardianPaths.MachineDirectory, lease,
+using var control = new GuardianControlSession(directory, lease,
     engine.Stop, () => engine.IsChecking, () => { engine.Start(TimeSpan.FromSeconds(30)); state = "Running"; });
 
 try
@@ -321,9 +321,14 @@ catch (Exception ex)
 }
 finally
 {
-    engine.Stop();
     // 等待已经发出的网络恢复完成收尾，再释放跨进程控制锁。
-    while (engine.IsChecking) await Task.Delay(100);
+    if (!await MonitoringShutdown.StopAndWaitAsync(
+        engine.Stop,
+        () => engine.IsChecking,
+        TimeSpan.FromSeconds(90)))
+    {
+        log.Write("后台停止等待超过90秒，放弃等待并释放进程锁，由计划任务负责后续恢复。");
+    }
     try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false)); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"无法记录停止状态：{ex.Message}"); }
 }

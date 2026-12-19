@@ -68,10 +68,25 @@ public sealed class QualityBaselineStore
                 HttpsAvgMs: quality.Https.AverageMs is { } https ? Math.Round(https, 1) : null,
                 Ok: report.Ok);
 
-            AppendUnsafe(sample);
+            try
+            {
+                AppendUnsafe(sample);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
             _lastWriteAt = now;
             _lastOk = report.Ok;
-            CleanupExpiredUnsafe(now);
+            try
+            {
+                CleanupExpiredUnsafe(now);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 清理历史样本失败不影响当前样本和检测恢复主链，下一次写入继续重试。
+            }
             return true;
         }
     }

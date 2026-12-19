@@ -8,6 +8,13 @@ public static class GuardianPaths
     public static string MachineSettingsPath => Path.Combine(MachineDirectory, "settings.json");
     public static string UserDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NetGuardian");
     public static string DefaultDirectory => File.Exists(MachineSettingsPath) ? MachineDirectory : UserDirectory;
+
+    public static string GetDirectoryForSettingsPath(string settingsPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
+        return Path.GetDirectoryName(Path.GetFullPath(settingsPath))
+            ?? throw new ArgumentException("配置路径必须包含有效目录。", nameof(settingsPath));
+    }
 }
 
 /// <summary>文件句柄跨会话独占，进程退出后由操作系统释放，不依赖线程亲和性。</summary>
@@ -78,5 +85,40 @@ public static class GuardianStatusStore
     {
         try { return JsonSerializer.Deserialize<GuardianStatus>(File.ReadAllText(Path.Combine(directory, "guardian-status.json"))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+}
+
+public static class MonitoringShutdown
+{
+    public static async Task<bool> StopAndWaitAsync(
+        Action stop,
+        Func<bool> isChecking,
+        TimeSpan timeout,
+        TimeSpan? pollInterval = null)
+    {
+        ArgumentNullException.ThrowIfNull(stop);
+        ArgumentNullException.ThrowIfNull(isChecking);
+        if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+
+        var interval = pollInterval ?? TimeSpan.FromMilliseconds(100);
+        if (interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(pollInterval));
+
+        stop();
+        if (!isChecking()) return true;
+        if (timeout == TimeSpan.Zero) return false;
+
+        using var deadline = new CancellationTokenSource(timeout);
+        try
+        {
+            while (isChecking())
+            {
+                await Task.Delay(interval, deadline.Token).ConfigureAwait(false);
+            }
+            return true;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return !isChecking();
+        }
     }
 }

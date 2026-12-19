@@ -69,5 +69,43 @@ public sealed class GuardianRuntimeTests : IDisposable
         Assert.Null(GuardianStatusStore.Read(_directory));
     }
 
+    [Fact]
+    public void 自定义配置路径使用其所在目录作为守护运行目录()
+    {
+        var settingsPath = Path.Combine(_directory, "isolated", "settings.json");
+        Assert.Equal(Path.Combine(_directory, "isolated"), GuardianPaths.GetDirectoryForSettingsPath(settingsPath));
+    }
+
+    [Fact]
+    public async Task 停止收尾完成后返回成功()
+    {
+        var checking = true;
+        var stopCalled = false;
+
+        var completed = await MonitoringShutdown.StopAndWaitAsync(
+            () => { stopCalled = true; checking = false; },
+            () => checking,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromMilliseconds(1));
+
+        Assert.True(stopCalled);
+        Assert.True(completed);
+    }
+
+    [Fact]
+    public async Task 检测不结束时停止收尾按时超时返回失败()
+    {
+        var stopCalled = false;
+
+        var completed = await MonitoringShutdown.StopAndWaitAsync(
+            () => stopCalled = true,
+            () => true,
+            TimeSpan.FromMilliseconds(50),
+            TimeSpan.FromMilliseconds(1));
+
+        Assert.True(stopCalled);
+        Assert.False(completed);
+    }
+
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 }

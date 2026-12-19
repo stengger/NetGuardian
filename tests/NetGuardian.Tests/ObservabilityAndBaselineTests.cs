@@ -143,6 +143,27 @@ public sealed class ObservabilityAndBaselineTests : IDisposable
         Assert.Equal(72.0, trend.AverageSignalPercent); // (86+40+90)/3 = 72
     }
 
+    [Fact]
+    public void QualityBaselineStore_StorageFailureDoesNotThrowOrAdvanceThrottle()
+    {
+        var t0 = new DateTimeOffset(2026, 11, 27, 8, 0, 0, TimeSpan.FromHours(8));
+        var fakeTime = new FakeTimeProvider(t0);
+        var store = new QualityBaselineStore(_tempDir, fakeTime, TimeSpan.FromMinutes(5));
+        var report = new ConnectivityReport
+        {
+            State = NetworkState.Healthy,
+            CurrentSsid = "Studio-5G",
+            Probes = [new ConnectivityProbe("HTTPS https://www.msftconnecttest.com", true, 40, "200")]
+        };
+        var blockedPath = Path.Combine(_tempDir, "quality-baseline-202611.jsonl");
+        Directory.CreateDirectory(blockedPath);
+
+        Assert.False(store.TryRecord(report, signalPercent: 86));
+
+        Directory.Delete(blockedPath);
+        Assert.True(store.TryRecord(report, signalPercent: 86));
+    }
+
     private sealed class FakeTimeProvider : TimeProvider
     {
         private DateTimeOffset _now;
