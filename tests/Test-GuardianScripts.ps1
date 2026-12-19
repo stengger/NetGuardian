@@ -8,7 +8,7 @@ $statusDirectory = Join-Path $temporaryDirectory 'NetGuardian'
 New-Item -ItemType Directory -Path $statusDirectory -Force | Out-Null
 $guardianPath = 'C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe'
 $startedAt = [DateTimeOffset]::UtcNow.AddHours(-1)
-$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0 }
+$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0 }
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
@@ -29,14 +29,20 @@ function Stop-ScheduledTask {
     $global:NetGuardianTestState.Stops++
 }
 function Get-ScheduledTaskInfo { param($TaskName) [pscustomobject]@{ LastRunTime = (Get-Date).AddMinutes(-10) } }
-function Get-Process { [CmdletBinding()]param($Id) [pscustomobject]@{ Path = $global:NetGuardianTestState.ProcessPath; StartTime = $startedAt.LocalDateTime } }
+function Get-Process { [CmdletBinding()]param($Id) [pscustomobject]@{ Id = $global:NetGuardianTestState.ActualProcessId; Path = $global:NetGuardianTestState.ProcessPath; StartTime = $startedAt.LocalDateTime; HasExited = $false } }
 function Invoke-Watchdog { & (Join-Path $root 'scripts\watch-netguardian.ps1') -GuardianPath $guardianPath }
 function Assert-Counts($expectedStarts, $expectedStops) {
     if ($global:NetGuardianTestState.Starts -ne $expectedStarts -or $global:NetGuardianTestState.Stops -ne $expectedStops) { throw ("监督动作错误：启动={0}，停止={1}" -f $global:NetGuardianTestState.Starts, $global:NetGuardianTestState.Stops) }
     $global:NetGuardianTestState.Starts = 0; $global:NetGuardianTestState.Stops = 0
 }
-function Write-Heartbeat($heartbeatAt) {
-    @{ ProcessId = 123; ProcessStartedAt = $startedAt.ToString('o'); HeartbeatAt = $heartbeatAt.ToString('o') } |
+function Write-Heartbeat {
+    param(
+        [DateTimeOffset]$heartbeatAt,
+        [string]$state = 'Healthy',
+        [int]$processId = 123,
+        [DateTimeOffset]$processStartedAt = $startedAt
+    )
+    @{ ProcessId = $processId; ProcessStartedAt = $processStartedAt.ToString('o'); HeartbeatAt = $heartbeatAt.ToString('o'); State = $state } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $statusDirectory 'guardian-status.json') -Encoding utf8
 }
 try {
@@ -48,6 +54,12 @@ try {
     $global:NetGuardianTestState.TaskState = 'Ready'; Invoke-Watchdog; Assert-Counts 1 0
     $global:NetGuardianTestState.TaskState = 'Running'; Write-Heartbeat ([DateTimeOffset]::UtcNow); Invoke-Watchdog; Assert-Counts 0 0
     Write-Heartbeat ([DateTimeOffset]::UtcNow.AddMinutes(-5)); Invoke-Watchdog; Assert-Counts 1 1
+    Write-Heartbeat -heartbeatAt ([DateTimeOffset]::UtcNow) -state 'Stopped'; Invoke-Watchdog; Assert-Counts 1 1
+    Write-Heartbeat -heartbeatAt ([DateTimeOffset]::UtcNow) -state 'Healthy' -processId 999; Invoke-Watchdog; Assert-Counts 1 1
+    $oldHeartbeat = ([DateTimeOffset]::UtcNow.AddMinutes(-10))
+    $futureProcessStart = ([DateTimeOffset]::UtcNow.AddMinutes(10))
+    Write-Heartbeat -heartbeatAt $oldHeartbeat -state 'Healthy' -processId 123 -processStartedAt $futureProcessStart
+    Invoke-Watchdog; Assert-Counts 1 1
     $global:NetGuardianTestState.ProcessPath = 'C:\Windows\System32\other.exe'; Invoke-Watchdog; Assert-Counts 0 0
     $global:NetGuardianTestState.ProcessPath = $guardianPath
     Set-Content -LiteralPath (Join-Path $statusDirectory 'guardian-status.json') -Value '{损坏'

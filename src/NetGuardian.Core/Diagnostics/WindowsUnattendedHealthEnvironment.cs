@@ -182,7 +182,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
 
         try
         {
-            var status = JsonSerializer.Deserialize<GuardianStatus>(File.ReadAllText(path));
+            var status = JsonSerializer.Deserialize<GuardianStatus>(AtomicStateFile.Read(path));
             return status is not null
                 ? new GuardianStatusReadResult(status, true, true)
                 : new GuardianStatusReadResult(null, true, true, "guardian-status.json 内容无效");

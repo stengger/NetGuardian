@@ -49,6 +49,22 @@ public sealed class GuardianRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void 心跳读句柄允许并发原子替换()
+    {
+        var first = new GuardianStatus(123, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Healthy", false);
+        var second = first with { State = "InternetIssue" };
+        GuardianStatusStore.Write(_directory, first);
+
+        using (File.Open(Path.Combine(_directory, "guardian-status.json"), FileMode.Open, FileAccess.Read,
+                   FileShare.ReadWrite | FileShare.Delete))
+        {
+            Assert.True(GuardianStatusStore.TryWrite(_directory, second, out var error), error);
+        }
+
+        Assert.Equal(second, GuardianStatusStore.Read(_directory));
+    }
+
+    [Fact]
     public void 心跳占用解除后下一轮写入恢复成功()
     {
         // Windows 替换被其他进程打开的文件会失败；守护进程只能跳过本轮，下一轮必须能继续写入。

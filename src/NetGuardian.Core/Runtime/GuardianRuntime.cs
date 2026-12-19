@@ -43,16 +43,11 @@ public sealed record GuardianStatus(int ProcessId, DateTimeOffset ProcessStarted
 
 public static class GuardianStatusStore
 {
-    private const int WriteAttempts = 3;
-    private static readonly TimeSpan WriteRetryDelay = TimeSpan.FromMilliseconds(50);
-
     public static void Write(string directory, GuardianStatus status)
     {
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "guardian-status.json");
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(status));
-        File.Move(temp, path, overwrite: true);
+        AtomicStateFile.Write(path, JsonSerializer.Serialize(status));
     }
 
     /// <summary>
@@ -61,29 +56,22 @@ public static class GuardianStatusStore
     /// </summary>
     public static bool TryWrite(string directory, GuardianStatus status, out string? error)
     {
-        for (var attempt = 1; ; attempt++)
+        try
         {
-            try
-            {
-                Write(directory, status);
-                error = null;
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                if (attempt >= WriteAttempts)
-                {
-                    error = ex.Message;
-                    return false;
-                }
-                Thread.Sleep(WriteRetryDelay);
-            }
+            Write(directory, status);
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+            return false;
         }
     }
 
     public static GuardianStatus? Read(string directory)
     {
-        try { return JsonSerializer.Deserialize<GuardianStatus>(File.ReadAllText(Path.Combine(directory, "guardian-status.json"))); }
+        try { return JsonSerializer.Deserialize<GuardianStatus>(AtomicStateFile.Read(Path.Combine(directory, "guardian-status.json"))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 }

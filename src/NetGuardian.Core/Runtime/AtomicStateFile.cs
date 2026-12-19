@@ -13,7 +13,7 @@ internal static class AtomicStateFile
 
     public static string Read(string path) => Retry(() =>
     {
-        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     });
@@ -32,7 +32,11 @@ internal static class AtomicStateFile
             }
             Retry(() =>
             {
-                if (backup is null) File.Move(temporary, path, overwrite: true);
+                if (backup is null)
+                {
+                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    else File.Move(temporary, path);
+                }
                 else File.Replace(temporary, path, backup);
                 return true;
             }, replacing: true);
