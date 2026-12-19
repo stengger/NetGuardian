@@ -178,7 +178,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
                 NativeMethods.CloseHandle(processHandle);
             }
             if (jobHandle != IntPtr.Zero) NativeMethods.CloseHandle(jobHandle);
-            if (createdProfile) CleanupProfileDirectory(profileDirectory);
+            if (createdProfile) CleanupProfileDirectoryAsync(profileDirectory).GetAwaiter().GetResult();
             if (ex is Win32Exception native)
                 throw new Win32Exception(native.NativeErrorCode, $"无法启动 Edge 私有会话（Windows 错误 {native.NativeErrorCode}）：{native.Message}");
             throw;
@@ -413,30 +413,44 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
             NativeMethods.CloseHandle(_processHandle);
         }
 
-        try { await _readLoop.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+        try { await _readLoop.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
         _readerCts.Dispose();
         _writeLock.Dispose();
         FailAllPending(new ObjectDisposedException(nameof(EdgePipeProcess)));
-        CleanupProfileDirectory(_profileDirectory);
+        await CleanupProfileDirectoryAsync(_profileDirectory).ConfigureAwait(false);
     }
 
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-    private static void CleanupProfileDirectory(string directory)
+    private static async Task CleanupProfileDirectoryAsync(string directory)
     {
-        for (var attempt = 0; attempt < 5; attempt++)
+        // 作业关闭后，子进程持有的配置文件可能晚于主进程退出才解锁。
+        // 仅在删除未完成时退避，正常退出不增加等待，也不让清理错误覆盖认证结果。
+        const int retryLimit = 8;
+        for (var attempt = 0; attempt <= retryLimit; attempt++)
         {
+            if (attempt > 0)
+                await Task.Delay(Math.Min(50 << (attempt - 1), 400)).ConfigureAwait(false);
+
             try
             {
-                if (Directory.Exists(directory))
-                    Directory.Delete(directory, recursive: true);
+                Directory.Delete(directory, recursive: true);
+                if (!Directory.Exists(directory)) return;
+            }
+            catch (DirectoryNotFoundException)
+            {
                 return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Thread.Sleep(80);
+                if (attempt == retryLimit)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Edge 临时配置清理失败，错误码 0x{0:X8}。", ex.HResult);
+                    return;
+                }
             }
         }
+        System.Diagnostics.Trace.TraceWarning("Edge 临时配置目录在清理后仍存在。");
     }
 
     [StructLayout(LayoutKind.Sequential)]

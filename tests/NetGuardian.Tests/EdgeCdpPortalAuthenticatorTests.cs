@@ -109,6 +109,35 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 浏览器退出后配置文件延迟解锁仍能清理临时目录()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var profile = Path.Combine(_tempRoot, "临时 配置");
+        var stub = Path.Combine(Environment.SystemDirectory, "timeout.exe");
+        await using var edge = EdgePipeProcess.Start(stub, profile);
+        var marker = Path.Combine(profile, "first.tmp");
+        File.WriteAllText(marker, "");
+        using var held = File.Open(Path.Combine(profile, "locked.tmp"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var cleanup = edge.DisposeAsync().AsTask();
+        try
+        {
+            // 等待实际删除开始，然后模拟子进程在主进程结束后仍短暂持有文件句柄。
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (File.Exists(marker))
+                await Task.Delay(10, timeout.Token);
+            await Task.Delay(600, timeout.Token);
+        }
+        finally
+        {
+            held.Dispose();
+            await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.False(Directory.Exists(profile));
+    }
+
+    [Fact]
     public async Task 真实Edge退出后后续调用立即报告私有管道关闭()
     {
         if (!OperatingSystem.IsWindows()) return;
