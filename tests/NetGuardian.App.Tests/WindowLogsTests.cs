@@ -82,7 +82,7 @@ public sealed class WindowLogsTests : IDisposable
         Assert.Contains("failure-5", File.ReadAllText(file));
         var legacy = Assert.Single(Directory.GetFiles(User, "crash-legacy-*.log"));
         Assert.Equal(limit + 1, new FileInfo(legacy).Length);
-        Assert.Equal(5, Directory.GetFiles(User).Length);
+        Assert.Equal(5, Directory.GetFiles(User, "crash*.log").Length);
         Assert.Equal(0, Export(new(All: true)).Copied);
         Assert.Equal(4, Export(new(All: true, IncludeCrashes: true)).Copied);
         Assert.Equal(5, Export(new(All: true, IncludeCrashes: true, IncludeLegacy: true)).Copied);

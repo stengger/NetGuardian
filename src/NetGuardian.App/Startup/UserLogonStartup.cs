@@ -108,18 +108,27 @@ internal interface ILogonTaskStore
 
 internal sealed class WindowsLogonTaskStore : ILogonTaskStore
 {
-    public string? Read(string taskName) => WithFolder<string?>(folder =>
+    public string? Read(string taskName)
     {
-        dynamic? task = null;
         try
         {
-            task = folder.GetTask(taskName);
-            return (string)task.Xml;
+            return WithFolder<string?>(folder =>
+            {
+                dynamic? task = null;
+                try
+                {
+                    task = folder.GetTask(taskName);
+                    return (string)task.Xml;
+                }
+                // 动态 COM 可能把同一 HRESULT 映射为 FileNotFoundException。
+                catch (Exception ex) when (ex.HResult == unchecked((int)0x80070002)) { return null; }
+                finally { Release(task); }
+            });
         }
-        // 动态 COM 可能把同一 HRESULT 映射为 FileNotFoundException。
-        catch (Exception ex) when (ex.HResult == unchecked((int)0x80070002)) { return null; }
-        finally { Release(task); }
-    });
+        // 任务计划程序根目录不可用时，读取状态应保持为未启用。
+        // 写入和删除仍通过 WithFolder 抛出原始错误，避免掩盖配置失败。
+        catch (Exception ex) when (ex.HResult == unchecked((int)0x80070003)) { return null; }
+    }
 
     public void Write(string taskName, string xml, string userId)
     {
