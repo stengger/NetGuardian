@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Security.Principal;
 using NetGuardian.Core.Connectivity;
@@ -76,8 +77,72 @@ using var log = new FileLogSink(Path.Combine(directory, "logs"), initialSettings
 var journal = new EventJournal(Path.Combine(directory, "logs"));
 var baselineStore = new QualityBaselineStore(Path.Combine(directory, "logs"));
 var notifier = new AlertNotificationService(directory, log);
-var offlineAlertSentInEpisode = false;
+var offlineAlertSentInEpisode = 0;
 var flushInFlight = 0;
+var notificationClosing = 0;
+long nextNotificationId = 0;
+var notificationCancellation = new CancellationTokenSource();
+var notificationTasks = new ConcurrentDictionary<long, Task>();
+bool QueueNotification(Func<CancellationToken, Task> operation)
+{
+    if (Volatile.Read(ref notificationClosing) != 0) return false;
+
+    var id = Interlocked.Increment(ref nextNotificationId);
+    var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    notificationTasks[id] = completion.Task;
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(notificationCancellation.Token, timeout.Token);
+            await operation(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            log.Write("通知任务在有限等待后取消。");
+        }
+        catch (Exception ex)
+        {
+            log.Write($"通知任务异常：{ex.GetType().Name}，{ex.Message}");
+        }
+        finally
+        {
+            completion.TrySetResult();
+            notificationTasks.TryRemove(id, out _);
+        }
+    });
+    return true;
+}
+async Task DrainNotificationsAsync()
+{
+    Volatile.Write(ref notificationClosing, 1);
+    var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
+    while (notificationTasks.Count > 0)
+    {
+        var remaining = deadline - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero) break;
+        var pending = notificationTasks.Values.ToArray();
+        if (pending.Length == 0) break;
+        try
+        {
+            await Task.WhenAll(pending).WaitAsync(remaining).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            break;
+        }
+    }
+
+    if (notificationTasks.Count > 0)
+    {
+        notificationCancellation.Cancel();
+        try { await Task.WhenAll(notificationTasks.Values.ToArray()).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+        log.Write($"仍有 {notificationTasks.Count} 个通知任务未完成，已取消并交由离线队列保留失败消息。");
+    }
+    notificationCancellation.Dispose();
+}
 var commands = ProcessCommandRunner.CreateWindowsDefault();
 var settings = initialSettings;
 var budget = new RecoveryBudget(directory);
@@ -112,7 +177,7 @@ using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), c
 journal.ObserveIncidents(engine, "后台守护");
 engine.CheckCompleted += (_, e) =>
 {
-    state = e.Report.State.ToString();
+    Volatile.Write(ref state, e.Report.State.ToString());
     Volatile.Write(ref lastReport, e.Report);
     Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);
     deviceFailures.Record(e.Report.State, DateTimeOffset.UtcNow);
@@ -123,31 +188,36 @@ engine.CheckCompleted += (_, e) =>
     var currentCfg = Volatile.Read(ref settings);
     if (e.Report.Ok)
     {
-        offlineAlertSentInEpisode = false;
+        Interlocked.Exchange(ref offlineAlertSentInEpisode, 0);
         if (currentCfg.Notifications.IsConfigured()
             && notifier.GetPendingSnapshot().Count > 0
             && Interlocked.CompareExchange(ref flushInFlight, 1, 0) == 0)
         {
-            _ = Task.Run(async () =>
+            if (!QueueNotification(async notificationToken =>
             {
-                try { await notifier.FlushPendingAsync(currentCfg.Notifications, cancellation.Token); }
+                try { await notifier.FlushPendingAsync(currentCfg.Notifications, notificationToken); }
                 finally { Interlocked.Exchange(ref flushInFlight, 0); }
-            });
+            }))
+            {
+                Interlocked.Exchange(ref flushInFlight, 0);
+            }
         }
     }
-    else if (!offlineAlertSentInEpisode
+    else if (Volatile.Read(ref offlineAlertSentInEpisode) == 0
         && e.FailureStreak >= currentCfg.Policy.ConsecutiveFailuresBeforeRecovery
         && currentCfg.Notifications.ShouldNotify(AlertEventKind.OfflineDetected))
     {
-        offlineAlertSentInEpisode = true;
-        var alertMsg = new AlertNotificationMessage(
-            Guid.NewGuid().ToString("N"),
-            AlertEventKind.OfflineDetected,
-            "NetGuardian 断网告警",
-            $"连续 {e.FailureStreak} 次探测异常（{e.Report.State}）：{e.Report.Summary}",
-            e.Report.CurrentSsid,
-            DateTimeOffset.UtcNow);
-        _ = Task.Run(() => notifier.NotifyAsync(currentCfg.Notifications, alertMsg, cancellation.Token));
+        if (Interlocked.CompareExchange(ref offlineAlertSentInEpisode, 1, 0) == 0)
+        {
+            var alertMsg = new AlertNotificationMessage(
+                Guid.NewGuid().ToString("N"),
+                AlertEventKind.OfflineDetected,
+                "NetGuardian 断网告警",
+                $"连续 {e.FailureStreak} 次探测异常（{e.Report.State}）：{e.Report.Summary}",
+                e.Report.CurrentSsid,
+                DateTimeOffset.UtcNow);
+            QueueNotification(notificationToken => notifier.NotifyAsync(currentCfg.Notifications, alertMsg, notificationToken));
+        }
     }
 };
 engine.EngineEvent += (_, e) =>
@@ -157,17 +227,17 @@ engine.EngineEvent += (_, e) =>
     if (e.Kind == EngineEventKind.RecoveryStarted) journal.RecordRecoveryStarted(engine.FailureStreak);
     if (e.Kind == EngineEventKind.RecoveryWifiConnected)
     {
-        offlineAlertSentInEpisode = false;
+        Interlocked.Exchange(ref offlineAlertSentInEpisode, 0);
         var ssid = e.Args[0]?.ToString();
         journal.RecordRecoveryResult(true, ssid);
         deviceFailures.Record(NetworkState.Healthy, DateTimeOffset.UtcNow);
-        state = NetworkState.Healthy.ToString();
+        Volatile.Write(ref state, NetworkState.Healthy.ToString());
         Volatile.Write(ref lastReport, new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = ssid, Summary = "恢复后的互联网连接已验证。" });
         if (currentNotifyCfg.ShouldNotify(AlertEventKind.RecoverySucceeded))
         {
             var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.RecoverySucceeded,
                 "NetGuardian 网络已恢复", $"已自动恢复连接并验证公网可达（{ssid ?? "-"}）。", ssid, DateTimeOffset.UtcNow);
-            _ = Task.Run(() => notifier.NotifyAsync(currentNotifyCfg, msg, cancellation.Token));
+            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
         }
     }
     if (e.Kind == EngineEventKind.RecoveryFailed)
@@ -178,7 +248,7 @@ engine.EngineEvent += (_, e) =>
             var reportNow = Volatile.Read(ref lastReport);
             var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.RecoveryFailed,
                 "NetGuardian 自动恢复失败", $"本轮恢复结束但公网尚未恢复（当前状态：{reportNow?.State}）。", reportNow?.CurrentSsid, DateTimeOffset.UtcNow);
-            _ = Task.Run(() => notifier.NotifyAsync(currentNotifyCfg, msg, cancellation.Token));
+            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
         }
     }
     if (e.Kind == EngineEventKind.PrimaryFailbackSucceeded && currentNotifyCfg.ShouldNotify(AlertEventKind.PrimaryFailbackSucceeded))
@@ -186,7 +256,7 @@ engine.EngineEvent += (_, e) =>
         var ssid = e.Args[0]?.ToString();
         var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.PrimaryFailbackSucceeded,
             "NetGuardian 已回切主 Wi-Fi", $"已自动切回主网络 {ssid ?? "-"} 并验证公网可达。", ssid, DateTimeOffset.UtcNow);
-        _ = Task.Run(() => notifier.NotifyAsync(currentNotifyCfg, msg, cancellation.Token));
+        QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
     }
     if (e.Kind == EngineEventKind.RecoveryPortalAuthPaused && e.Args.Count >= 2 && e.Args[0] is string pausedSsid)
     {
@@ -215,7 +285,7 @@ engine.EngineEvent += (_, e) =>
         if (Enum.TryParse<NetworkState>(e.Args[4]?.ToString(), out var finalState))
         {
             deviceFailures.Record(finalState, DateTimeOffset.UtcNow);
-            state = finalState.ToString();
+            Volatile.Write(ref state, finalState.ToString());
             Volatile.Write(ref lastReport, new ConnectivityReport { State = finalState, Summary = "设备恢复动作后的检测结果。" });
         }
         journal.RecordHighRisk(e.Args[0]?.ToString() ?? "", commandOk, networkOk);
@@ -226,13 +296,13 @@ engine.EngineEvent += (_, e) =>
             var actionName = e.Args[0]?.ToString() ?? "Unknown";
             var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.HighRiskActionTriggered,
                 "NetGuardian 已执行高风险设备恢复", $"动作：{actionName}，命令执行：{commandOk}，公网恢复：{networkOk}。", Volatile.Read(ref lastReport)?.CurrentSsid, DateTimeOffset.UtcNow);
-            _ = Task.Run(() => notifier.NotifyAsync(currentNotifyCfg, msg, cancellation.Token));
+            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
         }
     }
 };
 engine.StateChanged += (_, _) => Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);
 using var control = new GuardianControlSession(directory, lease,
-    engine.Stop, () => engine.IsChecking, () => { engine.Start(TimeSpan.FromSeconds(30)); state = "Running"; });
+    engine.Stop, () => engine.IsChecking, () => { engine.Start(TimeSpan.FromSeconds(30)); Volatile.Write(ref state, "Running"); });
 
 try
 {
@@ -277,7 +347,7 @@ try
         // 心跳写入失败不能结束守护进程，否则内存中的恢复冷却与失败计数会随重启丢失。
         operation = "写入 guardian-status.json";
         var statusWritten = GuardianStatusStore.TryWrite(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
-            DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : state, engine.IsChecking,
+            DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : Volatile.Read(ref state), engine.IsChecking,
             Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion),
             out var statusWriteError);
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
@@ -329,6 +399,7 @@ finally
     {
         log.Write("后台停止等待超过90秒，放弃等待并释放进程锁，由计划任务负责后续恢复。");
     }
+    await DrainNotificationsAsync();
     try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false)); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"无法记录停止状态：{ex.Message}"); }
 }
