@@ -118,4 +118,22 @@ public sealed class UpdateReleaseNotesTests
             finally { withoutNotes.Close(); }
         });
     }
+
+    [Fact]
+    public void 更新日志只把Https链接渲染为可导航链接()
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var view = new ReleaseNotesView { Markdown = "[安全](https://example.com/a) [不安全](http://example.com/b)" };
+            foreach (var resources in owner.Resources.MergedDictionaries)
+                view.Resources.MergedDictionaries.Add(resources);
+            view.UpdateLayout();
+
+            var inlines = view.Document!.Blocks.OfType<Paragraph>().Single().Inlines.ToArray();
+            var links = inlines.OfType<Hyperlink>().ToArray();
+            Assert.Single(links);
+            Assert.Equal("https", links[0].NavigateUri!.Scheme);
+            Assert.Contains(inlines, inline => inline is Run run && run.Text.Contains("不安全"));
+        });
+    }
 }

@@ -87,6 +87,19 @@ public class HighRiskRecoveryServiceTests
             ("netsh.exe", "interface set interface name=Wi-Fi 2 admin=enabled")
         ], runner.Invocations);
     }
+
+    [Fact]
+    public async Task RestartAdapter_SupportsDeviceInstancePrefixesBeyondPciAndUsb()
+    {
+        var runner = new FakeCommandRunner();
+        var service = new HighRiskRecoveryService(runner);
+        await service.RestartAdapterAsync("ACPI\\VEN_1234&DEV_5678");
+
+        Assert.Equal(
+        [
+            ("pnputil.exe", "/restart-device ACPI\\VEN_1234&DEV_5678")
+        ], runner.Invocations);
+    }
 }
 
 public sealed class MonitoringEngineHighRiskTests : IDisposable

@@ -15,6 +15,8 @@ namespace NetGuardian.App.Presentation;
 
 public static class ResultTableInteraction
 {
+    internal static Func<bool> ClientAreaAnimationEnabled { get; set; } = () => SystemParameters.ClientAreaAnimation;
+
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
         "IsEnabled", typeof(bool), typeof(ResultTableInteraction), new PropertyMetadata(false, EnabledChanged));
     public static readonly DependencyProperty DeferSingleClickProperty = DependencyProperty.RegisterAttached(
@@ -121,6 +123,7 @@ public static class ResultTableInteraction
     {
         if (args.ChangedButton != MouseButton.Left) return;
         var grid = (DataGrid)sender;
+        if (!CanToggleDetails(grid)) return;
         var gesture = Gestures.GetOrCreateValue(grid);
         gesture.Pending?.Stop();
         gesture.Row = args.ClickCount > 1 ? null : PlainRow(args.OriginalSource as DependencyObject);
@@ -141,6 +144,7 @@ public static class ResultTableInteraction
     {
         if (args.ChangedButton != MouseButton.Left) return;
         var grid = (DataGrid)sender;
+        if (!CanToggleDetails(grid)) return;
         var gesture = Gestures.GetOrCreateValue(grid);
         var row = gesture.Row;
         gesture.Row = null;
@@ -168,12 +172,16 @@ public static class ResultTableInteraction
             if (args.Key == System.Windows.Input.Key.Enter) { button.IsChecked = button.IsChecked != true; args.Handled = true; }
             return;
         }
+        if (source is null || Ancestor<DataGrid>(source) is not { } grid || !CanToggleDetails(grid)) return;
         if (PlainRow(source) is not { } row) return;
         Toggle(row);
         args.Handled = true;
     }
 
     private static void Toggle(DataGridRow row) => row.DetailsVisibility = row.DetailsVisibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+
+    private static bool CanToggleDetails(DataGrid grid) =>
+        (grid.HeadersVisibility & DataGridHeadersVisibility.Row) != 0;
 
     private static void Unloaded(object sender, RoutedEventArgs args)
     {
@@ -232,7 +240,7 @@ public static class ResultTableInteraction
         presenter.BeginAnimation(UIElement.OpacityProperty, null);
         transition.PendingExpand = false;
 
-        if (!SystemParameters.ClientAreaAnimation)
+        if (!ClientAreaAnimationEnabled())
         {
             presenter.Height = double.NaN;
             presenter.Opacity = 1;

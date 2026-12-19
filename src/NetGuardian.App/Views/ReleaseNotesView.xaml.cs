@@ -17,7 +17,7 @@ public partial class ReleaseNotesView : UserControl
     private static readonly Regex BulletRegex = new(@"^[-*+]\s+(.+)$", RegexOptions.CultureInvariant);
     private static readonly Regex NumberedRegex = new(@"^\d+\.\s+(.+)$", RegexOptions.CultureInvariant);
     private static readonly Regex InlineTokenRegex = new(
-        @"(?<bold>\*\*(?<boldText>.+?)\*\*)|(?<code>`(?<codeText>[^`]+)`)|(?<link>\[(?<linkText>[^\]]+)\]\((?<linkUrl>https?://[^\s)]+)\))",
+        @"(?<bold>\*\*(?<boldText>.+?)\*\*)|(?<code>`(?<codeText>[^`]+)`)|(?<link>\[(?<linkText>[^\]]+)\]\((?<linkUrl>https://[^\s)]+)\))",
         RegexOptions.CultureInvariant);
 
     private static readonly FontFamily CodeFont = new("Cascadia Mono, Consolas, Courier New");
@@ -232,7 +232,9 @@ public partial class ReleaseNotesView : UserControl
             {
                 var label = match.Groups["linkText"].Value;
                 var url = match.Groups["linkUrl"].Value;
-                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                    && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(uri.Host))
                 {
                     var link = new Hyperlink(new Run(label)) { NavigateUri = uri };
                     link.SetResourceReference(TextElement.ForegroundProperty, "AccentTextFillColorPrimaryBrush");

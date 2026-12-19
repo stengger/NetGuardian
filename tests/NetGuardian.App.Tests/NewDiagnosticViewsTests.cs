@@ -110,6 +110,36 @@ public sealed class NewDiagnosticViewsTests
         });
     }
 
+    [Fact]
+    public void 新增诊断页在英文高对比度小窗口中保持可达()
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.Resources.MergedDictionaries[0] = new ResourceDictionary
+            { Source = new Uri("pack://application:,,,/Wpf.Ui;component/Resources/Theme/HCBlack.xaml") };
+            window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(Wpf.Ui.Appearance.ApplicationTheme.Dark));
+            var localizer = new Localizer();
+            localizer.SetLanguage("en-US");
+            UiAuditCaptureTests.PopulateLabels(window, localizer);
+
+            foreach (var page in new[] { "HostsConfigTab", "ConfigDiffTab", "MultiTargetToolsTab", "UnattendedHealthToolsTab" })
+            {
+                PanelNavigationPresenter.Show(window, page, localizer);
+                DesktopFixture.Layout(window, 960, 500);
+                UiTransitionWait.Settle(window);
+                var visibleContent = page switch
+                {
+                    "HostsConfigTab" => (FrameworkElement)window.FindName("HostsInspectorView"),
+                    "ConfigDiffTab" => (FrameworkElement)window.FindName("ConfigDiffView"),
+                    "MultiTargetToolsTab" => (FrameworkElement)window.FindName("MultiTargetView"),
+                    _ => (FrameworkElement)window.FindName("UnattendedHealthView")
+                };
+                Assert.True(visibleContent.IsVisible && visibleContent.ActualWidth > 0 && visibleContent.ActualHeight > 0,
+                    $"{page} 在英文高对比度小窗口中不可见：{visibleContent.RenderSize}");
+            }
+        }, Wpf.Ui.Appearance.ApplicationTheme.Dark);
+    }
+
     [Theory]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark)]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light)]

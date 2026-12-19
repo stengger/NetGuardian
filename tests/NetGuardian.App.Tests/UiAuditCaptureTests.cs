@@ -145,7 +145,7 @@ public sealed class UiAuditCaptureTests
                 { Source = new Uri("pack://application:,,,/Wpf.Ui;component/Resources/Theme/HCBlack.xaml") };
             window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(Enum.Parse<Wpf.Ui.Appearance.ApplicationTheme>(theme)));
             PopulateLabels(window);
-            Populate(window, 36);
+            Populate(window, 36, "zh-CN");
             DesktopFixture.ShowPage(window, "WifiPanel");
             DesktopFixture.Layout(window, 1180, 758);
             var host = (FrameworkElement)window.FindName("RootSnackbar");
@@ -193,13 +193,14 @@ public sealed class UiAuditCaptureTests
 
     public static IEnumerable<object[]> Cases =>
         from theme in new[] { "Dark", "Light", "HighContrast" }
-        from size in new[] { (1040d, 660d), (1180d, 758d), (1600d, 1000d) }
+        from language in new[] { "zh-CN", "en-US" }
+        from size in new[] { (960d, 500d), (1040d, 660d), (1180d, 758d), (1600d, 1000d) }
         from count in new[] { 0, 3, 36 }
-        select new object[] { theme, size.Item1, size.Item2, count };
+        select new object[] { theme, language, size.Item1, size.Item2, count };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void 生成隔离审查矩阵(string theme, double width, double height, int count)
+    public void 生成隔离审查矩阵(string theme, string language, double width, double height, int count)
     {
         var directory = Environment.GetEnvironmentVariable("NETGUARDIAN_UI_AUDIT_DIR");
         if (string.IsNullOrWhiteSpace(directory)) return;
@@ -210,14 +211,16 @@ public sealed class UiAuditCaptureTests
                 { Source = new Uri("pack://application:,,,/Wpf.Ui;component/Resources/Theme/HCBlack.xaml") };
             window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(Enum.Parse<Wpf.Ui.Appearance.ApplicationTheme>(theme)));
             ((Panel)window.Content).Background = (Brush)window.FindResource("ApplicationBackgroundBrush");
-            PopulateLabels(window);
-            Populate(window, count);
-            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "OptimizationPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "ReportsWorkspace", "LogPanel", "DiagnosticReportTab", "SettingsPanel" })
+            var localizer = new Localizer();
+            localizer.SetLanguage(language);
+            PopulateLabels(window, localizer);
+            Populate(window, count, language);
+            foreach (var page in new[] { "StatusPanel", "WifiPanel", "QualityPanel", "ToolsPanel", "OptimizationPanel", "DnsPanel", "NetworkPanel", "PolicyPanel", "ReportsWorkspace", "LogPanel", "DiagnosticReportTab", "HostsConfigTab", "ConfigDiffTab", "MultiTargetToolsTab", "UnattendedHealthToolsTab", "SettingsPanel" })
             {
                 DesktopFixture.ShowPage(window, page);
                 DesktopFixture.Layout(window, width, height);
                 foreach (var scale in new[] { 1d, 1.25d, 1.5d })
-                    Save(window, directory, $"{page}-{theme}-{width}x{height}-n{count}-{scale * 100:0}.png", scale);
+                    Save(window, directory, $"{page}-{theme}-{language}-{width}x{height}-n{count}-{scale * 100:0}.png", scale);
                 if (page is "ToolsPanel" or "ReportsWorkspace" && count == 3)
                 {
                     var tabs = (TabControl)window.FindName(page == "ReportsWorkspace" ? "ReportsTabs" : "ToolsTabControl");
@@ -270,26 +273,32 @@ public sealed class UiAuditCaptureTests
         ((TextBlock)window.FindName("CurrentWifiSelectionText")).Text = localizer.T("SelectWifiFirst");
     }
 
-    private static void Populate(Window window, int count)
+    private static void Populate(Window window, int count, string language)
     {
+        var english = language.Equals("en-US", StringComparison.OrdinalIgnoreCase);
+        var networkPrefix = english ? "Audit network" : "审查网络";
+        var adapterPrefix = english ? "Audit adapter" : "审查适配器";
+        var connected = english ? "Connected" : "已连接";
+        var wifi = "Wi-Fi";
+        var logPrefix = english ? "Audit event" : "审查记录";
         ((DataGrid)window.FindName("NearbyGrid")).ItemsSource = Enumerable.Range(1, count).Select(i => new
         {
-            Ssid = $"审查网络-{i:D2}-长名称-ABCDEFGHIJKLMNOPQRSTUVWXYZ", SignalPercent = 85 - i,
+            Ssid = $"{networkPrefix}-{i:D2}-Long-Name-ABCDEFGHIJKLMNOPQRSTUVWXYZ", SignalPercent = 85 - i,
             Authentication = "WPA2-Personal", PriorityBadge = ""
         }).ToArray();
         ((DataGrid)window.FindName("ProfileGrid")).ItemsSource = Enumerable.Range(1, count).Select(i => new WifiProfile
-        { Ssid = $"审查网络-{i:D2}-长名称-ABCDEFGHIJKLMNOPQRSTUVWXYZ", Enabled = i % 3 != 0, Priority = i }).ToArray();
+        { Ssid = $"{networkPrefix}-{i:D2}-Long-Name-ABCDEFGHIJKLMNOPQRSTUVWXYZ", Enabled = i % 3 != 0, Priority = i }).ToArray();
         foreach (var name in new[] { "NearbyEmptyText", "ProfileEmptyText" })
             if (window.FindName(name) is UIElement empty) empty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var logs = new EventLogStore(new Localizer());
-        for (var i = 0; i < count * 10; i++) logs.Add($"审查记录 {i}：2001:0db8:abcd:1234:5678:90ab:cdef:1234\n保留完整诊断详情。", UiLogLevel.Error, UiLogSource.Network);
+        for (var i = 0; i < count * 10; i++) logs.Add($"{logPrefix} {i}: 2001:0db8:abcd:1234:5678:90ab:cdef:1234\nFull diagnostic details retained.", UiLogLevel.Error, UiLogSource.Network);
         ((DataGrid)window.FindName("LogGrid")).ItemsSource = logs.Entries;
         EventLogPresentation.UpdateEmptyActions(window, count * 10, count * 10);
         foreach (var name in new[] { "DnsGrid", "AdapterGrid", "IpInfoGrid" })
             if (window.FindName(name) is DataGrid grid)
                 grid.ItemsSource = Enumerable.Range(1, count).Select(i => new
                 {
-                    Name = $"审查适配器 {i}", Adapter = $"审查适配器 {i}", Type = "Wi-Fi", Status = "已连接", LinkState = "Up",
+                    Name = $"{adapterPrefix} {i}", Adapter = $"{adapterPrefix} {i}", Type = wifi, Status = connected, LinkState = "Up",
                     Ipv4 = "192.0.2.100", Gateway = "192.0.2.1", Servers = "2001:0db8:abcd:1234:5678:90ab:cdef:1234", DnsServers = "2001:0db8:abcd:1234:5678:90ab:cdef:1234", Source = "DHCP",
                     Value = "2001:0db8:abcd:1234:5678:90ab:cdef:1234"
                 }).ToArray();

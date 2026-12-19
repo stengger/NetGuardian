@@ -45,7 +45,9 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
     public async Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (adapterName.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase) || adapterName.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase))
+        // 设备实例 ID 的枚举前缀不只包含 PCI 和 USB。只要参数带有实例 ID 的反斜杠，
+        // 就交给 pnputil，普通网络接口名称仍走 netsh 的禁用/启用流程。
+        if (IsDeviceInstanceId(adapterName))
             return await _commands.RunAsync("pnputil.exe", ["/restart-device", adapterName], cancellationToken);
         SystemCommandResult disable;
         SystemCommandResult enable;
@@ -64,6 +66,9 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
         return new SystemCommandResult(!enable.Ok || disable.Ok ? enable.ExitCode : disable.ExitCode,
             $"禁用={disable.ExitCode}，启用={enable.ExitCode}。{output}");
     }
+
+    private static bool IsDeviceInstanceId(string value) =>
+        value.Contains('\\') && value.IndexOf('\\') > 0;
 }
 
 public sealed record HighRiskAlert(

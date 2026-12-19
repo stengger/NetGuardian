@@ -506,6 +506,101 @@ public sealed class TableDetailsInteractionTests
         });
     }
 
+    [Fact]
+    public void 关闭系统动画时详情直接切换到自然状态()
+    {
+        var previous = NetGuardian.App.Presentation.ResultTableInteraction.ClientAreaAnimationEnabled;
+        NetGuardian.App.Presentation.ResultTableInteraction.ClientAreaAnimationEnabled = () => false;
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                DesktopFixture.ShowPage(window, "NetworkPanel");
+                var grid = (DataGrid)window.FindName("AdapterGrid");
+                grid.ItemsSource = new[] { new { Name = "无动画接口", Type = "无线", Status = "已连接", Ipv4 = "192.0.2.1", Gateway = "", DnsServers = "223.5.5.5" } };
+                DesktopFixture.Layout(window, 1180, 760);
+                var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+                var toggle = DesktopFixture.Descendants(row).OfType<ToggleButton>().First();
+                var presenter = DesktopFixture.Descendants(row).OfType<DataGridDetailsPresenter>().Single();
+
+                toggle.IsChecked = true;
+                ExpansionInteractionTests.Settle(window);
+                Assert.Equal(Visibility.Visible, row.DetailsVisibility);
+                Assert.Equal(Visibility.Visible, presenter.Visibility);
+                Assert.True(double.IsNaN(presenter.Height));
+                Assert.Equal(1d, presenter.Opacity);
+                Assert.False(DependencyPropertyHelper.GetValueSource(presenter, FrameworkElement.HeightProperty).IsAnimated);
+
+                toggle.IsChecked = false;
+                ExpansionInteractionTests.Settle(window);
+                Assert.Equal(Visibility.Collapsed, row.DetailsVisibility);
+                Assert.Equal(Visibility.Collapsed, presenter.Visibility);
+                Assert.True(double.IsNaN(presenter.Height));
+            });
+        }
+        finally
+        {
+            NetGuardian.App.Presentation.ResultTableInteraction.ClientAreaAnimationEnabled = previous;
+        }
+    }
+
+    [Fact]
+    public void 无行头表格的整行点击不会展开隐藏详情()
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "DnsPanel");
+            var grid = (DataGrid)window.FindName("DnsGrid");
+            grid.ItemsSource = new[] { new { Adapter = "DNS adapter", Servers = "192.0.2.53", Source = "DHCP", Status = "Connected", LinkState = "Up" } };
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.Equal(DataGridHeadersVisibility.Column, grid.HeadersVisibility);
+            var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+
+            Click(grid.Columns[0].GetCellContent(row));
+            ExpansionInteractionTests.Settle(window);
+
+            Assert.Equal(Visibility.Collapsed, row.DetailsVisibility);
+        });
+    }
+
+    [Fact]
+    public void 大量结果启用回收并在滚动后重新绑定正确项目()
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "NetworkPanel");
+            var grid = (DataGrid)window.FindName("AdapterGrid");
+            grid.Height = 240;
+            grid.EnableRowVirtualization = true;
+            grid.SetValue(VirtualizingPanel.IsVirtualizingProperty, true);
+            grid.SetValue(VirtualizingPanel.VirtualizationModeProperty, VirtualizationMode.Recycling);
+            var items = Enumerable.Range(1, 80).Select(i => new
+            {
+                Name = $"Adapter-{i:D2}", Type = "Wi-Fi", Status = "Connected", Ipv4 = $"192.0.2.{i}", Gateway = "192.0.2.1", DnsServers = "192.0.2.53"
+            }).ToArray();
+            grid.ItemsSource = items;
+            DesktopFixture.Layout(window, 1180, 760);
+            var scroll = DesktopFixture.Descendants(grid).OfType<ScrollViewer>().Single(viewer => viewer.Name == "DG_ScrollViewer");
+            var initiallyRealized = DesktopFixture.Descendants(grid).OfType<DataGridRow>().Count();
+            Assert.InRange(initiallyRealized, 1, items.Length - 1);
+
+            grid.ScrollIntoView(items[^1]);
+            scroll.ScrollToBottom();
+            window.UpdateLayout();
+            ExpansionInteractionTests.Settle(window);
+            var lastRow = Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromIndex(items.Length - 1));
+            Assert.Equal("Adapter-80", lastRow.Item!.GetType().GetProperty("Name")!.GetValue(lastRow.Item));
+
+            scroll.ScrollToTop();
+            grid.ScrollIntoView(items[0]);
+            window.UpdateLayout();
+            ExpansionInteractionTests.Settle(window);
+            var firstRow = Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromIndex(0));
+            Assert.Equal("Adapter-01", firstRow.Item!.GetType().GetProperty("Name")!.GetValue(firstRow.Item));
+            Assert.True(DesktopFixture.Descendants(grid).OfType<DataGridRow>().Count() < items.Length);
+        });
+    }
+
     private static bool WaitUntil(Window window, Func<bool> condition, int timeoutMs)
     {
         if (condition()) return true;
