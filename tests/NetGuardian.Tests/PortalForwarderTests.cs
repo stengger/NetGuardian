@@ -137,6 +137,232 @@ public sealed class PortalForwarderTests
         Assert.Single(handler.Requests);
     }
 
+    [Fact]
+    public async Task 并发双提交仅放行一次且提交完成时拒绝结论已发布()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendCount = 0;
+        var handler = new AsyncRecordingHandler(async (req, _, ct) =>
+        {
+            Interlocked.Increment(ref sendCount);
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("用户名或密码错误", Encoding.UTF8, "text/plain")
+            };
+        });
+        using var client = new HttpClient(handler);
+        var forwarder = new PortalHttpForwarder(CreateConfig(), client);
+
+        var firstTask = forwarder.ForwardAsync(
+            new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"), new Dictionary<string, string>(), "a=1"),
+            CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 第一个提交尚在传输期间，第二个并发提交必须被原子门拒绝。
+        var second = await forwarder.ForwardAsync(
+            new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"), new Dictionary<string, string>(), "a=2"),
+            CancellationToken.None);
+        Assert.False(second.Allowed);
+        Assert.False(forwarder.SubmitCompleted);
+        Assert.Equal(1, Volatile.Read(ref sendCount));
+
+        release.SetResult();
+        var first = await firstTask;
+        Assert.True(first.Allowed);
+        Assert.True(forwarder.SubmitCompleted);
+        Assert.Equal(PortalAuthOutcome.CredentialsRejected, forwarder.RejectionOutcome);
+        Assert.Equal(1, Volatile.Read(ref sendCount));
+    }
+
+    [Fact]
+    public async Task 静态提示文案不误判为密码拒绝且GBK错误响应可准确识别()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk = Encoding.GetEncoding("GB18030");
+
+        // 1. 登录页静态文案包含“请输入用户名或密码 / 忘记账号或密码”不应触发拒绝暂停。
+        var staticPromptHandler = new RecordingHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<html><body>请输入用户名或密码，忘记账号或密码请联系信息中心。登录成功</body></html>", Encoding.UTF8, "text/html")
+        });
+        using (var client = new HttpClient(staticPromptHandler))
+        {
+            var forwarder = new PortalHttpForwarder(CreateConfig(), client);
+            var res = await forwarder.ForwardAsync(
+                new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"), new Dictionary<string, string>(), "a=1"),
+                CancellationToken.None);
+            Assert.True(res.Allowed);
+            Assert.Null(forwarder.RejectionOutcome);
+        }
+
+        // 2. 提交前页面原本存在的静态帮助文本（含“密码错误”）在提交后未新增时不误判。
+        Assert.Null(PortalResponseClassifier.ClassifyText(
+            "请输入用户名或密码。如遇密码错误请联系网管。登录成功",
+            baselineText: "请输入用户名或密码。如遇密码错误请联系网管。"));
+        Assert.Equal(PortalAuthOutcome.CredentialsRejected, PortalResponseClassifier.ClassifyText(
+            "请输入用户名或密码。用户名或密码错误，请重试",
+            baselineText: "请输入用户名或密码。"));
+
+        // 3. GBK 编码响应（显式 charset=gbk 与无 charset）均能准确识别密码错误与套餐到期。
+        foreach (var contentType in new[] { "text/html; charset=gbk", "text/plain" })
+        {
+            var gbkRejectBytes = gbk.GetBytes("认证失败：用户名或密码错误");
+            var rejectHandler = new RecordingHandler((_, _) =>
+            {
+                var content = new ByteArrayContent(gbkRejectBytes);
+                content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            });
+            using var client = new HttpClient(rejectHandler);
+            var forwarder = new PortalHttpForwarder(CreateConfig(), client);
+            var res = await forwarder.ForwardAsync(
+                new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"), new Dictionary<string, string>(), "a=1"),
+                CancellationToken.None);
+            Assert.True(res.Allowed);
+            Assert.Equal(PortalAuthOutcome.CredentialsRejected, forwarder.RejectionOutcome);
+        }
+
+        var gbkExpiredBytes = gbk.GetBytes("您的账号已欠费，请续费后使用");
+        var expiredHandler = new RecordingHandler((_, _) =>
+        {
+            var content = new ByteArrayContent(gbkExpiredBytes);
+            content.Headers.TryAddWithoutValidation("Content-Type", "text/html; charset=gb2312");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        });
+        using (var client = new HttpClient(expiredHandler))
+        {
+            var forwarder = new PortalHttpForwarder(CreateConfig(), client);
+            var res = await forwarder.ForwardAsync(
+                new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"), new Dictionary<string, string>(), "a=1"),
+                CancellationToken.None);
+            Assert.True(res.Allowed);
+            Assert.Equal(PortalAuthOutcome.AccountExpired, forwarder.RejectionOutcome);
+        }
+    }
+
+    [Fact]
+    public async Task 门户向导在已联网或复测切换出口时不得标记为就绪()
+    {
+        var policy = new MonitorPolicy();
+        var creds = new InMemoryPortalCredentialStore();
+        var config = CreateConfig();
+        config.Ready = false;
+        var credential = new PortalCredential("student", "secret");
+
+        // 场景 1：已可直接联网 -> 不得跳过实际提交并标记就绪。
+        var wifiOnline = new VerificationWifiStub("CampusNet", "WLAN");
+        var testerOnline = new VerificationTesterStub([new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = "CampusNet" }]);
+        var authCalls = 0;
+        var authStub = new VerificationAuthStub(() =>
+        {
+            authCalls++;
+            return new PortalAuthResult(PortalAuthOutcome.Submitted, "ok");
+        });
+        var onlineResult = await PortalAuthVerification.VerifyAsync(
+            wifiOnline, testerOnline, authStub, creds, policy, "CampusNet", config, credential, null, CancellationToken.None);
+        Assert.False(onlineResult.Verified);
+        Assert.Equal(PortalVerificationStatus.AlreadyOnlineNotVerified, onlineResult.Status);
+        Assert.Equal(0, authCalls);
+        Assert.Null(config.LastAuthenticatedAt);
+
+        // 场景 2：真实提交后公网通了但无线出口已切换到另一 SSID -> 拒绝就绪。
+        var wifiSwitched = new VerificationWifiStub("CampusNet", "WLAN");
+        var testerSwitched = new VerificationTesterStub([
+            new ConnectivityReport
+            {
+                State = NetworkState.InternetIssue,
+                CurrentSsid = "CampusNet",
+                Ipv4 = "10.0.0.2",
+                WifiInterfaceIndex = 5,
+                PortalEvidence = PortalEvidence.Redirect,
+                PortalEntryUri = new Uri("https://portal.example.edu/portal")
+            },
+            new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = "CampusNet" }
+        ]);
+        var authSwitch = new VerificationAuthStub(() =>
+        {
+            wifiSwitched.CurrentSsid = "OtherHotspot";
+            return new PortalAuthResult(PortalAuthOutcome.Submitted, "ok");
+        });
+        var switchedResult = await PortalAuthVerification.VerifyAsync(
+            wifiSwitched, testerSwitched, authSwitch, creds, policy, "CampusNet", config, credential, null, CancellationToken.None);
+        Assert.False(switchedResult.Verified);
+        Assert.Equal(PortalVerificationStatus.RouteChanged, switchedResult.Status);
+
+        // 场景 3：真实提交且同 SSID 同网卡公网复测通过 -> 允许标记就绪。
+        var wifiOk = new VerificationWifiStub("CampusNet", "WLAN");
+        var testerOk = new VerificationTesterStub([
+            new ConnectivityReport
+            {
+                State = NetworkState.InternetIssue,
+                CurrentSsid = "CampusNet",
+                Ipv4 = "10.0.0.2",
+                WifiInterfaceIndex = 5,
+                PortalEvidence = PortalEvidence.Redirect,
+                PortalEntryUri = new Uri("https://portal.example.edu/portal")
+            },
+            new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = "CampusNet" }
+        ]);
+        var authOk = new VerificationAuthStub(() => new PortalAuthResult(PortalAuthOutcome.Submitted, "ok"));
+        var okResult = await PortalAuthVerification.VerifyAsync(
+            wifiOk, testerOk, authOk, creds, policy, "CampusNet", config, credential, null, CancellationToken.None);
+        Assert.True(okResult.Verified);
+        Assert.Equal(PortalVerificationStatus.Verified, okResult.Status);
+        Assert.NotNull(config.LastAuthenticatedAt);
+    }
+
+    private sealed class AsyncRecordingHandler(Func<HttpRequestMessage, string?, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return await responder(request, body, cancellationToken);
+        }
+    }
+
+    private sealed class VerificationWifiStub(string ssid, string adapterName) : NetGuardian.Core.Wifi.IWifiClient
+    {
+        public string? CurrentSsid { get; set; } = ssid;
+        public string AdapterName { get; set; } = adapterName;
+        public string? LastConnectionFailure => null;
+        public string? LastAdapterEnableFailure => null;
+        public Task<NetGuardian.Core.Wifi.WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new NetGuardian.Core.Wifi.WifiConnectionInfo(true, CurrentSsid is not null, CurrentSsid, AdapterName, 80));
+        public Task<NetGuardian.Core.Wifi.WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new NetGuardian.Core.Wifi.WifiAdapterDiagnostics(AdapterName, true, true, true, true, "connected", ""));
+        public Task<string?> GetCurrentSsidAsync(CancellationToken cancellationToken = default) => Task.FromResult(CurrentSsid);
+        public Task<IReadOnlyList<WifiNetwork>> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<WifiNetwork>>([]);
+        public Task<bool> ConnectAsync(string s, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> ConnectProfileAsync(string profileName, string s, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<bool> TryEnableWifiAdapterAsync(string? a = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<string?> GetSavedPasswordAsync(string s, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+        public Task<bool> SaveProfileAsync(string s, string? p, string a, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> SaveProfileAsync(string profileName, string s, string? p, string a, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> DeleteProfileAsync(string p, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
+
+    private sealed class VerificationTesterStub(IEnumerable<ConnectivityReport> reports) : NetGuardian.Core.Connectivity.IConnectivityTester
+    {
+        private readonly Queue<ConnectivityReport> _reports = new(reports);
+        public Task<ConnectivityReport> RunFullCheckAsync(MonitorPolicy policy, string? currentSsid, NetGuardian.Core.Wifi.WifiAdapterDiagnostics? wifiDiagnostics = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_reports.Dequeue());
+        public Task<ConnectivityReport> RunLightweightCheckAsync(MonitorPolicy policy, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_reports.Dequeue());
+    }
+
+    private sealed class VerificationAuthStub(Func<PortalAuthResult> onAuth) : IPortalAuthenticator
+    {
+        public Task<PortalAuthResult> AuthenticateAsync(PortalAuthRequest request, PortalCredential? credential, CancellationToken cancellationToken) =>
+            Task.FromResult(onAuth());
+        public Task<PortalInspectionResult> InspectEntryAsync(Uri entryUri, IPAddress? wifiAddress, int? interfaceIndex, bool allowInsecureHttp, CancellationToken cancellationToken) =>
+            Task.FromResult(new PortalInspectionResult(false, "", null, null, null, null, true, [], [], [], []));
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, string?, HttpResponseMessage> responder) : HttpMessageHandler
     {
         public List<Uri?> Requests { get; } = [];

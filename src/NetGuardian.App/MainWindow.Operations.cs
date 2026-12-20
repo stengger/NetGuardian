@@ -348,7 +348,11 @@ public partial class MainWindow
 
         var cfg = _settings.Notifications;
         var pending = _notificationService?.GetPendingSnapshot().Count ?? 0;
-        if (cfg.Enabled)
+        if (cfg.WebhookSecretUnreadable)
+        {
+            RemoteAlertsSummaryText.Text = string.Format(_localizer.T("RemoteAlertsSecretUnreadable"), pending);
+        }
+        else if (cfg.Enabled)
         {
             var channelLabel = cfg.Channel switch
             {
@@ -387,6 +391,7 @@ public partial class MainWindow
     private void ConfigureAlerts_Click(object sender, RoutedEventArgs e)
     {
         var svc = _notificationService ?? new AlertNotificationService(Path.GetDirectoryName(_store.Path), _fileLog);
+        var previousTarget = _settings.Notifications.ComputeTargetFingerprint();
         var dialog = new NotificationSettingsDialog(_settings.Notifications, _localizer, svc, _currentWifiInfo?.Ssid)
         {
             Owner = this
@@ -395,6 +400,12 @@ public partial class MainWindow
         {
             _settings.Notifications = dialog.ResultSettings;
             SaveSettings();
+            var nextTarget = _settings.Notifications.ComputeTargetFingerprint();
+            if (!_settings.Notifications.Enabled
+                || !string.Equals(previousTarget, nextTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                svc.ClearPending(_settings.Notifications.Enabled ? nextTarget : null);
+            }
             UpdateOperationsSupportUi();
         }
     }

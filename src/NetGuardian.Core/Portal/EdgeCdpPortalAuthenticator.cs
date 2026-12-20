@@ -155,6 +155,9 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
                     return new PortalAuthResult(PortalAuthOutcome.ControlNotFound, "预设下拉选项在页面中不存在。", sanitizedEntry);
             }
 
+            // 记录提交前可见文本，避免将登录页原本存在的静态帮助/说明文字误判为提交后的拒绝提示。
+            var beforeSubmitBody = await EvaluateStringAsync(edge, sessionId, "document.body ? document.body.innerText.slice(0, 1500) : ''", cancellationToken);
+
             var fillAndSubmitResult = await EvaluateJsonAsync(
                 edge,
                 sessionId,
@@ -193,13 +196,13 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
             if (forwarder.RejectionOutcome is { } rejection)
                 return new PortalAuthResult(rejection, forwarder.FailureDetail ?? "门户拒绝登录。", sanitizedEntry, ShouldPause: true);
 
-            // 也检查页面渲染文本是否包含明确的拒绝或过期提示。
+            // 也检查页面渲染文本是否出现提交后新增的明确拒绝或过期提示。
             var bodyHint = await EvaluateStringAsync(edge, sessionId, "document.body ? document.body.innerText.slice(0, 1500) : ''", cancellationToken);
-            if (!string.IsNullOrWhiteSpace(bodyHint))
+            switch (PortalResponseClassifier.ClassifyText(bodyHint, beforeSubmitBody))
             {
-                if (ContainsAny(bodyHint, "套餐到期", "已过期", "余额不足", "欠费", "停机", "account expired", "overdue"))
+                case PortalAuthOutcome.AccountExpired:
                     return new PortalAuthResult(PortalAuthOutcome.AccountExpired, "门户页面提示套餐到期或欠费，已暂停自动认证。", sanitizedEntry, ShouldPause: true);
-                if (ContainsAny(bodyHint, "密码错误", "用户名或密码", "认证失败", "invalid password", "wrong password", "rejected"))
+                case PortalAuthOutcome.CredentialsRejected:
                     return new PortalAuthResult(PortalAuthOutcome.CredentialsRejected, "门户页面提示账号或密码被拒绝，已暂停自动认证。", sanitizedEntry, ShouldPause: true);
             }
 
@@ -554,7 +557,4 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
         }
         return list;
     }
-
-    private static bool ContainsAny(string text, params string[] markers) =>
-        markers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
 }

@@ -12,7 +12,7 @@ $global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; Process
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
-    if ($global:NetGuardianTestState.Removing -and $TaskPath -ne '\') { throw '安全卸载必须限定根任务文件夹，不能命中其他文件夹的同名任务。' }
+    if ($TaskPath -ne '\') { throw '任务查询必须限定根任务文件夹，不能命中其他文件夹的同名任务。' }
     $state = $global:NetGuardianTestState.TaskState
     if ($global:NetGuardianTestState.Removing -and $TaskName -eq 'NetGuardian' -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'NetGuardian\stop.request'))) { $state = 'Ready' }
     [pscustomobject]@{ State = $state; Actions = @([pscustomobject]@{ Execute = $global:NetGuardianTestState.ProcessPath }) }
@@ -22,13 +22,21 @@ function Unregister-ScheduledTask {
     if ($TaskPath -ne '\') { throw '禁止注销其他任务文件夹中的同名任务。' }
     $global:NetGuardianTestState.Removed++
 }
-function Start-ScheduledTask { param($TaskName) $global:NetGuardianTestState.Starts++ }
+function Start-ScheduledTask {
+    param($TaskName, $TaskPath)
+    if ($TaskPath -ne '\') { throw '禁止启动其他任务文件夹中的同名任务。' }
+    $global:NetGuardianTestState.Starts++
+}
 function Stop-ScheduledTask {
     param($TaskName, $TaskPath)
-    if ($global:NetGuardianTestState.Removing -and $TaskPath -ne '\') { throw '禁止停止其他任务文件夹中的同名任务。' }
+    if ($TaskPath -ne '\') { throw '禁止停止其他任务文件夹中的同名任务。' }
     $global:NetGuardianTestState.Stops++
 }
-function Get-ScheduledTaskInfo { param($TaskName) [pscustomobject]@{ LastRunTime = (Get-Date).AddMinutes(-10) } }
+function Get-ScheduledTaskInfo {
+    param($TaskName, $TaskPath)
+    if ($TaskPath -ne '\') { throw '任务运行信息查询必须限定根任务文件夹。' }
+    [pscustomobject]@{ LastRunTime = (Get-Date).AddMinutes(-10) }
+}
 function Get-Process { [CmdletBinding()]param($Id) [pscustomobject]@{ Id = $global:NetGuardianTestState.ActualProcessId; Path = $global:NetGuardianTestState.ProcessPath; StartTime = $startedAt.LocalDateTime; HasExited = $false } }
 function Invoke-Watchdog { & (Join-Path $root 'scripts\watch-netguardian.ps1') -GuardianPath $guardianPath }
 function Assert-Counts($expectedStarts, $expectedStops) {
@@ -64,6 +72,27 @@ try {
     $global:NetGuardianTestState.ProcessPath = $guardianPath
     Set-Content -LiteralPath (Join-Path $statusDirectory 'guardian-status.json') -Value '{损坏'
     Invoke-Watchdog; Assert-Counts 1 1
+    # 瞬态独占读锁冲突在有限重试内恢复后，不能误杀健康守护进程。
+    Write-Heartbeat ([DateTimeOffset]::UtcNow)
+    $statusFilePath = Join-Path $statusDirectory 'guardian-status.json'
+    $lockHandle = [IO.File]::Open($statusFilePath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $unlockJob = [PowerShell]::Create()
+    [void]$unlockJob.AddScript({ param($handle) Start-Sleep -Milliseconds 180; $handle.Dispose() }).AddArgument($lockHandle)
+    $asyncUnlock = $unlockJob.BeginInvoke()
+    try {
+        Invoke-Watchdog
+        Assert-Counts 0 0
+    }
+    finally {
+        try { $unlockJob.EndInvoke($asyncUnlock) } catch { }
+        $unlockJob.Dispose()
+        try { $lockHandle.Dispose() } catch { }
+    }
+    # 核对注册脚本已限定根任务路径并使用系统绝对 powershell.exe 路径。
+    $registerText = Get-Content -Raw -LiteralPath (Join-Path $root 'scripts\register-netguardian-task.ps1')
+    if ($registerText -notmatch "Register-ScheduledTask[^\r\n]*-TaskPath\s+'\\'" -or $registerText -notmatch "WindowsPowerShell\\v1\.0\\powershell\.exe") {
+        throw '注册脚本必须限定根任务路径并使用绝对 powershell.exe 路径。'
+    }
     $fixture = Join-Path $temporaryDirectory '启动入口'
     New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'), (Join-Path $fixture 'dist\NetGuardian') -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'scripts\start-netguardian.ps1') -Destination (Join-Path $fixture 'scripts')

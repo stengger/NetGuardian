@@ -226,6 +226,75 @@ public sealed class PortalAuthDialogTests
         });
     }
 
+    [Fact]
+    public void 已联网未执行真试登时弹窗保持打开且保存待验证不解除暂停或标记就绪()
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var localizer = new Localizer();
+            var existing = new PortalAuthConfig
+            {
+                Enabled = true,
+                Ready = true,
+                Paused = true,
+                PauseReason = "密码错误",
+                CredentialId = Guid.NewGuid().ToString("N"),
+                AllowedOrigin = "https://portal.campus.invalid",
+                AllowedLoginPath = "/login",
+                UsernameSelector = "#user",
+                PasswordSelector = "#pass",
+                SubmitSelector = "#submit"
+            };
+
+            var dialog = new PortalAuthDialog(
+                localizer,
+                "CampusNet",
+                existing,
+                existingAccount: "2026001",
+                hasExistingCredential: true,
+                testHandler: (_, _, _, _) => Task.FromResult(new PortalTestFeedback(
+                    false,
+                    localizer.T("PortalTestAlreadyOnlineNotVerified"))))
+            {
+                Owner = owner,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000
+            };
+            foreach (var dictionary in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(dictionary);
+
+            Exception? failure = null;
+            dialog.Dispatcher.BeginInvoke(async () =>
+            {
+                try
+                {
+                    var test = DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalTestButton");
+                    var savePending = DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalSavePendingButton");
+
+                    test.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(50);
+
+                    Assert.True(dialog.IsVisible);
+                    Assert.Null(dialog.ResultConfig);
+
+                    savePending.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    if (dialog.IsVisible) dialog.Close();
+                }
+            }, DispatcherPriority.ContextIdle);
+
+            var result = TestDesktopWindow.ShowDialog(dialog);
+            if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+
+            Assert.True(result);
+            Assert.NotNull(dialog.ResultConfig);
+            Assert.False(dialog.ResultConfig!.Ready);
+            Assert.False(dialog.ResultConfig.CanAutoAuthenticate);
+        });
+    }
+
     private static PortalAuthDialog CreateDialog(Window owner, Localizer localizer, PortalAuthConfig? existing = null)
     {
         var dialog = new PortalAuthDialog(localizer, "CampusNet", existing)

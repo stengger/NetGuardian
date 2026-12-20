@@ -162,4 +162,70 @@ public sealed class NotificationAndBundleTests : IDisposable
         Assert.DoesNotContain("my-super-secret-hook-token", settingsJson);
         Assert.DoesNotContain("secret999", settingsJson);
     }
+
+    [Fact]
+    public async Task 更换Webhook目标或关闭规则后不得将旧队列补发至新地址()
+    {
+        var deliveredUrls = new List<string>();
+        var shouldSucceed = false;
+        var svc = new AlertNotificationService(
+            dataDirectory: _tempDir,
+            transport: (url, _, _, _) =>
+            {
+                if (!shouldSucceed) return Task.FromResult<(bool, string?)>((false, "offline"));
+                deliveredUrls.Add(url);
+                return Task.FromResult<(bool, string?)>((true, null));
+            });
+
+        var targetA = new NotificationSettings
+        {
+            Enabled = true,
+            Channel = NotificationChannelType.WeCom,
+            WebhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=group-a-secret"
+        };
+        var targetB = new NotificationSettings
+        {
+            Enabled = true,
+            Channel = NotificationChannelType.Feishu,
+            WebhookUrl = "https://open.feishu.cn/open-apis/bot/v2/hook/group-b-secret"
+        };
+
+        var msgA = new AlertNotificationMessage("a1", AlertEventKind.OfflineDetected, "A 群断网", "详情", "Lab", DateTimeOffset.UtcNow);
+        Assert.True((await svc.NotifyAsync(targetA, msgA)).QueuedForRetry);
+
+        // 磁盘队列包含目标指纹但不含明文 Webhook 地址。
+        var queueRaw = File.ReadAllText(svc.QueueFilePath);
+        Assert.DoesNotContain("group-a-secret", queueRaw, StringComparison.Ordinal);
+        Assert.Contains(targetA.ComputeTargetFingerprint(), queueRaw, StringComparison.Ordinal);
+
+        // 切换到目标 B 补发：绝对不能把 A 的旧消息发给 B。
+        shouldSucceed = true;
+        Assert.Equal(0, await svc.FlushPendingAsync(targetB));
+        Assert.Empty(deliveredUrls);
+        Assert.Empty(svc.GetPendingSnapshot());
+
+        // 历史无 TargetFingerprint 的消息同样不得发往当前目标。
+        Directory.CreateDirectory(Path.GetDirectoryName(svc.QueueFilePath)!);
+        var legacy = new[] { new AlertNotificationMessage("legacy-1", AlertEventKind.OfflineDetected, "旧消息", "体", "Lab", DateTimeOffset.UtcNow) };
+        File.WriteAllText(svc.QueueFilePath, JsonSerializer.Serialize(legacy));
+        Assert.Equal(0, await svc.FlushPendingAsync(targetB));
+        Assert.Empty(deliveredUrls);
+        Assert.Empty(svc.GetPendingSnapshot());
+
+        // 同一目标但该事件规则已关闭时也不得补发。
+        shouldSucceed = false;
+        var msgB = new AlertNotificationMessage("b1", AlertEventKind.OfflineDetected, "B 群断网", "详情", "Lab", DateTimeOffset.UtcNow);
+        Assert.True((await svc.NotifyAsync(targetB, msgB)).QueuedForRetry);
+        shouldSucceed = true;
+        var targetBDisabledRule = new NotificationSettings
+        {
+            Enabled = true,
+            Channel = targetB.Channel,
+            WebhookUrl = targetB.WebhookUrl,
+            NotifyOnOffline = false
+        };
+        Assert.Equal(0, await svc.FlushPendingAsync(targetBDisabledRule));
+        Assert.Empty(deliveredUrls);
+        Assert.Empty(svc.GetPendingSnapshot());
+    }
 }

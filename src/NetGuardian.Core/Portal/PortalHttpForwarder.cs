@@ -33,17 +33,10 @@ internal sealed class PortalHttpForwarder
         "Host", "Content-Length", "Connection", "Proxy-Connection", "Transfer-Encoding", "Accept-Encoding"
     };
 
-    private static readonly string[] AccountExpiredMarkers =
-    [
-        "套餐到期", "已过期", "余额不足", "欠费", "停机", "账户已停用", "账号已停用",
-        "account expired", "subscription expired", "overdue", "insufficient balance"
-    ];
-
-    private static readonly string[] CredentialRejectedMarkers =
-    [
-        "密码错误", "用户名或密码", "账号或密码", "认证失败", "登录失败", "无效的密码", "密码不正确",
-        "rejected", "invalid password", "wrong password", "invalid username", "authentication failed", "login failed"
-    ];
+    private sealed record SubmissionOutcomeSnapshot(
+        int StatusCode,
+        PortalAuthOutcome? RejectionOutcome,
+        string? FailureDetail);
 
     private readonly PortalAuthConfig _config;
     private readonly HttpClient _httpClient;
@@ -52,6 +45,13 @@ internal sealed class PortalHttpForwarder
     private readonly string? _usernameFieldName;
     private readonly string? _passwordFieldName;
     private readonly bool _inspectOnly;
+    private int _blockedRequests;
+    private int _submitSlot;
+    private int _submitTargetBlocked;
+    private int _payloadTransformed;
+    private int _tlsOrTransportFailed;
+    private string? _failureDetail;
+    private SubmissionOutcomeSnapshot? _submissionOutcome;
 
     public PortalHttpForwarder(
         PortalAuthConfig config,
@@ -69,15 +69,15 @@ internal sealed class PortalHttpForwarder
         _uriMapper = uriMapper;
     }
 
-    public int BlockedRequests { get; private set; }
-    public bool SubmitAttempted { get; private set; }
-    public bool SubmitCompleted { get; private set; }
-    public bool SubmitTargetBlocked { get; private set; }
-    public bool PayloadTransformed { get; private set; }
-    public bool TlsOrTransportFailed { get; private set; }
-    public int? LastSubmitStatusCode { get; private set; }
-    public PortalAuthOutcome? RejectionOutcome { get; private set; }
-    public string? FailureDetail { get; private set; }
+    public int BlockedRequests => Volatile.Read(ref _blockedRequests);
+    public bool SubmitAttempted => Volatile.Read(ref _submitSlot) != 0;
+    public bool SubmitCompleted => Volatile.Read(ref _submissionOutcome) is not null;
+    public bool SubmitTargetBlocked => Volatile.Read(ref _submitTargetBlocked) != 0;
+    public bool PayloadTransformed => Volatile.Read(ref _payloadTransformed) != 0;
+    public bool TlsOrTransportFailed => Volatile.Read(ref _tlsOrTransportFailed) != 0;
+    public int? LastSubmitStatusCode => Volatile.Read(ref _submissionOutcome)?.StatusCode;
+    public PortalAuthOutcome? RejectionOutcome => Volatile.Read(ref _submissionOutcome)?.RejectionOutcome;
+    public string? FailureDetail => Volatile.Read(ref _submissionOutcome)?.FailureDetail ?? Volatile.Read(ref _failureDetail);
 
     public async Task<PortalForwardedResponse> ForwardAsync(PortalForwardedRequest request, CancellationToken token)
     {
@@ -86,7 +86,7 @@ internal sealed class PortalHttpForwarder
             || !(uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
                  || (_config.AllowInsecureHttp && uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase))))
         {
-            BlockedRequests++;
+            Interlocked.Increment(ref _blockedRequests);
             return Denied("不允许的协议或非法请求地址。");
         }
 
@@ -95,37 +95,37 @@ internal sealed class PortalHttpForwarder
 
         if (_inspectOnly && isSubmission)
         {
-            BlockedRequests++;
+            Interlocked.Increment(ref _blockedRequests);
             return Denied("探测阶段禁止提交表单。");
         }
 
         if (isSubmission)
         {
-            // 每轮对同一认证站点最多放行一次提交请求。
-            if (SubmitAttempted)
+            // 每轮对同一认证站点最多放行一次提交请求。先快速拒绝已提交后的额外请求。
+            if (Volatile.Read(ref _submitSlot) != 0)
             {
-                BlockedRequests++;
+                Interlocked.Increment(ref _blockedRequests);
                 return Denied("本轮认证已发出过提交请求，阻断额外上传。");
             }
 
             if (!_config.MatchesSubmitUri(uri))
             {
-                BlockedRequests++;
-                SubmitTargetBlocked = true;
-                FailureDetail ??= $"提交目标与已验证配置不符：{PortalDiscoveryResult.SanitizeUri(uri)}";
-                return Denied(FailureDetail);
+                Interlocked.Increment(ref _blockedRequests);
+                Volatile.Write(ref _submitTargetBlocked, 1);
+                var detail = RecordFailureDetail($"提交目标与已验证配置不符：{PortalDiscoveryResult.SanitizeUri(uri)}");
+                return Denied(detail);
             }
         }
         else if (method is not ("GET" or "HEAD"))
         {
-            BlockedRequests++;
+            Interlocked.Increment(ref _blockedRequests);
             return Denied($"不支持的请求方法：{method}");
         }
         else
         {
             if (!IsAllowedReadOrigin(uri))
             {
-                BlockedRequests++;
+                Interlocked.Increment(ref _blockedRequests);
                 return Denied($"已拦截跨站静态资源或跳转：{PortalDiscoveryResult.SanitizeUri(uri)}");
             }
         }
@@ -137,16 +137,21 @@ internal sealed class PortalHttpForwarder
         {
             if (!TrySubstituteMarkers(outgoingContentType, request.PostData, out var replacedBody, out var normalizedType))
             {
-                PayloadTransformed = true;
-                BlockedRequests++;
-                FailureDetail ??= "页面在提交前变换或破坏了凭据字段，已终止自动登录。";
-                return Denied(FailureDetail);
+                Volatile.Write(ref _payloadTransformed, 1);
+                Interlocked.Increment(ref _blockedRequests);
+                var detail = RecordFailureDetail("页面在提交前变换或破坏了凭据字段，已终止自动登录。");
+                return Denied(detail);
             }
             outgoingBody = replacedBody;
             outgoingContentType = normalizedType;
         }
 
-        if (isSubmission) SubmitAttempted = true;
+        if (isSubmission && Interlocked.CompareExchange(ref _submitSlot, 1, 0) != 0)
+        {
+            // 并发到达的第二个提交请求在白名单和替换校验后被原子门阻断；名额一经占用不再归还。
+            Interlocked.Increment(ref _blockedRequests);
+            return Denied("本轮认证已发出过提交请求，阻断额外上传。");
+        }
 
         var targetUri = _uriMapper is not null ? _uriMapper(uri) : uri;
         using var message = new HttpRequestMessage(new HttpMethod(method), targetUri);
@@ -169,6 +174,7 @@ internal sealed class PortalHttpForwarder
             using var response = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token);
             var body = await ReadBoundedBytesAsync(response.Content, MaxResponseBytes, token);
             var responseHeaders = new List<KeyValuePair<string, string>>();
+            string? responseContentType = null;
             foreach (var h in response.Headers)
             {
                 if (h.Key.Equals("Location", StringComparison.OrdinalIgnoreCase))
@@ -180,7 +186,11 @@ internal sealed class PortalHttpForwarder
             {
                 if (h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
-                    foreach (var v in h.Value) responseHeaders.Add(new KeyValuePair<string, string>(h.Key, v));
+                    foreach (var v in h.Value)
+                    {
+                        responseContentType ??= v;
+                        responseHeaders.Add(new KeyValuePair<string, string>(h.Key, v));
+                    }
                 }
             }
             if (!responseHeaders.Any(h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
@@ -188,25 +198,28 @@ internal sealed class PortalHttpForwarder
 
             if (isSubmission)
             {
-                SubmitCompleted = true;
-                LastSubmitStatusCode = (int)response.StatusCode;
-                AnalyzeSubmissionResponse(response.StatusCode, body);
+                // 先完成拒绝/到期判定，再一次性原子发布提交结果，避免轮询线程提前读到未完成的 RejectionOutcome。
+                var (rejection, rejectionDetail) = AnalyzeSubmissionResponse(response.StatusCode, body, responseContentType);
+                Volatile.Write(ref _submissionOutcome, new SubmissionOutcomeSnapshot(
+                    (int)response.StatusCode,
+                    rejection,
+                    rejectionDetail));
             }
 
             return new PortalForwardedResponse(true, (int)response.StatusCode, responseHeaders, body);
         }
         catch (HttpRequestException ex)
         {
-            TlsOrTransportFailed = true;
-            FailureDetail ??= ex.InnerException is AuthenticationException
+            Volatile.Write(ref _tlsOrTransportFailed, 1);
+            var detail = RecordFailureDetail(ex.InnerException is AuthenticationException
                 ? "门户证书校验失败。"
-                : $"门户网络请求失败：{ex.Message}";
-            return Denied(FailureDetail);
+                : $"门户网络请求失败：{ex.Message}");
+            return Denied(detail);
         }
         catch (TaskCanceledException) when (!token.IsCancellationRequested)
         {
-            FailureDetail ??= "门户请求超时。";
-            return Denied(FailureDetail);
+            var detail = RecordFailureDetail("门户请求超时。");
+            return Denied(detail);
         }
     }
 
@@ -343,22 +356,30 @@ internal sealed class PortalHttpForwarder
         return true;
     }
 
-    private void AnalyzeSubmissionResponse(HttpStatusCode statusCode, byte[] body)
+    private string RecordFailureDetail(string detail)
     {
-        var text = body.Length > 0 ? Encoding.UTF8.GetString(body) : "";
-        if (AccountExpiredMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase)))
+        return Interlocked.CompareExchange(ref _failureDetail, detail, null) ?? detail;
+    }
+
+    private static (PortalAuthOutcome? Outcome, string? Detail) AnalyzeSubmissionResponse(
+        HttpStatusCode statusCode,
+        byte[] body,
+        string? contentType)
+    {
+        var text = PortalResponseClassifier.DecodeBodyText(body, contentType);
+        var classified = PortalResponseClassifier.ClassifyText(text);
+        if (classified == PortalAuthOutcome.AccountExpired)
         {
-            RejectionOutcome = PortalAuthOutcome.AccountExpired;
-            FailureDetail = "门户返回套餐到期或欠费提示，已暂停自动提交。";
-            return;
+            return (PortalAuthOutcome.AccountExpired, "门户返回套餐到期或欠费提示，已暂停自动提交。");
         }
 
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            || CredentialRejectedMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase)))
+            || classified == PortalAuthOutcome.CredentialsRejected)
         {
-            RejectionOutcome = PortalAuthOutcome.CredentialsRejected;
-            FailureDetail = $"门户拒绝登录（HTTP {(int)statusCode}），已暂停自动提交。";
+            return (PortalAuthOutcome.CredentialsRejected, $"门户拒绝登录（HTTP {(int)statusCode}），已暂停自动提交。");
         }
+
+        return (null, null);
     }
 
     private static List<KeyValuePair<string, string>> ParseFormUrlEncoded(string query)

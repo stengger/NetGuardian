@@ -461,6 +461,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _feedbackText.Text = message;
         _feedbackText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "StatusDangerBrush" : "StatusInfoBrush");
         _feedbackText.Visibility = Visibility.Visible;
+        _feedbackText.BringIntoView();
     }
 
     private static void AddField(Panel parent, string label, Control control)

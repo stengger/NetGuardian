@@ -116,6 +116,7 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
 
         TestResultText = new TextBlock
         {
+            Text = initial.WebhookSecretUnreadable ? _localizer.T("NotificationSecretUnreadableWarning") : string.Empty,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 4)
         };

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NetGuardian.Core.Runtime;
@@ -83,6 +84,36 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>
+    /// 在跨进程写锁保护下执行主配置文件的读-改-写，避免后台局部更新覆盖界面并发保存的新配置。
+    /// 仅操作有效主文件；主文件缺失、损坏或不可读时不回退备份，也不写入。
+    /// </summary>
+    public bool TryUpdatePrimary(Func<AppSettings, bool> mutator, out AppSettings? updatedSettings)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+        updatedSettings = null;
+        lock (_syncRoot)
+        {
+            try
+            {
+                using var lease = AtomicStateFile.Acquire(Path);
+                if (!TryRead(Path, out var current, out var unavailable) || unavailable is not null)
+                    return false;
+                if (!mutator(current))
+                    return false;
+                Normalize(current);
+                var json = SerializeForStorage(current);
+                AtomicStateFile.Write(Path, json, BackupPath);
+                updatedSettings = current;
+                return true;
+            }
+            catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+            {
+                return false;
+            }
+        }
+    }
+
     private static void Normalize(AppSettings settings)
     {
         settings.ExcludedWifiSsids ??= [];
@@ -133,7 +164,7 @@ public sealed class SettingsStore
             settings = loaded;
             return true;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidOperationException or CryptographicException)
         {
             return false;
         }
@@ -151,11 +182,14 @@ public sealed class SettingsStore
 
     private static string SerializeForStorage(AppSettings settings)
     {
-        var node = JsonNode.Parse(JsonSerializer.Serialize(settings, JsonOptions))?.AsObject()
+        var node = JsonNode.Parse(JsonSerializer.Serialize(settings, JsonOptions)) as JsonObject
             ?? throw new JsonException("无法序列化应用配置。");
         if (node["notifications"] is JsonObject notifications)
         {
-            notifications["webhookUrl"] = DpapiSecretProtection.Protect(settings.Notifications?.WebhookUrl ?? string.Empty);
+            var storedWebhook = settings.Notifications is { WebhookSecretUnreadable: true, WebhookUrl.Length: 0, PreservedProtectedWebhookUrl.Length: > 0 }
+                ? settings.Notifications.PreservedProtectedWebhookUrl
+                : DpapiSecretProtection.Protect(settings.Notifications?.WebhookUrl ?? string.Empty);
+            notifications["webhookUrl"] = storedWebhook;
         }
 
         return node.ToJsonString(JsonOptions);
@@ -163,14 +197,42 @@ public sealed class SettingsStore
 
     private static AppSettings? DeserializeFromStorage(string json)
     {
-        var node = JsonNode.Parse(json)?.AsObject();
-        if (node is null) return null;
-        if (node["notifications"] is JsonObject notifications
-            && notifications["webhookUrl"]?.GetValue<string>() is { } storedWebhook)
+        if (JsonNode.Parse(json) is not JsonObject node) return null;
+        string? preservedProtectedWebhook = null;
+        var webhookSecretUnreadable = false;
+
+        if (node.TryGetPropertyValue("notifications", out var notificationsNode) && notificationsNode is not null)
         {
-            notifications["webhookUrl"] = DpapiSecretProtection.Unprotect(storedWebhook);
+            if (notificationsNode is not JsonObject notifications)
+                throw new JsonException("notifications 字段必须为 JSON 对象。");
+            if (notifications.TryGetPropertyValue("webhookUrl", out var webhookNode) && webhookNode is not null)
+            {
+                if (webhookNode is not JsonValue value || !value.TryGetValue<string>(out var storedWebhook))
+                    throw new JsonException("notifications.webhookUrl 必须为字符串。");
+
+                try
+                {
+                    notifications["webhookUrl"] = DpapiSecretProtection.Unprotect(storedWebhook);
+                }
+                catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
+                {
+                    // 单字段密文不可解密时隔离处理，避免整份配置判定损坏或回退旧备份恢复已撤销的授权。
+                    notifications["webhookUrl"] = string.Empty;
+                    webhookSecretUnreadable = true;
+                    preservedProtectedWebhook = storedWebhook;
+                }
+            }
         }
 
-        return node.Deserialize<AppSettings>(JsonOptions);
+        var loaded = node.Deserialize<AppSettings>(JsonOptions);
+        if (loaded is not null && webhookSecretUnreadable)
+        {
+            loaded.Notifications ??= new();
+            loaded.Notifications.WebhookUrl = string.Empty;
+            loaded.Notifications.WebhookSecretUnreadable = true;
+            loaded.Notifications.PreservedProtectedWebhookUrl = preservedProtectedWebhook;
+        }
+
+        return loaded;
     }
 }

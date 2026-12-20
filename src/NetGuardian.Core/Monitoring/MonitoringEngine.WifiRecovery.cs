@@ -238,6 +238,7 @@ public sealed partial class MonitoringEngine
                     _failureStreak = _failedRecoveryRounds = 0;
                     ResetBackupRetry();
                     _previousSwitchFailures.Clear();
+                    RecordSwitchedAwayFromWifi(currentSsid);
                     if (!attempt.PortalReported) Raise(EngineEventKind.RecoveryWifiConnected, ssid);
                     return (true, true, nearbyNetworks);
                 }

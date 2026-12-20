@@ -119,6 +119,107 @@ public sealed class UpdateReleaseNotesTests
         });
     }
 
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "light")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "dark")]
+    public void 本次发布说明与新增提示弹窗在明暗主题下正常渲染(Wpf.Ui.Appearance.ApplicationTheme theme, string suffix)
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var notesPath = Path.Combine(repoRoot, "docs", "2026-12-20-release-1.8.10.md");
+        Assert.True(File.Exists(notesPath), notesPath);
+        var notes = File.ReadAllText(notesPath);
+
+        DesktopFixture.Run(owner =>
+        {
+            var localizer = new Localizer();
+
+            // 1. 发布说明弹窗
+            var releaseDialog = new ReleaseNotesDialog(localizer, new Version(1, 8, 10), notes)
+            {
+                Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
+            };
+            foreach (var dict in owner.Resources.MergedDictionaries) releaseDialog.Resources.MergedDictionaries.Add(dict);
+            try
+            {
+                TestDesktopWindow.Show(releaseDialog);
+                releaseDialog.UpdateLayout();
+                var view = Assert.Single(DesktopFixture.Descendants(releaseDialog).OfType<ReleaseNotesView>());
+                Assert.Contains("配置安全与跨进程一致性", view.GetPlainText());
+                Assert.Contains("网页自动认证加固", view.GetPlainText());
+                DesktopFixture.Save(releaseDialog, $"release-notes-1.8.10-{suffix}.png");
+            }
+            finally { releaseDialog.Close(); }
+
+            // 2. 远程告警密文不可解密提示弹窗
+            var svc = new NetGuardian.Core.Notifications.AlertNotificationService(Path.GetTempPath());
+            var unreadable = new NetGuardian.Core.Notifications.NotificationSettings
+            {
+                Enabled = true,
+                Channel = NetGuardian.Core.Notifications.NotificationChannelType.WeCom,
+                WebhookSecretUnreadable = true,
+                PreservedProtectedWebhookUrl = "dpapi:v1:invalid"
+            };
+            var alertDialog = new NotificationSettingsDialog(unreadable, localizer, svc, "Campus-5G")
+            {
+                Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
+            };
+            foreach (var dict in owner.Resources.MergedDictionaries) alertDialog.Resources.MergedDictionaries.Add(dict);
+            try
+            {
+                TestDesktopWindow.Show(alertDialog);
+                alertDialog.UpdateLayout();
+                Assert.True(alertDialog.TestResultText.ActualHeight > 0);
+                DesktopFixture.Save(alertDialog, $"alert-unreadable-{suffix}.png");
+            }
+            finally { alertDialog.Close(); }
+
+            // 3. 门户向导“已联网未执行真试登”提示
+            var portalDialog = new PortalAuthDialog(
+                localizer,
+                "Campus-5G",
+                new NetGuardian.Core.Models.PortalAuthConfig
+                {
+                    Enabled = true,
+                    Ready = false,
+                    CredentialId = Guid.NewGuid().ToString("N"),
+                    AllowedOrigin = "https://portal.campus.invalid",
+                    AllowedLoginPath = "/login",
+                    UsernameSelector = "#user",
+                    PasswordSelector = "#pass",
+                    SubmitSelector = "#submit"
+                },
+                existingAccount: "student",
+                hasExistingCredential: true,
+                testHandler: (_, _, _, _) => Task.FromResult(new PortalTestFeedback(false, localizer.T("PortalTestAlreadyOnlineNotVerified"))))
+            {
+                Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
+            };
+            foreach (var dict in owner.Resources.MergedDictionaries) portalDialog.Resources.MergedDictionaries.Add(dict);
+            try
+            {
+                TestDesktopWindow.Show(portalDialog);
+                var testBtn = DesktopFixture.Descendants(portalDialog).OfType<Button>().Single(b => b.Name == "PortalTestButton");
+                testBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                portalDialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                portalDialog.UpdateLayout();
+                DesktopFixture.Save(portalDialog, $"portal-online-warning-{suffix}.png");
+            }
+            finally { portalDialog.Close(); }
+
+            // 4. 守护页远程告警摘要卡片密文不可解密提示
+            DesktopFixture.ShowPage(owner, "PolicyPanel");
+            var summary = (TextBlock)owner.FindName("RemoteAlertsSummaryText");
+            var card = (FrameworkElement)owner.FindName("RemoteAlertsCard");
+            summary.Text = string.Format(localizer.T("RemoteAlertsSecretUnreadable"), 2);
+            DesktopFixture.Layout(owner, 1180, 760);
+            card.BringIntoView();
+            owner.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            owner.UpdateLayout();
+            Assert.True(summary.ActualHeight > 0);
+            DesktopFixture.Save(owner, $"policy-remote-alerts-{suffix}.png");
+        }, theme);
+    }
+
     [Fact]
     public void 更新日志只把Https链接渲染为可导航链接()
     {

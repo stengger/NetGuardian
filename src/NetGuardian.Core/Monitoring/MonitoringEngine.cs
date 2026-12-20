@@ -181,6 +181,7 @@ public sealed partial class MonitoringEngine : IDisposable
         _networkSubscription = null;
         _networkChangeDue = null;
         _resumeNotBefore = null;
+        _lastPrimaryFailbackCheckAt = null;
         _timer?.Dispose();
         _timer = null;
         NextCheckAt = null;
@@ -943,7 +944,7 @@ public sealed partial class MonitoringEngine : IDisposable
         if (authResult.ShouldPause)
         {
             lock (_lifecycle) _pausedPortalSince[profile.Ssid] = _time.GetUtcNow();
-            Raise(EngineEventKind.RecoveryPortalAuthPaused, profile.Ssid, authResult.Detail);
+            Raise(EngineEventKind.RecoveryPortalAuthPaused, profile.Ssid, authResult.Detail, config.CredentialId);
             return (false, true);
         }
 

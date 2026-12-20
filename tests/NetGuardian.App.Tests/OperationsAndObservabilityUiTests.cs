@@ -100,6 +100,47 @@ public sealed class OperationsAndObservabilityUiTests
             Assert.True(dialog.ResultSettings.Enabled);
             Assert.Equal(NotificationChannelType.Feishu, dialog.ResultSettings.Channel);
             Assert.Contains("hook/test-1234", dialog.ResultSettings.WebhookUrl);
+
+            // 无法解密历史 Webhook 密文时，弹窗应展示明确提示，用户重新输入保存后清除不可读状态。
+            var unreadable = new NotificationSettings
+            {
+                Enabled = true,
+                Channel = NotificationChannelType.WeCom,
+                WebhookUrl = string.Empty,
+                WebhookSecretUnreadable = true,
+                PreservedProtectedWebhookUrl = "dpapi:v1:invalid"
+            };
+            var warnDialog = new NotificationSettingsDialog(unreadable, localizer, svc, "Lab-WiFi")
+            {
+                Owner = window,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000
+            };
+            foreach (var dictionary in window.Resources.MergedDictionaries)
+            {
+                warnDialog.Resources.MergedDictionaries.Add(dictionary);
+            }
+            Assert.Contains("无法", warnDialog.TestResultText.Text);
+
+            Exception? warnFailure = null;
+            warnDialog.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    warnDialog.WebhookUrlTextBox.Text = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fresh";
+                    warnDialog.SaveButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }
+                catch (Exception ex)
+                {
+                    warnFailure = ex;
+                    warnDialog.DialogResult = false;
+                }
+            });
+            var warnOk = TestDesktopWindow.ShowDialog(warnDialog);
+            if (warnFailure is not null) ExceptionDispatchInfo.Capture(warnFailure).Throw();
+            Assert.True(warnOk);
+            Assert.False(warnDialog.ResultSettings.WebhookSecretUnreadable);
+            Assert.Equal("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fresh", warnDialog.ResultSettings.WebhookUrl);
         });
     }
 

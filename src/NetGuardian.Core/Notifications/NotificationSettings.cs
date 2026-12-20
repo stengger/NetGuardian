@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace NetGuardian.Core.Notifications;
 
@@ -30,7 +32,8 @@ public sealed record AlertNotificationMessage(
     string Body,
     string? Ssid,
     DateTimeOffset CreatedAtUtc,
-    int AttemptCount = 0);
+    int AttemptCount = 0,
+    string? TargetFingerprint = null);
 
 /// <summary>远程告警通知配置。</summary>
 public sealed class NotificationSettings
@@ -45,6 +48,14 @@ public sealed class NotificationSettings
     public int TimeoutSeconds { get; set; } = 8;
     public int MaxQueuedItems { get; set; } = 20;
 
+    /// <summary>当前设备无法解密磁盘中的 DPAPI 密文时置位；禁用通知发送但保留原密文不被普通保存覆盖。</summary>
+    [JsonIgnore]
+    public bool WebhookSecretUnreadable { get; set; }
+
+    /// <summary>保留无法解密的原始 DPAPI 密文，避免无关设置保存时静默清空。</summary>
+    [JsonIgnore]
+    public string? PreservedProtectedWebhookUrl { get; set; }
+
     public void Normalize()
     {
         if (!Enum.IsDefined(Channel))
@@ -53,6 +64,11 @@ public sealed class NotificationSettings
         }
 
         WebhookUrl = (WebhookUrl ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(WebhookUrl))
+        {
+            WebhookSecretUnreadable = false;
+            PreservedProtectedWebhookUrl = null;
+        }
         TimeoutSeconds = Math.Clamp(TimeoutSeconds, 3, 30);
         MaxQueuedItems = Math.Clamp(MaxQueuedItems, 5, 50);
     }
@@ -60,8 +76,24 @@ public sealed class NotificationSettings
     public bool IsConfigured()
     {
         return Enabled
+            && !WebhookSecretUnreadable
             && Uri.TryCreate(WebhookUrl, UriKind.Absolute, out var uri)
             && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+    }
+
+    /// <summary>生成不含明文密钥的推送目标指纹，用于隔离不同 Webhook / 渠道的离线告警队列。</summary>
+    public string ComputeTargetFingerprint()
+    {
+        var trimmedUrl = (WebhookUrl ?? string.Empty).Trim();
+        if (WebhookSecretUnreadable
+            || !Uri.TryCreate(trimmedUrl, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return string.Empty;
+        }
+
+        var material = $"v1|{(int)Channel}|{trimmedUrl}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
     }
 
     public bool ShouldNotify(AlertEventKind kind)

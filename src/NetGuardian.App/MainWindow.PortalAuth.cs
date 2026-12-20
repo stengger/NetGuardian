@@ -125,63 +125,29 @@ public partial class MainWindow
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, opToken);
             var ct = linked.Token;
 
-            PortalCredential? effectiveCredential = newCredential;
-            if (draft.Mode == PortalAuthMode.CredentialsForm && effectiveCredential is null)
-            {
-                if (string.IsNullOrWhiteSpace(draft.CredentialId) || !_portalCredentials.TryLoad(draft.CredentialId, out effectiveCredential) || effectiveCredential is null)
-                {
-                    outcome = new PortalTestFeedback(false, _localizer.T("PortalValidationFieldsRequired"));
-                    return false;
-                }
-            }
-
-            var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(ct);
-            var connection = await _wifi.GetConnectionInfoAsync(ct);
-            if (!connection.ReadSucceeded || !connection.Connected || !SsidEquals(connection.Ssid, profile.Ssid))
-            {
-                outcome = new PortalTestFeedback(false, string.Format(_localizer.T("ManualWifiFailed"), DisplaySsid(profile.Ssid)));
-                return false;
-            }
-
-            var before = await _connectivityTester.RunFullCheckAsync(policySnapshot, profile.Ssid, diagnostics, ct);
-            if (before.Ok)
-            {
-                draft.LastAuthenticatedAt = DateTimeOffset.Now;
-                outcome = new PortalTestFeedback(true, _localizer.T("PortalTestPassed"), draft);
-                return true;
-            }
-
-            var entryUri = before.PortalEntryUri ?? knownEntryUri;
-            if (entryUri is null)
-            {
-                outcome = new PortalTestFeedback(false, _localizer.T("PortalDetectNotNeeded"));
-                return false;
-            }
-
-            IPAddress.TryParse(before.Ipv4, out var wifiAddress);
-            var authResult = await _portalAuthenticator.AuthenticateAsync(
-                new PortalAuthRequest(profile.Ssid, draft, entryUri, wifiAddress, before.WifiInterfaceIndex),
-                effectiveCredential,
+            var verification = await PortalAuthVerification.VerifyAsync(
+                _wifi,
+                _connectivityTester,
+                _portalAuthenticator,
+                _portalCredentials,
+                policySnapshot,
+                profile.Ssid,
+                draft,
+                newCredential,
+                knownEntryUri,
                 ct);
 
-            if (authResult.Outcome is not (PortalAuthOutcome.Submitted or PortalAuthOutcome.AlreadyOnline))
+            outcome = verification.Status switch
             {
-                outcome = new PortalTestFeedback(false, authResult.Detail);
-                return false;
-            }
-
-            var afterDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(ct);
-            var after = await _connectivityTester.RunFullCheckAsync(policySnapshot, profile.Ssid, afterDiagnostics, ct);
-            if (!after.Ok)
-            {
-                outcome = new PortalTestFeedback(false, $"{after.State} · {after.Summary}");
-                return false;
-            }
-
-            draft.LastAuthenticatedAt = DateTimeOffset.Now;
-            draft.LastFailureSummary = null;
-            outcome = new PortalTestFeedback(true, _localizer.T("PortalTestPassed"), draft);
-            return true;
+                PortalVerificationStatus.Verified => new PortalTestFeedback(true, _localizer.T("PortalTestPassed"), verification.VerifiedConfig),
+                PortalVerificationStatus.CredentialMissing => new PortalTestFeedback(false, _localizer.T("PortalValidationFieldsRequired")),
+                PortalVerificationStatus.WifiNotConnected => new PortalTestFeedback(false, string.Format(_localizer.T("ManualWifiFailed"), DisplaySsid(profile.Ssid))),
+                PortalVerificationStatus.AlreadyOnlineNotVerified => new PortalTestFeedback(false, _localizer.T("PortalTestAlreadyOnlineNotVerified")),
+                PortalVerificationStatus.EntryNotFound => new PortalTestFeedback(false, _localizer.T("PortalDetectNotNeeded")),
+                PortalVerificationStatus.RouteChanged => new PortalTestFeedback(false, _localizer.T("PortalTestRouteChanged")),
+                _ => new PortalTestFeedback(false, verification.Detail ?? _localizer.T("ActionCancelled"))
+            };
+            return verification.Verified;
         });
 
         return outcome ?? new PortalTestFeedback(false, _localizer.T("ActionCancelled"));

@@ -209,9 +209,203 @@ public sealed class OpsControlAndFailbackTests
         }
     }
 
+    [Fact]
+    public async Task 稳态轻量健康轮询到期可触发主网回切且主网不可见时不重复扫描()
+    {
+        var clock = new DrivenFailbackClock(new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(8)));
+        var policy = new MonitorPolicy
+        {
+            CheckIntervalSeconds = 60,
+            EnablePrimaryFailback = true,
+            PrimaryFailbackIntervalMinutes = 10
+        };
+        policy.Normalize();
+
+        var profiles = new[]
+        {
+            new WifiProfile { Ssid = "Primary-WiFi", Priority = 0, Enabled = true, AutoConnect = true, CredentialSaved = true },
+            new WifiProfile { Ssid = "Backup-WiFi", Priority = 1, Enabled = true, AutoConnect = true, CredentialSaved = true }
+        };
+
+        var primaryVisible = false;
+        var scanCount = 0;
+        var wifi = new StubWifiClient("Backup-WiFi", [])
+        {
+            ScanProvider = () =>
+            {
+                scanCount++;
+                return primaryVisible
+                    ? [new WifiNetwork("Primary-WiFi", 88, "WPA2-Personal", "CCMP", true, true)]
+                    : [new WifiNetwork("Backup-WiFi", 75, "WPA2-Personal", "CCMP", true, true)];
+            }
+        };
+
+        var lightChecks = 0;
+        var tester = new StubConnectivityTester((ssid, lightweight) =>
+        {
+            if (lightweight) lightChecks++;
+            return new ConnectivityReport
+            {
+                IsLightweight = lightweight,
+                State = NetworkState.Healthy,
+                CurrentSsid = lightweight ? null : ssid,
+                Summary = "ok"
+            };
+        });
+
+        var events = new List<EngineEventArgs>();
+        using var engine = new MonitoringEngine(
+            wifi,
+            tester,
+            new StubCommandRunner(),
+            () => policy,
+            () => profiles,
+            timeProvider: clock)
+        {
+            WifiValidationTimeout = TimeSpan.FromSeconds(2),
+            SsidPollInterval = TimeSpan.FromMilliseconds(10)
+        };
+        engine.EngineEvent += (_, e) => events.Add(e);
+        engine.Start();
+
+        // 首次完整检测：主网不可见，扫描 1 次并记录检查时间。
+        await engine.CheckNowAsync();
+        Assert.Equal(1, scanCount);
+        Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.PrimaryFailbackStarted);
+
+        // 连续推进 5 轮轻量检测（共 5 分钟 < 10 分钟间隔）：主网即使不可见也不应每轮额外扫描。
+        for (var i = 0; i < 5; i++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await WaitIdleAsync(engine);
+        }
+        Assert.True(lightChecks >= 5);
+        Assert.Equal(1, scanCount);
+
+        // 主网恢复可见，再推进至超过 10 分钟间隔，在纯轻量健康轮询下应成功回切主网。
+        primaryVisible = true;
+        for (var i = 0; i < 6; i++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await WaitIdleAsync(engine);
+        }
+
+        Assert.Contains(events, e => e.Kind == EngineEventKind.PrimaryFailbackStarted);
+        Assert.Contains(events, e => e.Kind == EngineEventKind.PrimaryFailbackSucceeded);
+        Assert.Equal("Primary-WiFi", wifi.CurrentSsid);
+    }
+
+    [Fact]
+    public async Task 主网故障切至备用网后冷却期内不会因后续完整检测立即回切()
+    {
+        var clock = new DrivenFailbackClock(new DateTimeOffset(2026, 12, 20, 11, 0, 0, TimeSpan.FromHours(8)));
+        var policy = new MonitorPolicy
+        {
+            ConsecutiveFailuresBeforeRecovery = 1,
+            RecoveryCooldownSeconds = 60,
+            EnableCurrentWifiReconnect = false,
+            EnableAutoSwitch = true,
+            EnablePrimaryFailback = true,
+            PrimaryFailbackIntervalMinutes = 10
+        };
+        policy.Normalize();
+
+        var profiles = new[]
+        {
+            new WifiProfile { Ssid = "Primary-WiFi", Priority = 0, Enabled = true, AutoConnect = true, CredentialSaved = true },
+            new WifiProfile { Ssid = "Backup-WiFi", Priority = 1, Enabled = true, AutoConnect = true, CredentialSaved = true }
+        };
+
+        var wifi = new StubWifiClient(
+            "Primary-WiFi",
+            [
+                new WifiNetwork("Primary-WiFi", 90, "WPA2-Personal", "CCMP", true, true),
+                new WifiNetwork("Backup-WiFi", 80, "WPA2-Personal", "CCMP", true, true)
+            ]);
+
+        var tester = new StubConnectivityTester((ssid, _) =>
+            ssid == "Backup-WiFi"
+                ? new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = ssid, Summary = "backup ok" }
+                : new ConnectivityReport { State = NetworkState.InternetIssue, CurrentSsid = ssid, Summary = "primary broken" });
+
+        var events = new List<EngineEventArgs>();
+        using var engine = new MonitoringEngine(
+            wifi,
+            tester,
+            new StubCommandRunner(),
+            () => policy,
+            () => profiles,
+            timeProvider: clock)
+        {
+            WifiValidationTimeout = TimeSpan.FromSeconds(2),
+            SsidPollInterval = TimeSpan.FromMilliseconds(10)
+        };
+        engine.EngineEvent += (_, e) => events.Add(e);
+        engine.Start();
+
+        // 第一轮：主网故障并成功切换至备用网。
+        await engine.CheckNowAsync();
+        Assert.Equal("Backup-WiFi", wifi.CurrentSsid);
+        Assert.Contains(events, e => e.Kind == EngineEventKind.RecoveryWifiConnected);
+
+        // 1 秒后网络变化触发一次完整检测：仍在回切冷却期内，绝对不能立即回切刚失败的主网。
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await engine.CheckNowAsync();
+        Assert.DoesNotContain(events, e => e.Kind == EngineEventKind.PrimaryFailbackStarted);
+        Assert.Equal("Backup-WiFi", wifi.CurrentSsid);
+    }
+
+    private static async Task WaitIdleAsync(MonitoringEngine engine)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(3);
+        while (engine.IsChecking && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+        await Task.Delay(20);
+    }
+
+    private sealed class DrivenFailbackClock(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        private readonly List<DrivenTimer> _timers = [];
+        public override DateTimeOffset GetUtcNow() => _now.ToUniversalTime();
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new DrivenTimer(this, callback, state);
+            _timers.Add(timer);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+        public void Advance(TimeSpan elapsed)
+        {
+            _now += elapsed;
+            foreach (var timer in _timers.ToArray()) timer.Fire();
+        }
+        private sealed class DrivenTimer(DrivenFailbackClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            private DateTimeOffset? _due;
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                _due = dueTime == Timeout.InfiniteTimeSpan ? null : clock._now + dueTime;
+                return true;
+            }
+            public void Fire()
+            {
+                if (_due is null || _due > clock._now) return;
+                _due = null;
+                callback(state);
+            }
+            public void Dispose() => _due = null;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
     private sealed class StubWifiClient : IWifiClient
     {
         private readonly IReadOnlyList<WifiNetwork> _scanList;
+        public Func<IReadOnlyList<WifiNetwork>>? ScanProvider { get; init; }
         public string? CurrentSsid { get; set; }
         public string? LastConnectionFailure => null;
         public string? LastAdapterEnableFailure => null;
@@ -242,7 +436,7 @@ public sealed class OpsControlAndFailbackTests
             => Task.FromResult(true);
 
         public Task<WifiRecoveryScan> ScanForRecoveryAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new WifiRecoveryScan(WifiScanStatus.Completed, _scanList));
+            => Task.FromResult(new WifiRecoveryScan(WifiScanStatus.Completed, ScanProvider?.Invoke() ?? _scanList));
 
         public Task<WifiProfileInventory> GetProfileInventoryAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new WifiProfileInventory(true, []));

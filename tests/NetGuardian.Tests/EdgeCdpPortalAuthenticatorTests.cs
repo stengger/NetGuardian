@@ -314,13 +314,14 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
         var authenticator = CreateAuthenticator();
         var cred = new PortalCredential(TestUser, TestPassword);
 
-        // 1. 首次表单认证成功 + 2. JSON 表单 + 3. 过期后新会话 + 4. 受限直填（前端加密密码场景）
+        // 1. 首次表单认证成功 + 2. JSON 表单 + 3. 过期后新会话 + 4. 受限直填（前端加密密码场景）+ 5. 含静态提示文案的 AJAX 表单
         foreach (var (name, strategy) in new[]
         {
             ("首次认证", PortalFillStrategy.PlaceholderSubstitution),
             ("JSON 表单", PortalFillStrategy.PlaceholderSubstitution),
             ("过期后新会话", PortalFillStrategy.PlaceholderSubstitution),
-            ("凭据在页面被变换", PortalFillStrategy.ScopedBrowserFill)
+            ("凭据在页面被变换", PortalFillStrategy.ScopedBrowserFill),
+            ("静态提示文案", PortalFillStrategy.PlaceholderSubstitution)
         })
         {
             _scenario = name;
@@ -509,11 +510,15 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
             var jsonFlag = _scenario == "JSON 表单" ? "true" : "false";
             var transformFlag = _scenario == "凭据在页面被变换" ? "true" : "false";
             var extraFlag = _scenario == "页面尝试额外上传" ? "true" : "false";
+            var staticHint = _scenario == "静态提示文案"
+                ? "<p>请输入用户名或密码，忘记账号或密码或遇密码错误请联系信息中心。</p>"
+                : "";
+            var keepFormFlag = _scenario == "静态提示文案" ? "true" : "false";
             var htmlBody = $$"""
                 <!doctype html><meta charset="utf-8"><main></main>
                 <script>
                 const session = new URLSearchParams(location.search).get('s');
-                document.querySelector('main').innerHTML = '<form data-submit="{{action}}">{{userFields}}<label>密码<input autocomplete="current-password" type="password"></label><label>运营商<select><option value="campus">校园网</option><option value="other">其他</option></select></label><button type="submit">连接 Login</button></form>';
+                document.querySelector('main').innerHTML = '{{staticHint}}<form data-submit="{{action}}">{{userFields}}<label>密码<input autocomplete="current-password" type="password"></label><label>运营商<select><option value="campus">校园网</option><option value="other">其他</option></select></label><button type="submit">连接 Login</button></form><div id="msg"></div>';
                 document.querySelector('form').addEventListener('submit', async e => {
                     e.preventDefault();
                     const form = e.currentTarget;
@@ -527,7 +532,9 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
                     const response = await fetch(form.dataset.submit, {{jsonFlag}}
                         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(payload)) }
                         : { method: 'POST', body: payload });
-                    document.querySelector('main').textContent = await response.text();
+                    const text = await response.text();
+                    if ({{keepFormFlag}}) document.querySelector('#msg').textContent = text;
+                    else document.querySelector('main').textContent = text;
                     if ({{extraFlag}}) { try { await fetch('/unapproved', { method: 'POST', body: payload }); } catch {} }
                 });
                 </script>

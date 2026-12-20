@@ -188,21 +188,38 @@ function Test-NetGuardianUpdateTasks($Tasks) {
     } while ([datetime]::UtcNow -lt $deadline)
     return $false
 }
-function Wait-NetGuardianUpdateGuardian([string]$Directory, [string]$DataDirectory) {
+function Wait-NetGuardianUpdateGuardian([string]$Directory, [string]$DataDirectory, [int]$TimeoutSeconds = 45, [int]$PollMilliseconds = 250) {
     $path = Join-Path $DataDirectory 'guardian-status.json'
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     do {
         $guardian = @(Get-NetGuardianUpdateProcesses $Directory | Where-Object { $_.Path -ieq (Join-Path $Directory 'guardian\NetGuardian.Guardian.exe') })
         if ($guardian.Count -eq 1 -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+            # 路径与重解析点安全检查必须立即失败，不纳入瞬态读取重试。
             Assert-NetGuardianUpdateSafePath $path
-            $status = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
-            $age = [DateTimeOffset]::UtcNow - [DateTimeOffset]$status.HeartbeatAt
-            if ($status.State -ne 'Stopped' -and $status.ProcessId -eq $guardian[0].Id -and
-                $guardian[0].StartTime.ToUniversalTime() -eq ([DateTimeOffset]$status.ProcessStartedAt).UtcDateTime -and
-                $age.TotalSeconds -ge 0 -and $age.TotalSeconds -lt 30) { return }
+            $status = $null
+            try {
+                $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+                try {
+                    $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+                    try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                } finally { $stream.Dispose() }
+                if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                    $status = $raw | ConvertFrom-Json
+                }
+            } catch {
+                # 守护进程原子替换状态文件时的瞬态读取冲突或半成品内容继续下一轮重试。
+                $status = $null
+            }
+            if ($null -ne $status -and $status.State -ne 'Stopped' -and $status.ProcessId -eq $guardian[0].Id -and $null -ne $status.ProcessStartedAt -and $null -ne $status.HeartbeatAt) {
+                try {
+                    $age = [DateTimeOffset]::UtcNow - [DateTimeOffset]$status.HeartbeatAt
+                    $startSkew = [Math]::Abs(($guardian[0].StartTime.ToUniversalTime() - ([DateTimeOffset]$status.ProcessStartedAt).UtcDateTime).TotalSeconds)
+                    if ($startSkew -le 15 -and $age.TotalSeconds -ge -5 -and $age.TotalSeconds -lt 30) { return }
+                } catch { }
+            }
         }
-        Start-Sleep -Milliseconds 250
-    } while ($elapsed.Elapsed.TotalSeconds -lt 45)
+        Start-Sleep -Milliseconds $PollMilliseconds
+    } while ($elapsed.Elapsed.TotalSeconds -lt $TimeoutSeconds)
     throw '后台任务已恢复，但未收到当前守护进程的新鲜心跳。'
 }
 function Get-NetGuardianUpdateFreeBytes([string]$Path) {

@@ -8,6 +8,7 @@ $script:RestoreTasksImplementation = ${function:Restore-NetGuardianUpdateTasks}
 $script:GetParentImplementation = ${function:Get-NetGuardianUpdateParent}
 $script:WaitParentImplementation = ${function:Wait-NetGuardianUpdateParent}
 $script:StopBackgroundImplementation = ${function:Stop-NetGuardianUpdateBackground}
+$script:WaitGuardianImplementation = ${function:Wait-NetGuardianUpdateGuardian}
 
 function Assert-Update($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Assert-UpdateThrows([scriptblock]$Action, [string]$Expected) {
@@ -490,6 +491,51 @@ try {
         if (-not $script:RealParentChild.HasExited) { $script:RealParentChild.Kill() }
         $script:RealParentChild.Dispose()
     }
+    & {
+        # 独立验证真实的 Wait-NetGuardianUpdateGuardian：瞬态文件锁/损坏后恢复可通过，重解析点立即失败，超时拒绝。
+        $guardianDir = Join-Path $fixture 'WaitGuardianInstall'
+        $guardianData = Join-Path $fixture 'WaitGuardianData'
+        New-Item -ItemType Directory -Path (Join-Path $guardianDir 'guardian'), $guardianData -Force | Out-Null
+        $guardianExe = Join-Path $guardianDir 'guardian\NetGuardian.Guardian.exe'
+        $statusFile = Join-Path $guardianData 'guardian-status.json'
+        $startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-5)
+        $script:DirectGuardianProcess = [pscustomobject]@{ Id = 4321; Path = $guardianExe; StartTime = $startedAt.LocalDateTime }
+        function Get-NetGuardianUpdateProcesses([string]$Directory) { @($script:DirectGuardianProcess) }
+
+        # 1) 瞬态损坏随后写入新鲜心跳（含轻微负偏移）：应重试通过，不触发回滚。
+        [IO.File]::WriteAllText($statusFile, '{half-written')
+        $writer = [PowerShell]::Create()
+        [void]$writer.AddScript({
+            param($target, $started)
+            Start-Sleep -Milliseconds 180
+            $payload = @{ ProcessId = 4321; ProcessStartedAt = $started; HeartbeatAt = [DateTimeOffset]::UtcNow.AddSeconds(2).ToString('o'); State = 'Healthy' } | ConvertTo-Json -Compress
+            [IO.File]::WriteAllText($target, $payload)
+        }).AddArgument($statusFile).AddArgument($startedAt.ToString('o'))
+        $asyncWrite = $writer.BeginInvoke()
+        try {
+            & $script:WaitGuardianImplementation $guardianDir $guardianData 5 50
+        }
+        finally {
+            try { $writer.EndInvoke($asyncWrite) } catch { }
+            $writer.Dispose()
+        }
+
+        # 2) 心跳持续过期/进程不匹配：超时报错。
+        $stalePayload = @{ ProcessId = 9999; ProcessStartedAt = $startedAt.ToString('o'); HeartbeatAt = [DateTimeOffset]::UtcNow.ToString('o'); State = 'Healthy' } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText($statusFile, $stalePayload)
+        Assert-UpdateThrows { & $script:WaitGuardianImplementation $guardianDir $guardianData 1 50 } '新鲜心跳'
+
+        # 3) 数据目录为重解析点时必须立即失败，绝不吞掉安全校验异常。
+        $junctionData = Join-Path $fixture 'WaitGuardianJunction'
+        New-Item -ItemType Junction -Path $junctionData -Target $guardianData | Out-Null
+        try {
+            Assert-UpdateThrows { & $script:WaitGuardianImplementation $guardianDir $junctionData 5 50 } '重解析'
+        }
+        finally {
+            [IO.Directory]::Delete($junctionData)
+        }
+    }
+
     Write-Output '进程退出与重启、文件锁退避、安装核验、启动失败回滚及回滚失败阻断等更新事务检查全部通过。'
 }
 finally {

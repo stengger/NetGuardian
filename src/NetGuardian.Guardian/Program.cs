@@ -260,22 +260,32 @@ engine.EngineEvent += (_, e) =>
     }
     if (e.Kind == EngineEventKind.RecoveryPortalAuthPaused && e.Args.Count >= 2 && e.Args[0] is string pausedSsid)
     {
-        var currentSettings = store.TryLoad(out var diskSettings) ? diskSettings : Volatile.Read(ref settings);
-        var targetProfile = currentSettings.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, pausedSsid));
-        if (targetProfile?.PortalAuth is not null)
+        var pauseReason = e.Args[1]?.ToString();
+        var pausedCredentialId = e.Args.Count >= 3 ? e.Args[2]?.ToString() : null;
+        var saved = store.TryUpdatePrimary(currentSettings =>
         {
+            var targetProfile = currentSettings.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, pausedSsid));
+            if (targetProfile?.PortalAuth is null) return false;
+            // 若另一进程已更换门户凭据，不能用旧凭据的失败暂停新配置。
+            if (!string.IsNullOrEmpty(pausedCredentialId)
+                && !string.Equals(targetProfile.PortalAuth.CredentialId, pausedCredentialId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
             targetProfile.PortalAuth.Paused = true;
-            targetProfile.PortalAuth.PauseReason = e.Args[1]?.ToString();
-            targetProfile.PortalAuth.LastFailureSummary = targetProfile.PortalAuth.PauseReason;
-            try
-            {
-                store.Save(currentSettings);
-                Volatile.Write(ref settings, currentSettings);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                log.Write($"保存自动认证暂停状态失败：{ex.Message}");
-            }
+            targetProfile.PortalAuth.PauseReason = pauseReason;
+            targetProfile.PortalAuth.LastFailureSummary = pauseReason;
+            return true;
+        }, out var updatedSettings);
+
+        if (saved && updatedSettings is not null)
+        {
+            WifiProfileAvailability.Apply(updatedSettings.Profiles, profileInventory);
+            Volatile.Write(ref settings, updatedSettings);
+        }
+        else
+        {
+            log.Write("未写回自动认证暂停状态：主配置不可用或门户配置已变更，仅保留当前会话内存暂停。");
         }
     }
     if (e.Kind == EngineEventKind.HighRiskActionCompleted)
@@ -307,6 +317,12 @@ using var control = new GuardianControlSession(directory, lease,
 try
 {
     log.Write($"后台守护启动，进程 {Environment.ProcessId}，版本 {typeof(MonitoringEngine).Assembly.GetName().Version}，配置 {Path.GetFileName(settingsPath)}，机器配置={useMachineCredentials}");
+    var webhookUnreadableLogged = false;
+    if (settings.Notifications.WebhookSecretUnreadable)
+    {
+        webhookUnreadableLogged = true;
+        log.Write("配置中的远程告警 Webhook 密文无法在本机解密，已暂时停用远程通知并保留其余配置，请重新保存告警地址。");
+    }
     profileInventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
     WifiProfileAvailability.Apply(settings.Profiles, profileInventory);
     nextInventoryCheck = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -340,6 +356,15 @@ try
             WifiProfileAvailability.Apply(loaded.Profiles, profileInventory);
             var previousInterval = settings.Policy.CheckIntervalSeconds;
             Volatile.Write(ref settings, loaded);
+            if (loaded.Notifications.WebhookSecretUnreadable && !webhookUnreadableLogged)
+            {
+                webhookUnreadableLogged = true;
+                log.Write("配置中的远程告警 Webhook 密文无法在本机解密，已暂时停用远程通知并保留其余配置，请重新保存告警地址。");
+            }
+            else if (!loaded.Notifications.WebhookSecretUnreadable)
+            {
+                webhookUnreadableLogged = false;
+            }
             if (previousInterval != loaded.Policy.CheckIntervalSeconds) engine.UpdateSchedule();
         }
         if (engine.IsChecking && DateTimeOffset.UtcNow.UtcTicks - Interlocked.Read(ref progressTicks) > TimeSpan.FromMinutes(10).Ticks)

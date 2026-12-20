@@ -9,8 +9,25 @@ namespace NetGuardian.Core.Monitoring;
 public sealed partial class MonitoringEngine
 {
     private DateTimeOffset? _lastPrimaryFailbackAttemptAt;
+    private DateTimeOffset? _lastPrimaryFailbackCheckAt;
     private ConnectivityReport? _lastValidationReport;
     private readonly Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? _wiredInternetProbe;
+
+    /// <summary>因主 Wi-Fi 故障切换离开时刷新回切冷却，避免网络变化后立即回切到刚失败的主网。</summary>
+    private void RecordSwitchedAwayFromWifi(string? previousSsid)
+    {
+        if (string.IsNullOrWhiteSpace(previousSsid)) return;
+        var primary = _profilesProvider()
+            .Where(profile => profile.IsRecoveryCandidate)
+            .OrderBy(profile => profile.Priority)
+            .FirstOrDefault();
+        if (primary is not null && RecoveryPlanner.SsidEquals(primary.Ssid, previousSsid))
+        {
+            var now = _time.GetLocalNow();
+            _lastPrimaryFailbackAttemptAt = now;
+            _lastPrimaryFailbackCheckAt = now;
+        }
+    }
 
     private Task<(bool Healthy, string? AdapterName)> CheckWiredInternetHealthyAsync(
         MonitorPolicy policy,
@@ -94,8 +111,7 @@ public sealed partial class MonitoringEngine
         string? currentSsid,
         CancellationToken cancellationToken)
     {
-        if (!policy.EnablePrimaryFailback || !IsMonitoring || string.IsNullOrWhiteSpace(currentSsid)
-            || !AllowsAutomaticConnection(currentSsid))
+        if (!policy.EnablePrimaryFailback || !IsMonitoring)
         {
             return;
         }
@@ -106,13 +122,65 @@ public sealed partial class MonitoringEngine
         {
             return;
         }
-
-        var profiles = _profilesProvider().ToArray();
-        var primary = RecoveryPlanner.SelectPrimaryProfileForFailback(profiles, currentSsid);
-        if (primary is null)
+        if (_lastPrimaryFailbackCheckAt is { } lastCheck && now - lastCheck < interval)
         {
             return;
         }
+
+        var profiles = _profilesProvider().ToArray();
+        if (!profiles.Any(profile => profile.IsRecoveryCandidate))
+        {
+            return;
+        }
+
+        var effectiveSsid = currentSsid;
+        if (string.IsNullOrWhiteSpace(effectiveSsid))
+        {
+            // 稳态健康轮询走轻量检测时不带 SSID；仅在回切检查到期时单独查询一次当前连接。
+            WifiConnectionInfo connection;
+            using var queryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            queryCts.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                connection = await _wifi.GetConnectionInfoAsync(queryCts.Token).WaitAsync(queryCts.Token);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return;
+            }
+
+            if (!connection.ReadSucceeded || !connection.Connected || string.IsNullOrWhiteSpace(connection.Ssid))
+            {
+                _lastPrimaryFailbackCheckAt = now;
+                return;
+            }
+            effectiveSsid = connection.Ssid;
+        }
+
+        if (!AllowsAutomaticConnection(effectiveSsid))
+        {
+            return;
+        }
+
+        var primary = RecoveryPlanner.SelectPrimaryProfileForFailback(profiles, effectiveSsid);
+        if (primary is null)
+        {
+            _lastPrimaryFailbackCheckAt = now;
+            return;
+        }
+
+        if (IsSsidCoolingDown(primary.Ssid) || _previousSwitchFailures.Contains(primary.Ssid))
+        {
+            _lastPrimaryFailbackCheckAt = now;
+            return;
+        }
+
+        // 先记录可见性检查时间，防止主网长期不可见时每轮健康检测都额外触发全量扫描。
+        _lastPrimaryFailbackCheckAt = now;
 
         // 先扫描确认目标主 Wi-Fi 在当前环境中可见，再消耗回切窗口避免盲切掉线。
         var scan = await ScanRecoveryWifiAsync(cancellationToken);
@@ -122,12 +190,39 @@ public sealed partial class MonitoringEngine
             return;
         }
 
-        _lastPrimaryFailbackAttemptAt = now;
+        // 扫描完成后、实际连接前复核策略、暂停/维护窗口、候选资格、排除列表、冷却及当前连接。
+        var latestPolicy = _policyProvider();
+        var attemptNow = _time.GetLocalNow();
+        if (!IsMonitoring || !latestPolicy.EnablePrimaryFailback || latestPolicy.IsRecoverySuppressed(attemptNow, out _))
+        {
+            return;
+        }
+
+        var latestProfiles = _profilesProvider().ToArray();
+        var verifiedPrimary = RecoveryPlanner.SelectPrimaryProfileForFailback(latestProfiles, effectiveSsid);
+        if (verifiedPrimary is null
+            || !RecoveryPlanner.SsidEquals(verifiedPrimary.Ssid, primary.Ssid)
+            || !AllowsAutomaticConnection(effectiveSsid)
+            || !AllowsAutomaticConnection(primary.Ssid)
+            || IsSsidCoolingDown(primary.Ssid))
+        {
+            return;
+        }
+
+        var currentBeforeSwitch = await _wifi.GetConnectionInfoAsync(cancellationToken).WaitAsync(cancellationToken);
+        if (!currentBeforeSwitch.ReadSucceeded
+            || !currentBeforeSwitch.Connected
+            || !RecoveryPlanner.SsidEquals(currentBeforeSwitch.Ssid, effectiveSsid))
+        {
+            return;
+        }
+
+        _lastPrimaryFailbackAttemptAt = attemptNow;
         Raise(EngineEventKind.PrimaryFailbackStarted, primary.Ssid);
 
         var budget = WifiValidationTimeout > TimeSpan.Zero ? WifiValidationTimeout : TimeSpan.FromSeconds(20);
         var switched = await TryRecoveryStepAsync(
-            () => ConnectAndValidateAsync(policy, primary.Ssid, budget, cancellationToken),
+            () => ConnectAndValidateAsync(latestPolicy, primary.Ssid, budget, cancellationToken),
             cancellationToken);
 
         if (switched)
@@ -140,12 +235,12 @@ public sealed partial class MonitoringEngine
 
         // 回切主 Wi-Fi 未能通过公网校验，立即回滚到原先可用的备用 Wi-Fi。
         var rolledBack = await TryRecoveryStepAsync(
-            () => ConnectAndValidateAsync(policy, currentSsid, budget, cancellationToken),
+            () => ConnectAndValidateAsync(latestPolicy, effectiveSsid, budget, cancellationToken),
             cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        PublishFailbackReport(currentSsid, rolledBack);
+        PublishFailbackReport(effectiveSsid, rolledBack);
         Raise(rolledBack ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackRollbackFailed,
-            primary.Ssid, currentSsid);
+            primary.Ssid, effectiveSsid);
     }
 
     private void PublishFailbackReport(string ssid, bool healthy)

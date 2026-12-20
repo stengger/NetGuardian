@@ -61,7 +61,7 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
                 ? new MachineSettingsReadResult(true, true, settings)
                 : new MachineSettingsReadResult(true, false, null, "无法读取或解析机器级 settings.json");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
         {
             return new MachineSettingsReadResult(true, false, null, ex.Message);
         }

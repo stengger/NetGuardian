@@ -1,22 +1,41 @@
 ﻿param([string]$TaskName = 'NetGuardian', [Parameter(Mandatory)][string]$GuardianPath)
 $ErrorActionPreference = 'Stop'
-$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+
+function Read-NetGuardianStatusFile([string]$Path, [int]$MaxAttempts = 4, [int]$RetryDelayMilliseconds = 150) {
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+            try {
+                $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+                try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $stream.Dispose() }
+            if ([string]::IsNullOrWhiteSpace($raw)) { throw 'guardian-status.json 为空。' }
+            return ($raw | ConvertFrom-Json)
+        }
+        catch {
+            if ($attempt -ge $MaxAttempts) { throw }
+            Start-Sleep -Milliseconds $RetryDelayMilliseconds
+        }
+    }
+}
+
+$task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
 if ($null -eq $task) { return }
 # 只监督目标可执行文件对应的任务，不根据磁盘旧 PID 终止任何进程。
 if (-not ($task.Actions | Where-Object { $_.Execute -and [IO.Path]::GetFullPath($_.Execute) -eq [IO.Path]::GetFullPath($GuardianPath) })) { return }
-if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $TaskName; return }
+if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $TaskName -TaskPath '\'; return }
 $statusPath = Join-Path $env:ProgramData 'NetGuardian\guardian-status.json'
-try { $status = Get-Content -Raw -LiteralPath $statusPath | ConvertFrom-Json }
+try { $status = Read-NetGuardianStatusFile -Path $statusPath }
 catch {
-    $info = Get-ScheduledTaskInfo -TaskName $TaskName
+    $info = Get-ScheduledTaskInfo -TaskName $TaskName -TaskPath '\'
     if (((Get-Date) - $info.LastRunTime).TotalMinutes -gt 3) {
-        Stop-ScheduledTask -TaskName $TaskName
-        Start-ScheduledTask -TaskName $TaskName
+        Stop-ScheduledTask -TaskName $TaskName -TaskPath '\'
+        Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
     }
     return
 }
 # 新进程写首次心跳前给予三分钟宽限；旧进程的心跳不能永久屏蔽恢复。
-$info = Get-ScheduledTaskInfo -TaskName $TaskName
+$info = Get-ScheduledTaskInfo -TaskName $TaskName -TaskPath '\'
 $taskAgeMinutes = ((Get-Date) - $info.LastRunTime).TotalMinutes
 if ($taskAgeMinutes -lt 3) { return }
 
@@ -39,5 +58,5 @@ $heartbeatAgeMinutes = ([DateTimeOffset]::UtcNow - [DateTimeOffset]$status.Heart
 $statusIsRunning = [string]$status.State -ne 'Stopped'
 if ($processMatchesStatus -and $statusIsRunning -and $heartbeatAgeMinutes -ge -2 -and $heartbeatAgeMinutes -lt 3) { return }
 
-Stop-ScheduledTask -TaskName $TaskName
-Start-ScheduledTask -TaskName $TaskName
+Stop-ScheduledTask -TaskName $TaskName -TaskPath '\'
+Start-ScheduledTask -TaskName $TaskName -TaskPath '\'

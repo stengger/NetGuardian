@@ -126,9 +126,14 @@ public sealed class AlertNotificationService
         var safeError = SanitizeError(error, settings.WebhookUrl);
         if (message.EventKind != AlertEventKind.Test)
         {
+            var boundMessage = message with
+            {
+                AttemptCount = message.AttemptCount + 1,
+                TargetFingerprint = settings.ComputeTargetFingerprint()
+            };
             try
             {
-                EnqueueUnsafeWithLock(message with { AttemptCount = message.AttemptCount + 1 }, settings.MaxQueuedItems);
+                EnqueueUnsafeWithLock(boundMessage, settings.MaxQueuedItems);
             }
             catch (Exception ex) when (IsQueueError(ex))
             {
@@ -169,13 +174,48 @@ public sealed class AlertNotificationService
             : new NotificationDispatchResult(false, false, SanitizeError(error, settings.WebhookUrl));
     }
 
-    /// <summary>在网络恢复在线后补发离线期间积压的告警。</summary>
+    /// <summary>更换或停用推送目标时清理不属于当前目标的离线队列，防止告警跨目标补发。</summary>
+    public int ClearPending(string? preserveTargetFingerprint = null)
+    {
+        try
+        {
+            int removed;
+            lock (QueueWrites)
+            {
+                if (!File.Exists(_queueFilePath)) return 0;
+                using var writeLease = AtomicStateFile.Acquire(_queueFilePath);
+                var items = LoadQueueUnsafe();
+                if (items.Count == 0) return 0;
+                var kept = string.IsNullOrWhiteSpace(preserveTargetFingerprint)
+                    ? []
+                    : items.Where(item => string.Equals(item.TargetFingerprint, preserveTargetFingerprint, StringComparison.OrdinalIgnoreCase)).ToList();
+                removed = items.Count - kept.Count;
+                if (removed == 0) return 0;
+                SaveQueueUnsafe(kept);
+            }
+            _log?.Write($"[Notify] 已清理 {removed} 条旧推送目标的离线待补发告警。");
+            return removed;
+        }
+        catch (Exception ex) when (IsQueueError(ex))
+        {
+            ReportQueueError("清理旧目标队列失败", ex);
+            return 0;
+        }
+    }
+
+    /// <summary>在网络恢复在线后补发离线期间积压的告警；仅补发绑定当前目标且规则仍启用的消息。</summary>
     public async Task<int> FlushPendingAsync(
         NotificationSettings settings,
         CancellationToken cancellationToken = default)
     {
         settings.Normalize();
         if (!settings.IsConfigured())
+        {
+            return 0;
+        }
+
+        var currentTarget = settings.ComputeTargetFingerprint();
+        if (string.IsNullOrEmpty(currentTarget))
         {
             return 0;
         }
@@ -200,10 +240,26 @@ public sealed class AlertNotificationService
             return 0;
         }
 
+        var eligible = new List<AlertNotificationMessage>(snapshot.Count);
+        var discarded = new List<AlertNotificationMessage>();
+        foreach (var item in snapshot)
+        {
+            var sameTarget = !string.IsNullOrWhiteSpace(item.TargetFingerprint)
+                && string.Equals(item.TargetFingerprint, currentTarget, StringComparison.OrdinalIgnoreCase);
+            if (!sameTarget || !settings.ShouldNotify(item.EventKind))
+            {
+                discarded.Add(item);
+            }
+            else
+            {
+                eligible.Add(item);
+            }
+        }
+
         var delivered = new List<AlertNotificationMessage>();
         AlertNotificationMessage? failed = null;
 
-        foreach (var item in snapshot)
+        foreach (var item in eligible)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -224,7 +280,7 @@ public sealed class AlertNotificationService
             }
         }
 
-        if (delivered.Count == 0 && failed is null)
+        if (delivered.Count == 0 && failed is null && discarded.Count == 0)
         {
             return 0;
         }
@@ -237,6 +293,7 @@ public sealed class AlertNotificationService
                 var latest = LoadQueueUnsafe();
                 // 一次确认仅移除一条匹配记录，不能连带删除同编号的未送达消息。
                 foreach (var item in delivered) latest.Remove(item);
+                foreach (var item in discarded) latest.Remove(item);
                 if (failed is not null)
                 {
                     var index = latest.IndexOf(failed);
@@ -251,6 +308,10 @@ public sealed class AlertNotificationService
             return delivered.Count;
         }
 
+        if (discarded.Count > 0)
+        {
+            _log?.Write($"[Notify] 已隔离并移除 {discarded.Count} 条目标不匹配、缺少目标标识或规则已关闭的离线告警。");
+        }
         if (delivered.Count > 0)
         {
             _log?.Write($"[Notify] Flushed {delivered.Count} queued offline alert(s).");
