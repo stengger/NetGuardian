@@ -55,10 +55,20 @@ function Get-NetGuardianUpdateProcesses {
 function Get-NetGuardianUpdateParent([int]$ProcessId) {
     if (-not $script:TestParentPresent) { return }
     $script:ParentLookups++
+    if ($script:TestMode -eq 'ParentMissing') { return }
     $process = [pscustomobject]@{
         Id = 123; Path = (Join-Path $script:TestInstall 'NetGuardian.exe')
         StartedAt = ([datetime]'2026-11-10T01:00:00Z').AddTicks(2660)
         HasExited = $false; Handle = $null
+    }
+    switch ($script:TestMode) {
+        'EarlyExit' { $process.HasExited = $true }
+        'WrongPid' { $process.Id++ }
+        'NoPath' { $process.Path = $null }
+        'WrongPath' { $process.Path = Join-Path $script:TestInstall 'Other.exe' }
+        'NoStart' { $process.StartedAt = $null }
+        'WrongStart' { $process.StartedAt = ([datetime]'2026-11-10T01:00:00Z').AddMilliseconds(1) }
+        'NoHandle' { $process | Add-Member NoteProperty HandleUnavailable $true }
     }
     if ($script:TestMode -eq 'RealParentHandle') {
         if ($script:ParentLookups -gt 1) { throw '持有进程句柄时不得重新按 PID 查询。' }
@@ -84,6 +94,8 @@ function Get-NetGuardianUpdateParent([int]$ProcessId) {
     return $process
 }
 function Wait-NetGuardianUpdateParent($Request, $ParentProcess) {
+    $ready = Get-Content -Raw -LiteralPath (Join-Path $Request.JobDirectory 'ready.json') | ConvertFrom-Json
+    Assert-Update ($ready.Ready -and $ready.Version -eq $Request.Version) '必须先向旧版界面发送匹配的退出握手。'
     if ($script:TestMode -in @('CancelWhileWaiting', 'CancelWhileWaitingAfterExit')) {
         if ($script:TestMode -eq 'CancelWhileWaitingAfterExit') { $script:TestParentPresent = $false }
         [IO.File]::WriteAllText((Join-Path $Request.JobDirectory 'cancel.request'), '')
@@ -96,13 +108,14 @@ function Wait-NetGuardianUpdateParent($Request, $ParentProcess) {
         return
     }
     $script:TestParentPresent = $false
+    if ($script:TestMode -eq 'TempBeforeInstall') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'is-late.tmp'), '外部文件') }
     if ($script:TestMode -eq 'TransientFileLock') {
         $script:HeldFile = [IO.File]::Open((Join-Path $script:TestInstall 'PresentationCore.dll'), 'Open', 'Read', 'Read')
     }
     if ($script:TestMode -eq 'CancelAfterExit') { [IO.File]::WriteAllText((Join-Path $Request.JobDirectory 'cancel.request'), '') }
 }
 function Get-NetGuardianUpdateVersion([string]$Path) {
-    if ($Path.EndsWith('Setup.exe')) { if ($script:TestMode -eq 'BadVersion') { '1.2.0' } else { '1.1.0' } } else { (Get-Content -Raw -LiteralPath $Path).Trim() }
+    if ($Path.EndsWith('Setup.exe')) { if ($script:TestMode -eq 'BadVersion') { '1.2.0' } else { $script:TargetVersion } } else { (Get-Content -Raw -LiteralPath $Path).Trim() }
 }
 function Get-NetGuardianUpdateFreeBytes([string]$Path) { [long]10000000000 }
 function Export-NetGuardianUpdateUninstall([string]$Destination) { [IO.File]::WriteAllText($Destination, $script:UninstallVersion) }
@@ -137,13 +150,28 @@ function Invoke-NetGuardianUpdateInstaller($Request) {
         $script:MutexProbesRejected++
     } finally { $startupProbe.Dispose() }
     $script:InstallCalls++
-    $script:UninstallVersion = '1.1.0'
+    $script:UninstallVersion = $Request.Version
     foreach ($component in ($script:VersionedFiles + $script:RuntimeFiles)) {
-        [IO.File]::WriteAllText((Join-Path $script:TestInstall $component), '1.1.0')
+        [IO.File]::WriteAllText((Join-Path $script:TestInstall $component), $Request.Version)
     }
     if ($script:TestMode -eq 'MissingPresentationCore') { [IO.File]::Delete((Join-Path $script:TestInstall 'PresentationCore.dll')) }
     if ($script:TestMode -eq 'EmptyRuntime') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'coreclr.dll'), '') }
     if ($script:TestMode -eq 'SetupTemp') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'config\IS-abc12.TMP'), '安装器残留') }
+    if ($script:TestMode -eq 'NestedTempChanged') { [IO.File]::WriteAllText((Join-Path $script:TestInstall 'config\IS-old.TMP'), 'changed!') }
+    if ($script:TestMode -in @('TempChanged', 'TempReplaced', 'TempTouched', 'TempGrew')) {
+        $stamp = [IO.File]::GetLastWriteTimeUtc($script:Historical)
+        switch ($script:TestMode) {
+            'TempChanged' { [IO.File]::WriteAllText($script:Historical, 'changed!') }
+            'TempReplaced' {
+                $replacement = $script:Historical + '.new'
+                [IO.File]::Copy($script:Historical, $replacement)
+                [IO.File]::Replace($replacement, $script:Historical, (Join-Path $fixture 'replaced.bak'))
+            }
+            'TempTouched' { $stamp = $stamp.AddSeconds(2) }
+            'TempGrew' { [IO.File]::AppendAllText($script:Historical, 'more') }
+        }
+        [IO.File]::SetLastWriteTimeUtc($script:Historical, $stamp)
+    }
     if ($script:TestMode -eq 'PendingRename') {
         $script:PendingFileRenames += @('\??\C:\Windows\Temp\netguardian.tmp', ('!\??\' + (Join-Path $script:TestInstall 'PresentationCore.dll')))
     }
@@ -161,7 +189,7 @@ function Start-Process {
     param([string]$FilePath, [string]$WorkingDirectory, [string[]]$ArgumentList, [switch]$PassThru)
     Assert-Update (-not $script:MutexHeld) '界面必须在释放维护锁后重新启动。'
     $script:LaunchCalls++
-    $isNewVersion = $script:UninstallVersion -eq '1.1.0'
+    $isNewVersion = $script:UninstallVersion -eq $script:TargetVersion
     if ($isNewVersion) {
         Assert-Update ($ArgumentList.Count -eq 2 -and $ArgumentList[0] -ceq '--update-ready' -and $ArgumentList[1] -match '^[0-9a-f]{32}$') '新版必须带就绪令牌启动。'
         $script:InstallerPresentAtLaunch = Test-Path -LiteralPath $script:TestInstaller
@@ -180,7 +208,8 @@ function Start-Process {
     return $process
 }
 
-function New-TestUpdateRequest([string]$Mode) {
+function New-TestUpdateRequest([string]$Mode, [string]$TargetVersion = '1.1.0') {
+    $script:TargetVersion = $TargetVersion
     $script:TestMode = $Mode; $script:InstallCalls = 0; $script:LaunchCalls = 0; $script:RestoreCalls = 0; $script:TestParentPresent = $true
     $script:ParentLookups = 0
     $script:StopCalls = 0; $script:GuardianChecks = 0; $script:InstallerPresentAtLaunch = $null
@@ -205,10 +234,10 @@ function New-TestUpdateRequest([string]$Mode) {
     New-Item -ItemType Directory -Path $job -Force | Out-Null
     $downloads = Join-Path $script:TestUpdates 'downloads'
     New-Item -ItemType Directory -Path $downloads -Force | Out-Null
-    $installer = Join-Path $downloads 'NetGuardian-1.1.0-win-x64-Setup.exe'
+    $installer = Join-Path $downloads "NetGuardian-$TargetVersion-win-x64-Setup.exe"
     $script:TestInstaller = $installer
     [IO.File]::WriteAllText($installer, '安装包')
-    $request = [ordered]@{ InstallDirectory = $script:TestInstall; InstallerPath = $installer; Sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash; Version = '1.1.0'; ParentProcessId = 123; ParentStartedAt = '2026-11-10T01:00:00Z'; JobDirectory = $job }
+    $request = [ordered]@{ InstallDirectory = $script:TestInstall; InstallerPath = $installer; Sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash; Version = $TargetVersion; ParentProcessId = 123; ParentStartedAt = '2026-11-10T01:00:00Z'; JobDirectory = $job }
     $path = Join-Path $job 'request.json'
     [IO.File]::WriteAllText($path, ($request | ConvertTo-Json))
     return $path
@@ -260,6 +289,43 @@ try {
     Assert-Update (-not (Test-Path -LiteralPath $installer)) '安装和版本、任务核验通过后必须删除本次安装包。'
     Assert-Update $result.InstallerRemoved '成功清理必须写入结果。'
 
+    # 旧版请求只有 PID 和 UTC 启动时间，历史文件不能导致本次升级被误判。
+    $path = New-TestUpdateRequest 'ParentPathUnavailable' '1.8.12'
+    $script:UninstallVersion = '1.6.0'
+    foreach ($component in $script:VersionedFiles) {
+        [IO.File]::WriteAllText((Join-Path $script:TestInstall $component), $script:UninstallVersion)
+    }
+    $request = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+    $request.ParentStartedAt = '2026-11-10T01:00:00.0002660Z'
+    [IO.File]::WriteAllText($path, ($request | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($true))
+    $script:Historical = Join-Path $script:TestInstall 'is-OLD.tmp'
+    $nested = Join-Path $script:TestInstall 'config\IS-old.TMP'
+    foreach ($file in @($script:Historical, $nested)) {
+        [IO.File]::WriteAllText($file, 'original')
+        [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-16))
+    }
+    $result = Invoke-TestUpdate $path
+    Assert-Update ($result.Success -and $script:ParentLookups -eq 3) ("旧版握手和未变化的历史文件应通过：" + ($result | ConvertTo-Json -Compress))
+    $settings = Join-Path $script:TestInstall 'config\settings.json'
+    [IO.File]::WriteAllText($settings, '{"preserve":true}')
+    foreach ($mode in @('TempChanged','TempReplaced','TempTouched','TempGrew','NestedTempChanged','SetupTemp')) {
+        $path = New-TestUpdateRequest $mode
+        $before = @(Get-TestInstalledFiles)
+        $result = Invoke-TestUpdate $path
+        $reason = if ($mode -eq 'SetupTemp') { '*新增*IS-abc12.TMP*' } else { '*变化*is-OLD.tmp*' }
+        Assert-Update (-not $result.Success -and $result.Stage -eq 'Installing' -and $result.RollbackSucceeded -and $result.Message -like $reason) ("$mode 应拒绝并回滚：" + ($result | ConvertTo-Json -Compress))
+        Assert-Update (-not (Compare-Object $before @(Get-TestInstalledFiles))) "$mode 回滚必须保留历史文件和配置。"
+    }
+    foreach ($file in @($script:Historical, $nested)) {
+        Assert-Update ([IO.File]::ReadAllText($file) -ceq 'original') '不得删除或改写历史文件。'
+        [IO.File]::Delete($file)
+    }
+
+    $path = New-TestUpdateRequest 'TempBeforeInstall'
+    $result = Invoke-TestUpdate $path
+    $late = Join-Path $script:TestInstall 'is-late.tmp'
+    Assert-Update (-not $result.Success -and $result.Message -like '*准备期间新增*' -and $script:InstallCalls -eq 0 -and $result.RollbackSucceeded -and [IO.File]::ReadAllText($late) -eq '外部文件') '握手期间出现的文件应保留，并在运行安装器之前安全中止。'
+    [IO.File]::Delete($late)
     $path = New-TestUpdateRequest 'CleanupLocked'
     $installer = (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json).InstallerPath
     $otherInstaller = Join-Path (Split-Path -Parent $installer) 'NetGuardian-0.9.0-win-x64-Setup.exe'
@@ -389,6 +455,18 @@ try {
     $result = Invoke-TestUpdate $path
     Assert-Update (-not $result.Success -and -not $result.RollbackSucceeded -and $script:LaunchCalls -eq 0) '恢复失败不能启动半更新程序。'
 
+    $reasons = @{
+        ParentMissing = '未找到原界面进程'; EarlyExit = '原界面已在握手前退出'
+        WrongPid = 'PID 不匹配'; NoPath = '无法读取原界面路径'; WrongPath = '原界面路径不匹配'
+        NoStart = '无法读取原界面启动时间'; WrongStart = '启动时间不匹配'; NoHandle = '无法打开原界面进程句柄'
+    }
+    foreach ($mode in $reasons.Keys) {
+        $path = New-TestUpdateRequest $mode
+        $result = Invoke-TestUpdate $path
+        $saved = Get-Content -Raw (Join-Path $script:TestUpdates 'last-result.json') | ConvertFrom-Json
+        Assert-Update (-not $result.Success -and $saved.Stage -eq 'Preparing' -and $saved.Message.Contains($reasons[$mode])) ("$mode 必须记录具体原因：" + $saved.Message)
+        Assert-Update ($script:InstallCalls -eq 0 -and $script:StopCalls -eq 0 -and -not (Test-Path (Join-Path (Split-Path $path) 'ready.json'))) '身份核验失败不能通知退出或修改系统。'
+    }
     foreach ($mode in @('BadHash', 'BadVersion', 'BadIdentity', 'UnmanagedGuardian')) {
         $path = New-TestUpdateRequest $mode
         $request = Get-Content -Raw $path | ConvertFrom-Json

@@ -58,10 +58,13 @@ function Get-NetGuardianUpdateVersion([string]$Path) { ConvertTo-NetGuardianUpda
 function Get-NetGuardianUpdateParent([int]$ProcessId) {
     $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($null -eq $process) { return }
-    $parent = [pscustomobject]@{ Id = $ProcessId; Path = $null; StartedAt = $null; HasExited = $false; Handle = $null }
+    $parent = [pscustomobject]@{ Id = $process.Id; Path = $null; StartedAt = $null; HasExited = $false; Handle = $null; HandleUnavailable = $true }
     try {
         # 先打开并保留内核句柄，再读取用于核验身份的进程信息。
-        try { $null = $process.SafeHandle } catch {
+        try {
+            $handle = $process.SafeHandle
+            if ($null -eq $handle -or $handle.IsClosed -or $handle.IsInvalid) { throw '进程句柄无效。' }
+        } catch {
             try { $parent.HasExited = $process.HasExited } catch { }
             return $parent
         }
@@ -69,21 +72,28 @@ function Get-NetGuardianUpdateParent([int]$ProcessId) {
         try { $parent.StartedAt = $process.StartTime.ToUniversalTime() } catch { }
         try { $parent.HasExited = $process.HasExited } catch { return $parent }
         $parent.Handle = $process
+        $parent.HandleUnavailable = $false
         return $parent
     } finally {
         if ($null -eq $parent.Handle) { $process.Dispose() }
     }
 }
-function Test-NetGuardianUpdateParentMatches($Request, $Process, [switch]$AllowMissingIdentity) {
-    if ($null -eq $Process -or $Process.Id -ne $Request.ParentProcessId) { return $false }
-    if (-not $AllowMissingIdentity -and (-not $Process.Path -or $null -eq $Process.StartedAt)) { return $false }
-    if ($Process.Path -and $Process.Path -ine (Join-Path $Request.InstallDirectory 'NetGuardian.exe')) { return $false }
+function Get-NetGuardianUpdateParentIssue($Request, $Process, [switch]$AllowMissingIdentity) {
+    if ($null -eq $Process) { return '未找到原界面进程。' }
+    if ($Process.HasExited) { return '原界面已在握手前退出。' }
+    if ($Process.Id -ne $Request.ParentProcessId) { return '原界面 PID 不匹配。' }
+    if (-not $AllowMissingIdentity) {
+        if ($Process.HandleUnavailable) { return '无法打开原界面进程句柄。' }
+        if (-not $Process.Path) { return '无法读取原界面路径。' }
+        if ($null -eq $Process.StartedAt) { return '无法读取原界面启动时间。' }
+    }
+    if ($Process.Path -and $Process.Path -ine (Join-Path $Request.InstallDirectory 'NetGuardian.exe')) { return '原界面路径不匹配。' }
     # Windows PowerShell JSON 日期可能截断亚毫秒。
-    if ($null -ne $Process.StartedAt -and [Math]::Abs((([datetime]$Process.StartedAt).ToUniversalTime() - ([datetime]$Request.ParentStartedAt).ToUniversalTime()).TotalMilliseconds) -ge 1) { return $false }
-    return $true
+    if ($null -ne $Process.StartedAt -and [Math]::Abs((([datetime]$Process.StartedAt).ToUniversalTime() - ([datetime]$Request.ParentStartedAt).ToUniversalTime()).TotalMilliseconds) -ge 1) { return '原界面启动时间不匹配（相差至少 1 毫秒）。' }
 }
 function Assert-NetGuardianUpdateParent($Request, $Process) {
-    if ($Process.HasExited -or -not (Test-NetGuardianUpdateParentMatches $Request $Process)) { throw '原界面的 PID、路径或启动时间不匹配。' }
+    $issue = Get-NetGuardianUpdateParentIssue $Request $Process
+    if ($issue) { throw $issue }
 }
 function Test-NetGuardianUpdateParentExited($Request, $ParentProcess) {
     if ($ParentProcess.Handle -is [Diagnostics.Process]) {
@@ -92,7 +102,7 @@ function Test-NetGuardianUpdateParentExited($Request, $ParentProcess) {
     $process = Get-NetGuardianUpdateParent $Request.ParentProcessId
     try {
         # 路径暂不可读时，仅凭已知字段的明确不匹配来识别 PID 复用。
-        return ($null -eq $process -or $process.HasExited -or -not (Test-NetGuardianUpdateParentMatches $Request $process -AllowMissingIdentity))
+        return [bool](Get-NetGuardianUpdateParentIssue $Request $process -AllowMissingIdentity)
     } finally {
         if ($process.Handle -is [IDisposable]) { $process.Handle.Dispose() }
     }
@@ -234,14 +244,18 @@ function Get-NetGuardianUpdateFiles([string]$Directory, [switch]$IncludeDirector
             if ($item.Name -notin @('logs', 'config', 'configuration')) {
                 Get-NetGuardianUpdateFiles $item.FullName -IncludeDirectories:$IncludeDirectories
                 if ($IncludeDirectories) { $item }
+            } else {
+                # 这些目录内只备份、恢复安装临时文件，不触碰实际配置和日志。
+                Get-NetGuardianSetupTemporaryFiles $item.FullName
             }
         } elseif ($item.Name -notin @('settings.json', 'config.json', 'stop.request')) { $item }
     }
 }
-function Backup-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirectory) {
+function Backup-NetGuardianUpdateFiles([string]$Directory, [string]$BackupDirectory, $Files) {
     New-Item -ItemType Directory -Path $BackupDirectory -Force | Out-Null
     $manifest = @()
-    foreach ($file in @(Get-NetGuardianUpdateFiles $Directory)) {
+    foreach ($file in $Files) {
+        Assert-NetGuardianUpdateSafePath $file.FullName
         $relative = $file.FullName.Substring($Directory.TrimEnd('\').Length + 1)
         $target = Join-Path $BackupDirectory $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
@@ -409,7 +423,7 @@ function Remove-NetGuardianPendingFileRenames([string]$Directory) {
         Assert-NetGuardianNoPendingFileRenames $Directory
     }
 }
-function Assert-NetGuardianInstalledPayloadComplete($Request) {
+function Assert-NetGuardianInstalledPayloadComplete($Request, [hashtable]$OriginalSetupTemporaryFiles) {
     $versionedFiles = @('NetGuardian.dll', 'NetGuardian.Core.dll', 'guardian\NetGuardian.Guardian.dll', 'guardian\NetGuardian.Core.dll')
     $runtimeFiles = @('NetGuardian.exe', 'coreclr.dll', 'PresentationCore.dll', 'PresentationFramework.dll', 'WindowsBase.dll', 'wpfgfx_cor3.dll', 'guardian\NetGuardian.Guardian.exe', 'guardian\coreclr.dll')
     foreach ($component in ($versionedFiles + $runtimeFiles)) {
@@ -422,12 +436,62 @@ function Assert-NetGuardianInstalledPayloadComplete($Request) {
     foreach ($component in $versionedFiles) {
         if ((Get-NetGuardianUpdateVersion (Join-Path $Request.InstallDirectory $component)) -ne $Request.Version) { throw "安装后的 $component 版本不匹配。" }
     }
-    $temporary = Get-NetGuardianSetupTemporaryFiles $Request.InstallDirectory | Select-Object -First 1
-    if ($temporary) { throw "安装目录存在安装器遗留临时文件：$($temporary.FullName)" }
+    Assert-NetGuardianSetupTemporaryFiles $Request.InstallDirectory $OriginalSetupTemporaryFiles
     Assert-NetGuardianNoPendingFileRenames $Request.InstallDirectory
 }
 function Get-NetGuardianSetupTemporaryFiles([string]$Directory) {
-    Get-ChildItem -LiteralPath $Directory -File -Recurse -Force -Filter 'is-*.tmp' | Where-Object { $_.Name -ilike 'is-*.tmp' }
+    Get-ChildItem -LiteralPath $Directory -File -Recurse -Force -Filter 'is-*.tmp' | Where-Object { $_.Name -ilike 'is-*.tmp' } | ForEach-Object {
+        Assert-NetGuardianUpdateSafePath $_.FullName
+        $_
+    }
+}
+function Get-NetGuardianSetupTemporaryIdentity([string]$Path) {
+    # 文件名、内容和时间均可被原样复制。通过同一个只读句柄取得卷号、文件 ID 和摘要。
+    if (-not ('NetGuardian.SetupFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace NetGuardian {
+    public static class SetupFile {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileInfo {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IdHigh, IdLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
+        public static string Identity(SafeFileHandle handle) {
+            FileInfo info;
+            if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception();
+            return String.Format("{0:X8}:{1:X8}{2:X8}", info.Volume, info.IdHigh, info.IdLow);
+        }
+    }
+}
+'@
+    }
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+    try {
+        $id = [NetGuardian.SetupFile]::Identity($stream.SafeFileHandle)
+        $ticks = [IO.File]::GetLastWriteTimeUtc($Path).Ticks
+        $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        return "$id/$($stream.Length)/$ticks/$hash"
+    } finally { $stream.Dispose() }
+}
+function Assert-NetGuardianSetupTemporaryFiles([string]$Directory, [hashtable]$Original, [switch]$BeforeInstall) {
+    $files = @(Get-NetGuardianSetupTemporaryFiles $Directory)
+    foreach ($file in $files) {
+        if (-not $Original.ContainsKey($file.FullName)) {
+            if ($BeforeInstall) { throw "准备期间新增了临时文件，未开始安装：$($file.FullName)" }
+            throw "本次安装新增了遗留临时文件：$($file.FullName)"
+        }
+        if ((Get-NetGuardianSetupTemporaryIdentity $file.FullName) -cne $Original[$file.FullName]) {
+            throw "安装临时文件发生变化：$($file.FullName)"
+        }
+    }
+    if ($BeforeInstall -and $files.Count -ne $Original.Count) { throw '准备期间历史临时文件已移除，未开始安装。' }
 }
 function Remove-NetGuardianUpdateInstaller($Request, [string]$UpdatesDirectory) {
     $downloads = Join-Path $UpdatesDirectory 'downloads'
@@ -571,13 +635,7 @@ function Restore-NetGuardianUpdate($Recovery, [switch]$RestoreFiles) {
         # 再次安全停止后台，避免恢复时覆盖正在使用的程序。
         Stop-NetGuardianUpdateBackground -Directory $directory -StopScriptPath $Recovery.StopSnapshot -ExpectedSha256 $Recovery.StopScriptSha256 -ProgramFilesDirectory $Recovery.ProgramFilesDirectory -ScriptProtectionRoot $Recovery.DataDirectory
         Remove-NetGuardianPendingFileRenames $directory
-        foreach ($file in @(Get-NetGuardianSetupTemporaryFiles $directory)) {
-            if ($file.FullName -notin $Recovery.OriginalSetupTemporaryPaths) {
-                $null = Assert-NetGuardianUpdateChildPath $file.FullName $directory
-                Assert-NetGuardianUpdateSafePath $file.FullName
-                Remove-Item -LiteralPath $file.FullName -Force
-            }
-        }
+        # 备份清单已覆盖所有安装临时文件，统一按清单恢复，避免误删同名历史文件。
         Restore-NetGuardianUpdateFiles $directory $Recovery.Backup $Recovery.Manifest -OriginalDirectories $Recovery.OriginalDirectories
         Restore-NetGuardianUpdateUninstall $Recovery.Registry
         if (-not (Test-NetGuardianUpdateUninstall $Recovery.Registry)) { throw '卸载项恢复核验失败。' }
@@ -629,6 +687,12 @@ function Invoke-NetGuardianUpdateTransactionCore {
         if ($guardians.Count -gt 1 -or ($guardians.Count -and -not @($currentTasks | Where-Object { $_.TaskName -eq 'NetGuardian' -and $_.State -eq 'Running' }).Count)) { throw '守护未由本安装任务托管，无法可靠恢复原命令，请先正常停止后台。' }
         $items = @(Get-NetGuardianUpdateFiles $request.InstallDirectory -IncludeDirectories)
         $files = @($items | Where-Object { -not $_.PSIsContainer })
+        $originalTemporary = @{}
+        foreach ($file in $files) {
+            if ($file.Name -ilike 'is-*.tmp') {
+                $originalTemporary[$file.FullName] = Get-NetGuardianSetupTemporaryIdentity $file.FullName
+            }
+        }
         $bytes = [long](($files | Measure-Object Length -Sum).Sum) + [long](Get-Item -LiteralPath $request.InstallerPath).Length
         foreach ($directory in @($job, $request.InstallDirectory)) { if ((Get-NetGuardianUpdateFreeBytes $directory) -lt ($bytes * 3 + 268435456)) { throw '磁盘可用空间不足，无法保证备份和恢复。' } }
         # 原停止脚本没有相对脚本依赖；保留已核验快照，供安装失败后安全停止使用。
@@ -639,14 +703,13 @@ function Invoke-NetGuardianUpdateTransactionCore {
         foreach ($task in $currentTasks) { $tasks += [pscustomobject]@{ TaskName = $task.TaskName; Xml = (Export-NetGuardianUpdateTask $task); Enabled = [bool]$task.Settings.Enabled; Running = ($task.State -eq 'Running') } }
         Write-NetGuardianUpdateJson (Join-Path $job 'tasks.json') @($tasks)
         Export-NetGuardianUpdateUninstall $registry
-        $manifest = @(Backup-NetGuardianUpdateFiles $request.InstallDirectory $backup)
+        $manifest = @(Backup-NetGuardianUpdateFiles $request.InstallDirectory $backup $files)
         Write-NetGuardianUpdateJson (Join-Path $job 'manifest.json') @($manifest)
         $RestartContext.Recovery = [pscustomobject]@{
             Request = $request; ProgramFilesDirectory = $ProgramFilesDirectory; DataDirectory = Split-Path -Parent $UpdatesDirectory
             StopSnapshot = $stopSnapshot; StopScriptSha256 = $stopScriptSha256
             Backup = $backup; Manifest = $manifest; Registry = $registry; Tasks = $tasks
             OriginalDirectories = @($items | Where-Object PSIsContainer | ForEach-Object FullName)
-            OriginalSetupTemporaryPaths = @(Get-NetGuardianSetupTemporaryFiles $request.InstallDirectory | ForEach-Object FullName)
         }
         Assert-NetGuardianUpdateNotCancelled $request
         Write-NetGuardianUpdateJson (Join-Path $job 'ready.json') @{ Ready = $true; Version = $request.Version }
@@ -664,10 +727,11 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Assert-NetGuardianUpdateSafePath $request.InstallDirectory; Assert-NetGuardianUpdateSafePath $request.InstallerPath
         if ((Get-FileHash -LiteralPath $request.InstallerPath -Algorithm SHA256).Hash -ine $request.Sha256) { throw '准备期间安装包发生变化。' }
         Assert-NetGuardianNoPendingFileRenames $request.InstallDirectory
+        Assert-NetGuardianSetupTemporaryFiles $request.InstallDirectory $originalTemporary -BeforeInstall
         $result.Stage = 'Installing'; $installationStarted = $true
         $exitCode = Invoke-NetGuardianUpdateInstaller $request
         if ($exitCode -ne 0) { throw "安装器退出码：$exitCode" }
-        Assert-NetGuardianInstalledPayloadComplete $request
+        Assert-NetGuardianInstalledPayloadComplete $request $originalTemporary
         $result.Stage = 'RestoringTasks'
         Restore-NetGuardianUpdateTasks $tasks $request.InstallDirectory
         if (-not (Test-NetGuardianUpdateTasks $tasks)) { throw '任务定义或启用、运行状态恢复核验失败。' }
