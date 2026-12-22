@@ -10,23 +10,51 @@ namespace NetGuardian.App.Presentation;
 
 internal static class UpdatePresentation
 {
-    public static void ApplyHistory(Window window, Localizer text, bool? succeeded, string? version, DateTime time, string? logPath)
+    public static void ApplyHistory(Window window, Localizer text, UpdateHistory? result)
     {
         var history = (Expander)window.FindName("UpdateHistoryExpander");
         var summary = (TextBlock)window.FindName("UpdatePreviousResultText");
         var path = (TextBox)window.FindName("UpdateLogPathText");
-        if (succeeded is not { } success)
+        var details = (TextBlock)window.FindName("UpdateHistoryDetails");
+        var log = (TextBox)window.FindName("UpdateLogText");
+        var panel = (StackPanel)window.FindName("UpdateLogPanel");
+        if (!Equals(history.Tag, result))
         {
-            history.Visibility = Visibility.Collapsed;
-            history.IsExpanded = false;
-            summary.Text = path.Text = string.Empty;
+            history.Tag = result;
+            history.IsExpanded = result is { Success: false };
+            panel.Visibility = Visibility.Collapsed;
+            log.Clear();
+        }
+        history.Visibility = result is null ? Visibility.Collapsed : Visibility.Visible;
+        if (result is null)
+        {
+            summary.Text = details.Text = path.Text = string.Empty;
             return;
         }
-        summary.Text = string.Format(text.T("UpdatePreviousResult"), version, time,
-            text.T(success ? "UpdatePreviousSucceeded" : "UpdatePreviousFailed"));
-        path.Text = logPath ?? string.Empty;
+        summary.Text = string.Format(text.T("UpdatePreviousResult"), result.Version, result.Time,
+            text.T(result.Success ? "UpdatePreviousSucceeded" : "UpdatePreviousFailed"));
+        details.Text = result.Success ? "" : result.Details(text);
+        details.Visibility = result.Success ? Visibility.Collapsed : Visibility.Visible;
+        path.Text = result.LogPath ?? "";
+        path.Visibility = result.LogPath is null ? Visibility.Collapsed : Visibility.Visible;
         System.Windows.Automation.AutomationProperties.SetName(path, text.T("UpdateLogLocation"));
-        history.Visibility = Visibility.Visible;
+        System.Windows.Automation.AutomationProperties.SetName(log, text.T("UpdateViewLog"));
+        ((Button)window.FindName("UpdateViewLogButton")).Content =
+            text.T(panel.Visibility == Visibility.Visible ? "UpdateHideLog" : "UpdateViewLog");
+        var copy = (Button)window.FindName("UpdateCopyHistoryButton");
+        var manual = (Button)window.FindName("UpdateManualHistoryButton");
+        copy.Content = text.T("UpdateCopyError");
+        manual.Content = text.T("UpdateManual");
+        copy.Visibility = manual.Visibility = details.Visibility;
+    }
+
+    public static void ToggleLog(Window window, Localizer text, Func<string> read)
+    {
+        var panel = (StackPanel)window.FindName("UpdateLogPanel");
+        var show = panel.Visibility != Visibility.Visible;
+        ((TextBox)window.FindName("UpdateLogText")).Text = show ? read() : "";
+        panel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ((Button)window.FindName("UpdateViewLogButton")).Content = text.T(show ? "UpdateHideLog" : "UpdateViewLog");
     }
 
     public static void Apply(Window window, UpdateSession session, Version version, Localizer text, bool installed)
@@ -50,7 +78,13 @@ internal static class UpdatePresentation
             ToolTipService.SetShowOnDisabled(button, true);
             return button;
         }
+        var github = Get<Button>("UpdateGitHubButton");
+        github.ToolTip = text.T("UpdateGitHub");
+        System.Windows.Automation.AutomationProperties.SetName(github, text.T("UpdateGitHub"));
         var retry = session.Phase == UpdatePhase.Failed;
+        var errorActions = retry || (session.Phase == UpdatePhase.Ready && session.Error is not null);
+        Action("UpdateCopyErrorButton", "UpdateCopyError", errorActions, true);
+        Action("UpdateManualButton", "UpdateManual", errorActions, true);
         var check = Action("UpdateCheckButton", retry && !canDownload ? "UpdateRetry" : "UpdateCheck", true, !session.IsBusy);
         check.Style = (Style)window.FindResource(canDownload || ready ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         Action("UpdateDownloadButton", canResume ? "UpdateResume" : retry ? "UpdateRetry" : "UpdateDownload", canDownload, !session.IsBusy);

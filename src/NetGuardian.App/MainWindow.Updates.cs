@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Net.NetworkInformation;
-using System.Text.Json;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -24,10 +26,8 @@ public partial class MainWindow
     private UpdateSession? _updateSession;
     private bool _releaseNotesEvaluated;
     private bool _isUpdatePreparing;
-    private bool? _previousUpdateSucceeded;
-    private string? _previousUpdateLog;
-    private string? _previousUpdateVersion;
-    private DateTime _previousUpdateTime;
+    private UpdateHistory? _previousUpdate;
+    private const string ReleasePage = "https://github.com/stengger/NetGuardian/releases/latest";
     private static Version CurrentAppVersion
     {
         get
@@ -188,28 +188,44 @@ public partial class MainWindow
         if (_updateSession is null) return;
         UpdatePresentation.Apply(this, _updateSession, CurrentAppVersion, _localizer,
             UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory));
-        UpdatePresentation.ApplyHistory(this, _localizer, _previousUpdateSucceeded, _previousUpdateVersion, _previousUpdateTime, _previousUpdateLog);
+        UpdatePresentation.ApplyHistory(this, _localizer, _previousUpdate);
     }
 
-    private void LoadPreviousUpdateResult()
+    private void LoadPreviousUpdateResult() =>
+        _previousUpdate = UpdateHistory.Load(_updateStorage.Root, UpdateStorage.AssertProtected);
+
+    private void UpdateReleasePage_Click(object sender, RoutedEventArgs e)
     {
+        try { Process.Start(new ProcessStartInfo(ReleasePage) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            ShowFeedback(_localizer.T("UpdateTitle"), _localizer.T("UpdateBrowserFailed") + " " + ReleasePage, FeedbackSeverity.Warning);
+        }
+    }
+
+    private void UpdateViewLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previousUpdate is not { } result) return;
+        UpdatePresentation.ToggleLog(this, _localizer, () => result.ReadLog(_localizer, UpdateStorage.AssertProtected));
+    }
+
+    private void UpdateCopyError_Click(object sender, RoutedEventArgs e)
+    {
+        var history = sender == UpdateCopyHistoryButton;
+        var description = history
+            ? UpdatePreviousResultText.Text + Environment.NewLine + UpdateHistoryDetails.Text
+            : UpdateVersionText.Text + Environment.NewLine + UpdateStatusText.Text;
+        if (!history && _updateSession?.Error is { } error)
+            description += Environment.NewLine + AutoUpdateCoordinator.DescribeFailure(error, _updateHttp.Signed?.Status);
         try
         {
-            _previousUpdateSucceeded = null;
-            var resultFile = Path.Combine(_updateStorage.Root, "last-result.json");
-            if (!File.Exists(resultFile)) return;
-            UpdateStorage.AssertProtected(new FileInfo(resultFile));
-            if (new FileInfo(resultFile).Length > 65536) return;
-            using var result = JsonDocument.Parse(File.ReadAllText(resultFile));
-            if (result.RootElement.TryGetProperty("Stage", out var stage) && stage.GetString() == "Installed") return;
-            _previousUpdateVersion = result.RootElement.TryGetProperty("Version", out var version) ? version.GetString() : "—";
-            _previousUpdateTime = File.GetLastWriteTime(resultFile);
-            _previousUpdateSucceeded = result.RootElement.GetProperty("Success").GetBoolean();
-            var job = result.RootElement.GetProperty("JobDirectory").GetString();
-            _previousUpdateLog = Path.Combine(job ?? _updateStorage.Root, "update.log");
+            Clipboard.SetText(UpdateHistory.Redact(description));
+            ShowFeedback(_localizer.T("UpdateTitle"), _localizer.T("CopiedToClipboard"), FeedbackSeverity.Success);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
-        { _previousUpdateSucceeded = null; }
+        catch (Exception ex) when (ex is ExternalException or RegexMatchTimeoutException)
+        {
+            ShowFeedback(_localizer.T("UpdateTitle"), _localizer.T("UpdateCopyFailed"), FeedbackSeverity.Warning);
+        }
     }
 
     private async void UpdateCheck_Click(object sender, RoutedEventArgs e)
@@ -267,6 +283,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            LoadPreviousUpdateResult();
             _updateSession.InstallFailed(ex);
             Log(ex.Message, UiLogLevel.Error);
         }

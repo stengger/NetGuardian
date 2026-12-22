@@ -1378,6 +1378,14 @@
                                             <TextBlock x:Name="UpdateVersionText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                         </WrapPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Button x:Name="UpdateGitHubButton" Style="{StaticResource WorkspaceLinkStyle}" Click="UpdateReleasePage_Click" Margin="{DynamicResource SpacingInlineGap}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                          Data="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8C16 3.58 12.42 0 8 0Z" />
+                                                    <TextBlock Text="GitHub" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
                                             <Button x:Name="UpdateCheckButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateCheck_Click" />
                                             <Button x:Name="UpdateDownloadButton" Style="{StaticResource PrimaryButtonStyle}" Click="UpdateDownload_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingLeadingGap}" />
                                             <Button x:Name="UpdateCancelButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateCancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingLeadingGap}" />
@@ -1385,6 +1393,10 @@
                                         </StackPanel>
                                     </Grid>
                                     <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LiveSetting="Polite" />
+                                    <WrapPanel>
+                                        <Button x:Name="UpdateCopyErrorButton" Style="{StaticResource WorkspaceLinkStyle}" Click="UpdateCopyError_Click" Visibility="Collapsed" />
+                                        <Button x:Name="UpdateManualButton" Style="{StaticResource WorkspaceLinkStyle}" Click="UpdateReleasePage_Click" Visibility="Collapsed" />
+                                    </WrapPanel>
                                     <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}" AutomationProperties.LabeledBy="{Binding ElementName=UpdateStatusText}" />
                                     <Expander x:Name="UpdateNotesExpander" Style="{DynamicResource ContentExpanderStyle}" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockStart}">
                                         <views:ReleaseNotesView x:Name="UpdateNotesView" IsInlineMode="True" Margin="{DynamicResource SpacingOptionGap}" />
@@ -1393,7 +1405,18 @@
                                         <Expander.Header>
                                             <TextBlock x:Name="UpdatePreviousResultText" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                         </Expander.Header>
-                                        <TextBox x:Name="UpdateLogPathText" IsReadOnly="True" TextWrapping="Wrap" />
+                                        <StackPanel Margin="{DynamicResource SpacingOptionGap}">
+                                            <TextBlock x:Name="UpdateHistoryDetails" TextWrapping="Wrap" />
+                                            <WrapPanel Margin="{DynamicResource SpacingBlockStart}">
+                                                <Button x:Name="UpdateViewLogButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateViewLog_Click" />
+                                                <Button x:Name="UpdateCopyHistoryButton" Style="{StaticResource SecondaryButtonStyle}" Click="UpdateCopyError_Click" Margin="{DynamicResource SpacingLeadingGap}" />
+                                                <Button x:Name="UpdateManualHistoryButton" Style="{StaticResource WorkspaceLinkStyle}" Click="UpdateReleasePage_Click" Margin="{DynamicResource SpacingLeadingGap}" />
+                                            </WrapPanel>
+                                            <StackPanel x:Name="UpdateLogPanel" Visibility="Collapsed">
+                                                <TextBox x:Name="UpdateLogText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="{DynamicResource SpacingBlockStart}" />
+                                                <TextBox x:Name="UpdateLogPathText" IsReadOnly="True" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SpacingBlockStart}" />
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Expander>
                                     <ui:ToggleSwitch x:Name="AutoDownloadUpdatesCheckBox" MinHeight="{DynamicResource ToolbarControlHeight}"
                                                      Margin="{DynamicResource SpacingBlockStart}" ContentTemplate="{StaticResource FormToggleLabelTemplate}"

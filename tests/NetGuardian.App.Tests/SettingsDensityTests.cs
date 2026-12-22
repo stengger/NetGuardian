@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
+using NetGuardian.App.Updates;
 using NetGuardian.Core.Localization;
 using Xunit;
 
@@ -59,7 +60,8 @@ public sealed class SettingsDensityTests
             const string logPath = @"C:\ProgramData\NetGuardian\updates\offline-1.1.13\update.log";
             var history = (Expander)Find("UpdateHistoryExpander");
             var path = (TextBox)Find("UpdateLogPathText");
-            UpdatePresentation.ApplyHistory(window, text, true, "1.1.13", new DateTime(2026, 11, 21), logPath);
+            var result = new UpdateHistory(true, "1.1.13", new DateTime(2026, 11, 21), "Completed", "", false, logPath);
+            UpdatePresentation.ApplyHistory(window, text, result);
             DesktopFixture.Layout(window, width, height);
             DesktopFixture.Save(window, $"settings-{language}-{(int)width}.png");
 
@@ -88,12 +90,16 @@ public sealed class SettingsDensityTests
             Assert.DoesNotContain(logPath, ((TextBlock)Find("UpdatePreviousResultText")).Text);
             history.IsExpanded = true;
             DesktopFixture.Layout(window, width, height);
+            Assert.False(path.IsVisible);
+            UpdatePresentation.ToggleLog(window, text, () => "安装完成");
+            DesktopFixture.Layout(window, width, height);
             Assert.True(path.IsVisible && path.IsReadOnly);
             Assert.Equal(logPath, path.Text);
-            UpdatePresentation.ApplyHistory(window, text, false, "1.1.13", new DateTime(2026, 11, 21), logPath);
+            UpdatePresentation.ApplyHistory(window, text, result with { Success = false, Stage = "Installing" });
+            Assert.False(path.IsVisible);
             Assert.Contains(text.T("UpdatePreviousFailed"), ((TextBlock)Find("UpdatePreviousResultText")).Text);
             Assert.True(history.IsExpanded);
-            UpdatePresentation.ApplyHistory(window, text, null, null, default, null);
+            UpdatePresentation.ApplyHistory(window, text, null);
             Assert.False(history.IsVisible || history.IsExpanded);
         }, theme);
     }

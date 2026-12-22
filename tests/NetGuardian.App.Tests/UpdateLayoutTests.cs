@@ -34,7 +34,7 @@ public sealed class UpdateLayoutTests
                 var localizer = new Localizer();
                 controls.ApplyLanguage(localizer);
                 Assert.Equal("发现新版本时尝试自动下载更新", auto.Content);
-                Assert.Equal("更新版本后的首次启动时显示更新日志", releaseNotes.Content);
+                Assert.Equal("更新后首次启动时显示发布说明", releaseNotes.Content);
                 Assert.Contains("自动后台下载并校验安装包", description.Text);
                 auto.IsChecked = true;
                 releaseNotes.IsChecked = false;
@@ -119,6 +119,8 @@ public sealed class UpdateLayoutTests
             UpdatePresentation.Apply(window, session, version, text, true);
             var resume = (Button)window.FindName("UpdateDownloadButton");
             Assert.Equal(action, resume.Content);
+            Assert.Equal(Visibility.Visible, ((Button)window.FindName("UpdateManualButton")).Visibility);
+            Assert.Equal(Visibility.Visible, ((Button)window.FindName("UpdateCopyErrorButton")).Visibility);
             Assert.True(resume.IsEnabled);
             var bar = (ProgressBar)window.FindName("UpdateProgressBar");
             Assert.Equal(Visibility.Visible, bar.Visibility);
