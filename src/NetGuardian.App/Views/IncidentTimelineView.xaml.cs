@@ -29,6 +29,7 @@ public partial class IncidentTimelineView : UserControl
     public IncidentTimelineView()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CloseReplay(); };
         SizeChanged += (_, _) => UpdateViewport();
         // 与页外的“全部日志”按钮共享操作；保留键盘直接打开日志的入口。
         _allLogsCommand = new RoutedUICommand(_localizer.T("IncidentAllLogs"), "AllLogs", typeof(IncidentTimelineView));
@@ -41,7 +42,9 @@ public partial class IncidentTimelineView : UserControl
     private readonly Localizer _localizer = new();
     public void SetLanguage(bool english)
     {
+        if (_english != english) CloseReplay();
         _english = english;
+        OpenReplay.Content = english ? "Replay & drills" : "回放与演练";
         _localizer.SetLanguage(english ? "en-US" : "zh-CN");
         _allLogsCommand.Text = _localizer.T("IncidentAllLogs");
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(_localizer.Language);
@@ -76,6 +79,7 @@ public partial class IncidentTimelineView : UserControl
 
     public void ShowIncidents(IReadOnlyList<IncidentSummary> incidents, string? selectId = null)
     {
+        if (selectId != null) CloseReplay();
         if (ReferenceEquals(incidents, _history) && (selectId is null || selectId == SelectedIncidentId)) return;
         var previous = SelectedIncidentId;
         var wanted = selectId ?? previous;
@@ -233,6 +237,24 @@ public partial class IncidentTimelineView : UserControl
         CountsText.Text = incident is null ? "" : IncidentPresentation.Counts(incident, _english);
         StepsList.ItemsSource = incident?.Steps.Select(s => IncidentPresentation.Describe(s, _english));
         if (RawDetails.IsExpanded) ShowRaw();
+    }
+
+    private void OpenReplay_Click(object sender, RoutedEventArgs e)
+    {
+        var replay = new IncidentReplayView();
+        replay.Closed += (_, _) => { CloseReplay(); OpenReplay.Focus(); };
+        ReplayHost.Content = replay;
+        replay.Open((HistoryList.SelectedItem as Row)?.Incident, _english);
+        Overview.Visibility = Visibility.Collapsed;
+        ReplayHost.Visibility = Visibility.Visible;
+        replay.SourcePicker.Focus();
+    }
+
+    private void CloseReplay()
+    {
+        ReplayHost.Visibility = Visibility.Collapsed;
+        ReplayHost.Content = null;
+        Overview.Visibility = Visibility.Visible;
     }
 
     private void RawExpanded(object sender, RoutedEventArgs e) => ShowRaw();

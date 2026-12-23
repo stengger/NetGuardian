@@ -47,6 +47,7 @@
         </Style>
     </UserControl.Resources>
     <Grid>
+    <Grid x:Name="Overview">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -56,6 +57,8 @@
                 <StackPanel x:Name="OverviewSummary" SizeChanged="OverviewSummary_SizeChanged">
                     <DockPanel Margin="{DynamicResource SpacingVerticalCompact}">
                         <Button DockPanel.Dock="Right" x:Name="TrendToggle" Click="TrendToggle_Click" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
+                        <Button DockPanel.Dock="Right" x:Name="OpenReplay" Style="{DynamicResource PrimaryButtonStyle}"
+                                Margin="0,0,8,0" Click="OpenReplay_Click" />
                         <TextBlock x:Name="ObservabilityHeading" Style="{DynamicResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center" TextWrapping="Wrap" />
                     </DockPanel>
                     <Grid>
@@ -164,5 +167,7 @@
                 </ScrollViewer>
             </Border>
         </Grid>
+    </Grid>
+    <ContentControl x:Name="ReplayHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed" />
     </Grid>
 </UserControl>
