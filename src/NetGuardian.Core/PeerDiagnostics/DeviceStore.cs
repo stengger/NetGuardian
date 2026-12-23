@@ -6,7 +6,11 @@ using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.PeerDiagnostics;
 
-public sealed record Device(Guid Id, string Name, string Address, bool Host);
+public sealed record Device(Guid Id, string Name, string Address, bool Host, string? CoordinatorHost = null)
+{
+    public bool UsesCoordinator => !string.IsNullOrWhiteSpace(CoordinatorHost);
+}
+
 public interface IPeerCoordinator
 {
     Task<IReadOnlyList<IPEndPoint>> ResolveAsync(Guid device, CancellationToken token);
@@ -14,7 +18,15 @@ public interface IPeerCoordinator
 
 public sealed class DeviceStore(string directory)
 {
-    internal sealed record Trust(Device Device, string Pin, string Token);
+    internal sealed record CoordinatorBinding(
+        string ServerUrl,
+        string? ServerCertPin,
+        Guid PairId,
+        Guid LocalDeviceId,
+        Guid PeerDeviceId,
+        string CoordinatorToken,
+        string E2eeKeyHex);
+    internal sealed record Trust(Device Device, string Pin, string Token, CoordinatorBinding? Coordinator = null);
     private sealed record State(string? Identity, Trust[] Devices);
     private readonly string _file = Path.Combine(directory, "devices.bin");
     private readonly object _gate = new();
@@ -68,6 +80,11 @@ public sealed class DeviceStore(string directory)
         lock (_gate) return Load().Devices.SingleOrDefault(t => t.Device.Id == id) ?? throw new UnauthorizedAccessException();
     }
 
+    internal CoordinatorBinding? TryGetCoordinatorBinding(Guid id)
+    {
+        lock (_gate) return Load().Devices.SingleOrDefault(t => t.Device.Id == id)?.Coordinator;
+    }
+
     internal void Add(Trust trust)
     {
         lock (_gate)
@@ -97,7 +114,10 @@ public sealed class DeviceStore(string directory)
             if (string.IsNullOrWhiteSpace(name) || name.Length > 40 || name.Any(char.IsControl))
                 throw new ArgumentException(nameof(name));
             var host = item.Device.Host;
-            var device = item.Device with { Name = name.Trim(), Address = host ? item.Device.Address : DirectSession.ParseAddress(address).ToString() };
+            var updatedAddress = host || item.Device.UsesCoordinator
+                ? item.Device.Address
+                : DirectSession.ParseAddress(address).ToString();
+            var device = item.Device with { Name = name.Trim(), Address = updatedAddress };
             Save(state with { Devices = state.Devices.Select(t => t == item ? t with { Device = device } : t).ToArray() });
         }
     }

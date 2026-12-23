@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\NetGuardian.Core\NetGuardian.Core.csproj" />
+    <ProjectReference Include="..\..\src\NetGuardian.Coordinator\NetGuardian.Coordinator.csproj" />
   </ItemGroup>
 
   <ItemGroup>

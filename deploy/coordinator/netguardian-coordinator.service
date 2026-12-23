@@ -1,0 +1,42 @@
+[Unit]
+Description=NetGuardian Self-Hosted Peer Diagnostics Coordinator
+Documentation=https://github.com/stengger/NetGuardian
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netguardian-coord
+Group=netguardian-coord
+WorkingDirectory=/opt/netguardian-coordinator/current
+EnvironmentFile=/etc/netguardian-coordinator/coordinator.env
+ExecStart=/opt/netguardian-coordinator/current/NetGuardian.Coordinator serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+# 安全加固默认项
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/netguardian-coordinator
+ReadOnlyPaths=/etc/netguardian-coordinator /opt/netguardian-coordinator
+UMask=0077
+
+# 有界资源限制
+MemoryMax=256M
+TasksMax=64
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,58 @@
+services:
+  coordinator:
+    build:
+      context: ../..
+      dockerfile: deploy/coordinator/Dockerfile
+    image: netguardian-coordinator:1.11.0
+    container_name: netguardian-coordinator
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    mem_limit: 256m
+    pids_limit: 64
+    ports:
+      - "${NG_COORD_BIND_IP:-0.0.0.0}:${NG_COORD_PORT:-8443}:8443"
+    environment:
+      NG_COORD_LISTEN: "https://0.0.0.0:8443"
+      NG_COORD_PUBLIC_URL: "${NG_COORD_PUBLIC_URL:?请在 .env 中配置对外 HTTPS 地址}"
+      NG_COORD_PIN_CERT: "${NG_COORD_PIN_CERT:-false}"
+      NG_COORD_TLS_CERT: "/etc/netguardian-coordinator/tls/fullchain.pem"
+      NG_COORD_TLS_KEY: "/etc/netguardian-coordinator/tls/privkey.pem"
+      NG_COORD_ADMIN_TOKEN_FILE: "/etc/netguardian-coordinator/admin.token"
+      NG_COORD_DATA_DIR: "/var/lib/netguardian-coordinator"
+      NG_COORD_MAX_PAIRS: "${NG_COORD_MAX_PAIRS:-128}"
+      NG_COORD_MAX_INVITES: "${NG_COORD_MAX_INVITES:-32}"
+      NG_COORD_RATE_LIMIT_PER_MIN: "${NG_COORD_RATE_LIMIT_PER_MIN:-120}"
+      NG_COORD_IP_RATE_LIMIT_PER_MIN: "${NG_COORD_IP_RATE_LIMIT_PER_MIN:-360}"
+      NG_COORD_LEASE_SECONDS: "${NG_COORD_LEASE_SECONDS:-20}"
+    volumes:
+      - coordinator-data:/var/lib/netguardian-coordinator
+      - ./secrets/admin.token:/etc/netguardian-coordinator/admin.token:ro
+      - ./tls/fullchain.pem:/etc/netguardian-coordinator/tls/fullchain.pem:ro
+      - ./tls/privkey.pem:/etc/netguardian-coordinator/tls/privkey.pem:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "dotnet",
+          "/app/NetGuardian.Coordinator.dll",
+          "health",
+          "--server",
+          "${NG_COORD_PUBLIC_URL}",
+          "--connect-address",
+          "127.0.0.1:8443",
+          "--pin",
+          "${NG_COORD_HEALTH_PIN:--}"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  coordinator-data:

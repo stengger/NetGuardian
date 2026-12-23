@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>NetGuardian.Coordinator</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NetGuardian.Core\NetGuardian.Core.csproj" />
+    <InternalsVisibleTo Include="NetGuardian.Tests" />
+    <InternalsVisibleTo Include="NetGuardian.App.Tests" />
+  </ItemGroup>
+
+</Project>

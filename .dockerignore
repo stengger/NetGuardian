@@ -1,0 +1,17 @@
+.git
+.gitignore
+.gitattributes
+.dotnet-home
+artifacts
+dist
+**/bin
+**/obj
+*.log
+*.tmp
+*.ngclip
+deploy/coordinator/.env
+deploy/coordinator/secrets
+deploy/coordinator/tls
+deploy/coordinator/*.backup*.json
+pairs.backup.*.json
+revoked-pairs.backup.*.json

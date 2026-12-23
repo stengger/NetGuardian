@@ -20,7 +20,9 @@ public partial class PeerDiagnosticsView
         Mini.Content = T("置顶小窗", "Mini window");
         Live.Content = T("返回实时", "Back to live");
         Legend.Text = T("公网 A / B 分别探测阿里和腾讯 DNS。× 表示 Ping 未响应，— 表示未知。探针路径可能与远控不同。", "A / B ping Alibaba and Tencent DNS. × means no reply, — unknown. Remote control may use a different path.");
-        ConnectionTip.Text = T("选择对方可达的本机 IPv4 生成邀请，或粘贴对方邀请加入。双方核对数字后确认。直连使用 TCP / UDP 48736，自动开始采样，仅交换诊断摘要。", "Invite with a reachable local IPv4, or paste an invitation. Compare digits on both devices. Uses TCP / UDP 48736 and starts sampling. Only diagnostic summaries are shared.");
+        ConnectionTip.Text = T(
+            "零节点直连：选本机 IPv4 生成邀请 (NG1)，或粘贴对方邀请加入。自建协调节点：两端粘贴管理员生成的短效邀请 (NG2) 加入，换网后自动重新发现并重试直连。双方均须核对 6 位数字确认，仅交换诊断摘要。",
+            "Zero-node: invite with a reachable IPv4 (NG1), or paste an NG1/NG2 invite. Self-hosted coordinator invites (NG2) rediscover after network changes. Compare 6 digits on both devices; summaries only.");
         Invite.Content = T("生成邀请", "Invite");
         Join.Content = T("加入", "Join");
         Copy.Content = T("复制邀请", "Copy invite");
@@ -30,8 +32,12 @@ public partial class PeerDiagnosticsView
         Devices.Header = T("已信任设备", "Trusted devices");
         Reconnect.Content = T("重新连接", "Reconnect");
         Forget.Content = T("撤销信任", "Revoke");
-        Rename.Content = T("保存名称和地址", "Save name and address");
-        TrustHint.Text = T("两端各选同一对设备重新连接。换网后可修改接收方 IPv4。断开后可撤销，重新配对需新邀请。", "Reconnect the same pair on both devices. Edit the listener IPv4 after network changes. Disconnect to revoke. Pair again with a new invitation.");
+        Rename.Content = Selected is { Host: false, UsesCoordinator: false }
+            ? T("保存名称和地址", "Save name and address")
+            : T("保存名称", "Save name");
+        TrustHint.Text = T(
+            "直连设备可按需修改接收方 IPv4；协调节点设备换网后自动重新发现，直连不可达时仅交换端到端加密摘要。断开后可撤销信任。",
+            "Edit listener IPv4 for direct pairs. Coordinator pairs rediscover automatically and exchange E2EE summaries when direct fails. Disconnect to revoke.");
         HistoryTitle.Text = T("卡顿与事件回放", "Stutter and event playback");
         Rolling.Content = T("最近 30 分钟", "Last 30 min");
         Open.Content = T("回放", "Replay");
@@ -47,7 +53,7 @@ public partial class PeerDiagnosticsView
         foreach (var (control, label) in new (FrameworkElement, string)[]
         {
             (OtherEvent, T("用户报告的现象", "Reported symptom")), (Seek, T("采样位置", "Sample")),
-            (Addresses, T("本机可达地址", "Local IPv4")), (Input, T("粘贴邀请", "Paste invitation")),
+            (Addresses, T("本机可达地址", "Local IPv4")), (Input, T("粘贴直连邀请 (NG1) 或协调节点邀请 (NG2)", "Paste direct (NG1) or coordinator (NG2) invitation")),
             (Output, T("一次性邀请", "One-time invitation")), (Trusted, T("设备", "Device")),
             (Alias, T("设备名称", "Device name")), (Address, T("接收端地址", "Listener address")),
             (History, T("本机标记", "Local mark")), (Apps, T("观察应用", "App to watch"))
@@ -69,23 +75,34 @@ public partial class PeerDiagnosticsView
         _ => T("滚动回放", "Recent samples")
     };
 
-    private string Phase(PeerPhase phase) => phase switch
+    private string Phase(PeerStatus status)
     {
-        PeerPhase.Listening when _session?.Invitation != null => T("等待加入 · 邀请 5 分钟内有效，请私下发送", "Waiting · Share privately within 5 min"),
-        PeerPhase.Listening => T("等待已信任设备连接", "Waiting for trusted device"),
-        PeerPhase.Connecting => T("正在验证对端", "Authenticating peer"),
-        PeerPhase.Confirm => T("请在两端核对相同的 6 位数字", "Verify the same six digits on both devices"),
-        PeerPhase.Waiting => T("等待对端确认", "Waiting for confirmation"),
-        PeerPhase.Connected => T("已认证直连 · 摘要交换中", "Authenticated · Exchanging summaries"),
-        PeerPhase.Retrying => T("连接中断 · 自动重试中", "Disconnected · Retrying"),
-        _ => T("连接另一台设备", "Connect a device")
-    };
+        var node = status.CoordinatorHost;
+        return status.Phase switch
+        {
+            PeerPhase.Listening when _session?.Invitation != null => T("等待加入 · 邀请 5 分钟内有效，请私下发送", "Waiting · Share privately within 5 min"),
+            PeerPhase.Listening when node != null => T($"等待直连或摘要 · 协调节点 {node}", $"Waiting · Coordinator {node}"),
+            PeerPhase.Listening => T("等待已信任设备连接", "Waiting for trusted device"),
+            PeerPhase.Connecting when node != null => T($"正在连接协调节点 · {node}", $"Connecting coordinator · {node}"),
+            PeerPhase.Connecting => T("正在验证对端", "Authenticating peer"),
+            PeerPhase.Confirm when node != null => T($"协调节点 {node} · 请在两端核对相同的 6 位数字", $"Coordinator {node} · Verify the same 6 digits on both devices"),
+            PeerPhase.Confirm => T("请在两端核对相同的 6 位数字", "Verify the same six digits on both devices"),
+            PeerPhase.Waiting when node != null => T($"等待对端加入或确认 · {node}", $"Waiting for peer · {node}"),
+            PeerPhase.Waiting => T("等待对端确认", "Waiting for confirmation"),
+            PeerPhase.Connected when node != null => T($"已直连 · 认证直连探针（协调节点 {node} 仅辅助发现）", $"Direct connected · Authenticated probe (node {node} discovery only)"),
+            PeerPhase.Connected => T("已直连 · 认证直连探针与摘要交换中", "Direct connected · Authenticated summaries"),
+            PeerPhase.SummaryOnly => T($"仅摘要 · 直连不可达，经 {node} 交换端到端加密摘要（正自动重试直连）", $"Summary only · Direct unreachable; E2EE summaries via {node} (retrying direct)"),
+            PeerPhase.Retrying when node != null => T($"未知 · 连接中断，正经 {node} 重新发现并重试直连", $"Unknown · Reconnecting via {node}"),
+            PeerPhase.Retrying => T("未知 · 连接中断，自动重试中", "Unknown · Disconnected, retrying"),
+            _ => T("连接另一台设备", "Connect a device")
+        };
+    }
 
     private void Render()
     {
         var active = _monitor != null;
         var connected = _connection != null;
-        var status = _session?.Status ?? new(PeerPhase.Idle);
+        var status = ActiveStatus;
         var latest = _recorder.Latest;
         var ready = active && latest != null;
         Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");
@@ -101,7 +118,7 @@ public partial class PeerDiagnosticsView
         Pairing.Visibility = Show(connected);
         Devices.Visibility = Show(!connected);
         ConnectionTip.Visibility = Show(!connected);
-        Connection.Text = Phase(status.Phase);
+        Connection.Text = Phase(status);
         Output.Text = _session?.Invitation ?? "";
         Output.Visibility = Copy.Visibility = Show(Output.Text.Length > 0);
         var confirm = status.Phase == PeerPhase.Confirm;
@@ -110,13 +127,30 @@ public partial class PeerDiagnosticsView
         CheckCode.Visibility = Accept.Visibility = Reject.Visibility = Show(confirm);
         Live.Visibility = Playback.Visibility = Show(_clip != null);
         Play.IsEnabled = Seek.IsEnabled = Seek.Maximum > 0;
-        var frame = _clip == null ? (active ? latest : null) : _clip.Frames.ElementAtOrDefault((int)Seek.Value);
+        // 实时视图由同一份 ActiveStatus 派生唯一链路快照，确保主区、状态栏与置顶小窗在状态切换时完全一致，绝不混显旧 RTT。
+        var liveLink = connected && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly ? status.Link : null;
+        var liveFrame = !active ? null : latest != null ? new Frame(latest.Local, liveLink) : null;
+        var frame = _clip == null ? liveFrame : _clip.Frames.ElementAtOrDefault((int)Seek.Value);
         var link = frame?.Direct;
         var peer = link?.Peer;
-        Source.Text = _clip == null ? (connected ? Phase(status.Phase) : active ? T("独立监测", "Local monitoring") : T("双端诊断", "Peer diagnostics"))
+        Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
             : (_clip.Kind == Marker.Rolling ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind) +
               (_clip.Kind != Marker.Rolling && !_clip.Complete ? T(" · 片段不完整", " · Partial") : "") +
               (_compared ? T(" · 离线对照", " · Offline comparison") : "");
+        var sourceBrush = _clip == null && connected
+            ? status.Phase switch
+            {
+                PeerPhase.Connected => "StatusHealthyBrush",
+                PeerPhase.SummaryOnly => "StatusWarningBrush",
+                _ => "StatusInfoBrush"
+            }
+            : link?.EffectiveMode switch
+            {
+                LinkMode.Direct => "StatusHealthyBrush",
+                LinkMode.SummaryOnly => "StatusWarningBrush",
+                _ => "StatusInfoBrush"
+            };
+        Source.SetResourceReference(TextBlock.ForegroundProperty, sourceBrush);
         Summary.Text = Finding(frame);
         Transport.Text = PathText(link, _compared);
         LocalTitle.Text = T("本机", "Local") + Clock(frame?.Local);
@@ -133,8 +167,8 @@ public partial class PeerDiagnosticsView
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");
             _mini.Mark.Content = Stutter.Content;
             _mini.Mark.IsEnabled = ready;
-            _mini.Details.Text = active ? Finding(latest) + "\n" + PathText(latest?.Direct) + "\n" +
-                T("本机公网 ", "Local ") + Public(latest?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(latest?.Direct?.Peer) +
+            _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct) + "\n" +
+                T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
                 "\n" + Progress.Text : T("已停止诊断", "Stopped");
         }
     }
@@ -155,6 +189,8 @@ public partial class PeerDiagnosticsView
             };
             if (issue != null) return side + " · " + issue;
         }
+        if (frame.Direct?.EffectiveMode == LinkMode.SummaryOnly)
+            return T("仅摘要 · 直连不可达，未测得直连链路质量", "Summary only · Direct unreachable; direct link unmeasured");
         return frame.Direct is { Outgoing.Missing: > 0 } or { Incoming.Missing: > 0 }
             ? T("直连探针存在缺包", "Direct probe gaps detected")
             : T("当前证据不足以判断远控故障", "Remote-control cause undetermined");
@@ -168,8 +204,12 @@ public partial class PeerDiagnosticsView
     {
         if (compared)
             return T("按标记相对时间对照 · 未校时，无法推断方向丢包", "Aligned by mark · Clocks unverified, loss unknown");
-        if (link == null) return T("直连未知 · 无需服务器，不触发恢复或切网", "Direct link unknown · No server, recovery or network changes");
-        return $"UDP RTT  {Latency(link.Rtt)}    " + T("发出缺包 ", "Out gaps ") + Count(link.Outgoing) +
+        if (link == null || link.EffectiveMode == LinkMode.Unknown)
+            return T("状态：未知 · 未建立直连或摘要通道，不触发自动恢复或切网", "Status: Unknown · No direct or summary link; no recovery or network changes");
+        if (link.EffectiveMode == LinkMode.SummaryOnly)
+            return T("状态：仅摘要 · 直连不可达，已通过协调节点交换端到端加密摘要（不以节点延迟代替直连 RTT / 缺包）",
+                "Status: Summary only · Direct unreachable; E2EE summaries via coordinator (no direct RTT / gaps)");
+        return T("状态：已直连 · ", "Status: Direct · ") + $"UDP RTT  {Latency(link.Rtt)}    " + T("发出缺包 ", "Out gaps ") + Count(link.Outgoing) +
             "    " + T("收到缺包 ", "In gaps ") + Count(link.Incoming) +
             (link.ClockReliable ? "" : T("    ·  时钟不确定", "    ·  Clock uncertain"));
     }

@@ -1,10 +1,15 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
 using NetGuardian.App.Presentation;
 using NetGuardian.App.Views;
+using NetGuardian.Coordinator;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.PeerDiagnostics;
 using Wpf.Ui.Appearance;
@@ -185,6 +190,250 @@ public sealed class PeerViewTests
                 }
                 finally { mini.Close(); }
             }, theme);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public async Task 协调节点真实入口验证配对仅摘要降级直连恢复与撤销渲染(ApplicationTheme theme)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-coord-ui-");
+        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
+        {
+            ListenUrl = "https://127.0.0.1:0",
+            PublicUrl = "https://127.0.0.1:0",
+            PinServerCertificate = true,
+            DataDirectory = Path.Combine(directory.FullName, "srv"),
+            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+            InMemoryCertificate = cert,
+            RateLimitPerMinute = 300,
+            IpRateLimitPerMinute = 600
+        });
+        await server.StartAsync();
+        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
+            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+
+        using var admin = new CoordinatorHttpClient(serverUrl, certPin);
+        var created = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
+
+        using var reserve = new TcpListener(IPAddress.Loopback, 0);
+        reserve.Start();
+        var directPort = ((IPEndPoint)reserve.LocalEndpoint).Port;
+        reserve.Stop();
+
+        int? remoteListenPort = null; // 初始阻断直连，先验证「仅摘要」降级
+        using var remoteCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var remoteStore = new DeviceStore(Path.Combine(directory.FullName, "remote"));
+        var remote = new CoordinatedSession(remoteStore,
+            () => new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 2, 17, 23, 77, 1800, 4200, 31, 4, AppState.Responsive),
+            localAddresses: () => ["127.0.0.1"],
+            directListenPort: () => remoteListenPort)
+        {
+            SyncInterval = TimeSpan.FromMilliseconds(400),
+            DirectRetryInterval = TimeSpan.FromMilliseconds(450),
+            PairingPollInterval = TimeSpan.FromMilliseconds(250),
+            AllowLoopbackDirectEndpoints = true,
+            AllowAnyDirectPort = true
+        };
+        var remoteTask = Task.Run(() => remote.RunAsync(created.Invitation, null, remoteCts.Token));
+
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["127.0.0.1"];
+                view.CoordinatedListenPort = () => remoteListenPort;
+                view.CoordinatedSyncInterval = TimeSpan.FromMilliseconds(400);
+                view.CoordinatedDirectRetryInterval = TimeSpan.FromMilliseconds(450);
+                view.CoordinatedPairingPollInterval = TimeSpan.FromMilliseconds(250);
+                view.AllowLoopbackCoordinatedEndpoints = true;
+                view.AllowAnyCoordinatedDirectPort = true;
+                view.SampleSource = async (publish, token) =>
+                {
+                    while (true)
+                    {
+                        await publish(new(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 1, 12, 19, null, 4096, 3072, 28, 3, AppState.Responsive));
+                        await Task.Delay(400, token);
+                    }
+                };
+                view.Initialize(Path.Combine(directory.FullName, "local"), null);
+                DesktopFixture.ShowPage(window, "PeerToolsTab");
+                DesktopFixture.Layout(window, 1180, 760);
+                using var frames = new UiTransitionWait.FrameRequests(window);
+                try
+                {
+                    view.Input.Text = created.Invitation;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.CheckCode.Text.Length == 6 && remote.Status.Code != null, 7000), view.Notice.Text);
+                    Assert.Equal(remote.Status.Code, view.CheckCode.Text);
+                    Assert.True(remote.Confirm(view.CheckCode.Text, true));
+                    Click(view.Accept);
+
+                    // 1. 直连未开放时，进入「仅摘要」模式且绝不显示直连 RTT
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Transport.Text.Contains("仅摘要") && view.PeerText.Text.Contains("77%"), 7000), view.Notice.Text);
+                    Assert.DoesNotContain("UDP RTT", view.Transport.Text);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-coord-summary-{theme}.png");
+
+                    // 2. 模拟换网/直连恢复：开放新端口后自动重新发现并切换至「已直连」
+                    remoteListenPort = directPort;
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Transport.Text.Contains("已直连") && view.Transport.Text.Contains("UDP RTT"), 8000), view.Notice.Text);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-coord-direct-{theme}.png");
+
+                    // 3. 断开后检查已信任设备卡片并执行撤销
+                    Click(view.Disconnect);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Trusted.Items.Count == 1 && view.Setup.IsVisible, 4000));
+                    view.Devices.IsExpanded = true;
+                    view.Scroll.ScrollToEnd();
+                    UiTransitionWait.Settle(window);
+                    Assert.Equal(Visibility.Collapsed, view.Address.Visibility);
+                    DesktopFixture.Save(window, $"peer-coord-trust-{theme}.png");
+
+                    Click(view.Forget);
+                    // 确认先本地立即删除，不等待网络
+                    Assert.Empty(new DeviceStore(Path.Combine(directory.FullName, "local")).List());
+                    Assert.Empty(view.Trusted.Items);
+                    Assert.True(UiTransitionWait.UntilFrame(() => !view.IsRevoking, 5000));
+                }
+                finally { view.Shutdown(); }
+            }, theme);
+
+            // 等待异步远端撤销完成并核验服务端已撤销
+            var waitRevoke = Environment.TickCount64 + 4000;
+            while (Environment.TickCount64 < waitRevoke)
+            {
+                var p = await admin.ListPairsAsync(adminToken, CancellationToken.None);
+                if (p.Pairs.All(x => x.Revoked)) break;
+                await Task.Delay(100);
+            }
+            var pairs = await admin.ListPairsAsync(adminToken, CancellationToken.None);
+            Assert.All(pairs.Pairs, p => Assert.True(p.Revoked));
+        }
+        finally
+        {
+            remoteCts.Cancel();
+            try { await remoteTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or IOException or SocketException) { }
+            await server.StopAsync();
+            await server.DisposeAsync();
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false, 960)]
+    [InlineData(ApplicationTheme.Dark, true, 960)]
+    public void 仅摘要与未知状态回放渲染兼容中英文与窄窗布局(ApplicationTheme theme, bool english, int width)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-sum-ui-");
+        try
+        {
+            var at = DateTimeOffset.UtcNow;
+            var summaryClip = new Clip(at, Marker.Stutter,
+            [
+                new(new(at.AddSeconds(-1), ExitKind.Ethernet, 1, 2, 13, 19, null, 2048, 1024, 30, 2, AppState.Responsive), null),
+                new(new(at, ExitKind.Ethernet, 1, 2, 13, 19, null, 2048, 1024, 30, 2, AppState.Responsive),
+                    new(new(at, ExitKind.Wireless, 2, 3, 18, 25, 79, 4096, 2048, 42, 4, AppState.Responsive),
+                        null, null, null, false, LinkMode.SummaryOnly))
+            ]);
+            DesktopFixture.Run(window =>
+            {
+                var labels = new Localizer();
+                labels.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.Initialize(directory.FullName, null);
+                view.SetLanguage(english);
+                PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
+                window.MinWidth = width;
+                window.MinHeight = 560;
+                DesktopFixture.Layout(window, width, 620);
+                view.ShowClip(summaryClip);
+                UiTransitionWait.Settle(window);
+                Assert.Contains(english ? "Summary only" : "仅摘要", view.Transport.Text);
+                Assert.DoesNotContain("UDP RTT", view.Transport.Text);
+                Assert.True(view.Scroll.ExtentWidth <= view.Scroll.ViewportWidth + 1);
+                DesktopFixture.Save(window, $"peer-summary-replay-{theme}-{english}.png");
+                view.Seek.Value = 0;
+                UiTransitionWait.Settle(window);
+                Assert.Contains(english ? "Unknown" : "未知", view.Transport.Text);
+                view.Shutdown();
+            }, theme);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task 本机撤销优先执行且在节点离线时不崩溃并提示远端未通知()
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-revoke-ui-");
+        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
+        {
+            ListenUrl = "https://127.0.0.1:0",
+            PublicUrl = "https://127.0.0.1:0",
+            PinServerCertificate = true,
+            DataDirectory = Path.Combine(directory.FullName, "srv"),
+            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+            InMemoryCertificate = cert
+        });
+        await server.StartAsync();
+        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
+            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+
+        var localDir = Path.Combine(directory.FullName, "local");
+        var remoteDir = Path.Combine(directory.FullName, "remote");
+        try
+        {
+            // 先完成一次真实配对并保存本地信任，随后关闭协调节点模拟节点彻底离线
+            using (var admin = new CoordinatorHttpClient(serverUrl, certPin))
+            {
+                var invite = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
+                var sA = new CoordinatedSession(new DeviceStore(localDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+                { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
+                var sB = new CoordinatedSession(new DeviceStore(remoteDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+                { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
+                using var pairCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var tA = sA.RunAsync(invite.Invitation, null, pairCts.Token);
+                var tB = sB.RunAsync(invite.Invitation, null, pairCts.Token);
+                while (sA.Status.Code == null || sB.Status.Code == null) await Task.Delay(40, pairCts.Token);
+                Assert.True(sA.Confirm(sA.Status.Code!, true));
+                Assert.True(sB.Confirm(sB.Status.Code!, true));
+                while (new DeviceStore(localDir).List().Length == 0) await Task.Delay(40, pairCts.Token);
+                pairCts.Cancel();
+                try { await Task.WhenAll(tA, tB); } catch { }
+            }
+            await server.StopAsync();
+            await server.DisposeAsync();
+
+            // 节点已离线，点击撤销仍须立即删除本机信任且提示未能联系节点
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.Initialize(localDir, null);
+                DesktopFixture.ShowPage(window, "PeerToolsTab");
+                DesktopFixture.Layout(window, 1180, 760);
+                try
+                {
+                    Assert.Single(view.Trusted.Items);
+                    Click(view.Forget);
+                    Assert.Empty(new DeviceStore(localDir).List());
+                    Assert.Empty(view.Trusted.Items);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Notice.Text.Contains("已撤销本机信任"), 6000), view.Notice.Text);
+                }
+                finally { view.Shutdown(); }
+            }, ApplicationTheme.Dark);
         }
         finally { directory.Delete(true); }
     }

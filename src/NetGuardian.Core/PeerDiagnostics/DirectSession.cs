@@ -9,8 +9,8 @@ using System.Text.Json;
 
 namespace NetGuardian.Core.PeerDiagnostics;
 
-public enum PeerPhase { Idle, Listening, Connecting, Confirm, Waiting, Connected, Retrying, Ended }
-public sealed record PeerStatus(PeerPhase Phase, string? Code = null, Link? Link = null);
+public enum PeerPhase { Idle, Listening, Connecting, Confirm, Waiting, Connected, SummaryOnly, Retrying, Ended }
+public sealed record PeerStatus(PeerPhase Phase, string? Code = null, Link? Link = null, string? CoordinatorHost = null);
 
 public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int port = 48736)
 {
@@ -46,10 +46,14 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     public bool Confirm(string code, bool accept) =>
         _status is { Phase: PeerPhase.Confirm } status && status.Code == code && _decision?.TrySetResult(accept) == true;
 
-    private static string Pin(X509Certificate certificate) => certificate.GetCertHashString(HashAlgorithmName.SHA256);
-    private static string Secret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private static bool Match(string value, string? input) => input?.Length == 64 &&
-        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(value), Convert.FromHexString(input));
+    internal static string Pin(X509Certificate certificate) => certificate.GetCertHashString(HashAlgorithmName.SHA256);
+    internal static string Secret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    internal static bool Match(string value, string? input)
+    {
+        if (input is not { Length: 64 } || !input.All(Uri.IsHexDigit)) return false;
+        try { return CryptographicOperations.FixedTimeEquals(Convert.FromHexString(value), Convert.FromHexString(input)); }
+        catch (FormatException) { return false; }
+    }
 
     public async Task RunAsync(bool host, string addressOrInvite, Guid? known, CancellationToken token)
     {
@@ -187,16 +191,48 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
         _trust = trust;
     }
 
-    private async Task Exchange(SslStream tls, TcpClient tcp, bool host, CancellationToken token)
+    private Task Exchange(SslStream tls, TcpClient tcp, bool host, CancellationToken token) =>
+        RunDirectExchangeAsync(tls, tcp, host, port, latest, link =>
+        {
+            Interlocked.Exchange(ref _lastPulse, Environment.TickCount64);
+            _status = new(PeerPhase.Connected, Link: link);
+        }, token);
+
+    internal static async Task AuthenticateKnownAsync(SslStream tls, bool host, Guid expectedId, string expectedToken, CancellationToken token)
+    {
+        if (host)
+        {
+            var request = await Read<Hello>(tls, token);
+            if (request.Id != expectedId || !Match(expectedToken, request.Token))
+                throw new AuthenticationException();
+            await Write(tls, true, token);
+        }
+        else
+        {
+            await Write(tls, new Hello(expectedId, expectedToken), token);
+            if (!await Read<bool>(tls, token)) throw new AuthenticationException();
+        }
+    }
+
+    internal static async Task RunDirectExchangeAsync(
+        SslStream tls,
+        TcpClient tcp,
+        bool host,
+        int hostUdpPort,
+        Func<Reading?> latest,
+        Action<Link> onLink,
+        CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(7000);
         var ct = lifetime.Token;
         var local = ((IPEndPoint)tcp.Client.LocalEndPoint!).Address;
         var remote = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address;
-        var keys = host ? new ChannelKeys(RandomNumberGenerator.GetBytes(64), port) : await Read<ChannelKeys>(tls, ct);
-        if (keys.Keys?.Length != 64 || keys.Port != port) throw new InvalidDataException();
-        using var udp = new DatagramProbe(new(local, host ? port : 0), new(remote, port), keys.Keys, host);
+        var keys = host ? new ChannelKeys(RandomNumberGenerator.GetBytes(64), hostUdpPort) : await Read<ChannelKeys>(tls, ct);
+        if (keys.Keys?.Length != 64 || keys.Port is < 1024 or > 65535 || (!host && keys.Port != hostUdpPort && hostUdpPort != 0))
+            throw new InvalidDataException();
+        var remoteUdpPort = host ? 0 : keys.Port;
+        using var udp = new DatagramProbe(new(local, host ? hostUdpPort : 0), new(remote, remoteUdpPort), keys.Keys, host);
         if (host)
         {
             await Write(tls, keys, ct);
@@ -226,8 +262,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                 var elapsed = Environment.TickCount64 - start;
                 var aligned = elapsed < 500 && (peer.Time - now).Duration().TotalMilliseconds < 500;
                 var reading = peer.Reading != null && (peer.Time - peer.Reading.At).Duration().TotalSeconds <= 3 ? peer.Reading : null;
-                Interlocked.Exchange(ref _lastPulse, Environment.TickCount64);
-                _status = new(PeerPhase.Connected, Link: new(reading, info.Rtt, peer.Received, info.Received, aligned));
+                onLink(new(reading, info.Rtt, peer.Received, info.Received, aligned, LinkMode.Direct));
             } while (await timer.WaitForNextTickAsync(ct));
         }
         finally

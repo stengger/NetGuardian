@@ -22,7 +22,11 @@ public sealed record Delivery(long Missing, long Sent)
     internal bool Valid => Sent > 0 && Missing >= 0 && Missing <= Sent;
 }
 
-public sealed record Link(Reading? Peer, int? Rtt, Delivery? Outgoing, Delivery? Incoming, bool ClockReliable);
+public enum LinkMode { Unknown, SummaryOnly, Direct }
+public sealed record Link(Reading? Peer, int? Rtt, Delivery? Outgoing, Delivery? Incoming, bool ClockReliable, LinkMode? Mode = null)
+{
+    public LinkMode EffectiveMode => Mode ?? (Rtt != null || Outgoing != null || Incoming != null ? LinkMode.Direct : LinkMode.Unknown);
+}
 public sealed record Frame(Reading Local, Link? Direct = null);
 public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool Interrupted = false, int Schema = 1)
 {
@@ -112,7 +116,9 @@ public sealed class ClipStore(string directory)
             if (frame?.Local is not { Valid: true } || frame.Local.At <= previous ||
                 (frame.Local.At - clip.At).TotalSeconds is < -20 or > 10 ||
                 frame.Direct is { Peer.Valid: false } or { Outgoing.Valid: false } or { Incoming.Valid: false }
-                    or { Rtt: < 0 or > 60000 }) throw new InvalidDataException();
+                    or { Rtt: < 0 or > 60000 } ||
+                (frame.Direct?.Mode is { } mode && (!Enum.IsDefined(mode) ||
+                    (mode == LinkMode.SummaryOnly && (frame.Direct.Rtt != null || frame.Direct.Outgoing != null || frame.Direct.Incoming != null))))) throw new InvalidDataException();
             previous = frame.Local.At;
         }
         return clip;

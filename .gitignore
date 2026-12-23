@@ -18,3 +18,9 @@ obj/
 .vscode/
 *.tmp
 artifacts/ui-audit/
+deploy/coordinator/.env
+deploy/coordinator/secrets/
+deploy/coordinator/tls/
+deploy/coordinator/*.backup*.json
+pairs.backup.*.json
+revoked-pairs.backup.*.json

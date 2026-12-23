@@ -69,7 +69,7 @@
                         <WrapPanel x:Name="Setup">
                             <ComboBox x:Name="Addresses" IsEditable="True" Width="160" Margin="0,0,8,6"/>
                             <Button x:Name="Invite" Click="InviteClick" Margin="0,0,12,6"/>
-                            <TextBox x:Name="Input" MaxLength="200" Width="180" IsUndoEnabled="False" Margin="0,0,8,6" VerticalContentAlignment="Center"/>
+                            <TextBox x:Name="Input" MaxLength="512" Width="180" IsUndoEnabled="False" Margin="0,0,8,6" VerticalContentAlignment="Center"/>
                             <Button x:Name="Join" Click="JoinClick" Margin="0,0,8,6"/>
                         </WrapPanel>
                         <WrapPanel x:Name="Pairing">
@@ -83,7 +83,7 @@
                         <Expander x:Name="Devices" Margin="0,4,0,0">
                             <StackPanel Margin="4,8,0,0">
                                 <WrapPanel>
-                                    <ComboBox x:Name="Trusted" Width="202" DisplayMemberPath="Label" SelectionChanged="DeviceChanged" Margin="0,0,8,6"/>
+                                    <ComboBox x:Name="Trusted" Width="260" DisplayMemberPath="Label" SelectionChanged="DeviceChanged" Margin="0,0,8,6"/>
                                     <Button x:Name="Reconnect" Click="ReconnectClick" Margin="0,0,8,6"/>
                                     <Button x:Name="Forget" Click="ForgetClick" Margin="0,0,8,6"/>
                                 </WrapPanel>

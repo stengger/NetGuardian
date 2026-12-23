@@ -26,6 +26,12 @@ public sealed class ReplayReleaseNotesTests
     public void 双端诊断说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 9, 0), new(1, 10, 0), ["双端诊断", "刚才卡了", "判断边界"]);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 协调节点版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 10, 0), new(1, 11, 0), ["自建协调节点", "自动重连与加密降级", "零节点保留与部署工具"]);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

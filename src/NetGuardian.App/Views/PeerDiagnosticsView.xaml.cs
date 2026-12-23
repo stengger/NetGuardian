@@ -27,20 +27,31 @@ public partial class PeerDiagnosticsView : UserControl
     internal Func<string[]> LocalAddresses { get; set; } = AvailableAddresses;
     internal Func<Func<Reading, Task>, CancellationToken, Task>? SampleSource { get; set; }
     internal int DirectPort { get; set; } = 48736;
+    internal Func<int?>? CoordinatedListenPort { get; set; }
+    internal Func<System.Net.IPEndPoint, bool>? CoordinatedConnectFilter { get; set; }
+    internal TimeSpan? CoordinatedSyncInterval { get; set; }
+    internal TimeSpan? CoordinatedDirectRetryInterval { get; set; }
+    internal TimeSpan? CoordinatedPairingPollInterval { get; set; }
+    internal bool AllowLoopbackCoordinatedEndpoints { get; set; }
+    internal bool AllowAnyCoordinatedDirectPort { get; set; }
     private IWifiClient? _wifi;
     private DeviceStore? _devices;
     private ClipStore? _history;
     private Recorder _recorder = new();
     private DirectSession? _session;
+    private CoordinatedSession? _coordinatedSession;
     private CancellationTokenSource? _monitor, _connection;
+    private readonly CancellationTokenSource _shutdown = new();
     private volatile Reading? _latest;
     private PeerMiniWindow? _mini;
     private Clip? _clip;
-    private bool _english, _closed, _compared;
+    private bool _english, _closed, _compared, _revoking;
+    internal bool IsRevoking => _revoking;
     private string T(string zh, string en) => _english ? en : zh;
     private static Visibility Show(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
     private Device? Selected => (Trusted.SelectedItem as Choice<Device>)?.Value;
     private string? SelectedFile => (History.SelectedItem as Choice<string>)?.Value;
+    private PeerStatus ActiveStatus => _coordinatedSession?.Status ?? _session?.Status ?? new(PeerPhase.Idle);
 
     public PeerDiagnosticsView()
     {
@@ -75,6 +86,7 @@ public partial class PeerDiagnosticsView : UserControl
     public void Shutdown()
     {
         _closed = true;
+        _shutdown.Cancel();
         StopMonitoring();
         _refresh.Stop();
         _play.Stop();
@@ -120,7 +132,7 @@ public partial class PeerDiagnosticsView : UserControl
                 return Dispatcher.InvokeAsync(() =>
                 {
                     if (_monitor != lifetime || _closed) return;
-                    var completed = _recorder.Add(new(sample, _session?.Status.Link));
+                    var completed = _recorder.Add(new(sample, ActiveStatus.Link));
                     if (completed.Length > 0) Persist(completed);
                 }, DispatcherPriority.Background, lifetime.Token).Task;
             }, lifetime.Token));
@@ -216,7 +228,10 @@ public partial class PeerDiagnosticsView : UserControl
         var id = Selected?.Id;
         var devices = _devices!.List();
         Trusted.ItemsSource = devices.Select(d => new Choice<Device>(
-            (d.Host ? T("接收 · ", "Listen · ") : T("连接 · ", "Call · ")) + d.Name, d));
+            d.UsesCoordinator
+                ? T("节点 · ", "Node · ") + d.Name + $" ({d.CoordinatorHost})"
+                : (d.Host ? T("接收 · ", "Listen · ") : T("连接 · ", "Call · ")) + d.Name,
+            d));
         Trusted.SelectedIndex = devices.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(devices, d => d.Id == id));
         Devices.Header = T("已信任设备", "Trusted devices") + $"  ·  {devices.Length}";
         DeviceChanged(null!, null!);
@@ -226,28 +241,79 @@ public partial class PeerDiagnosticsView : UserControl
     {
         Alias.Text = Selected?.Name ?? "";
         Address.Text = Selected?.Address ?? "";
-        Address.Visibility = Show(Selected is { Host: false });
+        var editableAddress = Selected is { Host: false, UsesCoordinator: false };
+        Address.Visibility = Show(editableAddress);
+        Rename.Content = editableAddress
+            ? T("保存名称和地址", "Save name and address")
+            : T("保存名称", "Save name");
         Edit.Visibility = Show(Selected != null);
-        Reconnect.IsEnabled = Forget.IsEnabled = Selected != null;
+        Reconnect.IsEnabled = Selected != null && !_revoking;
+        Forget.IsEnabled = Selected != null && !_revoking;
     }
 
     private void RenameClick(object sender, RoutedEventArgs e) => Try(() =>
     {
-        if (Selected == null || _connection != null) return;
+        if (Selected == null || _connection != null || _revoking) return;
         _devices!.Update(Selected.Id, Alias.Text, Address.Text.Trim());
         LoadDevices();
     });
 
-    private void ForgetClick(object sender, RoutedEventArgs e) => Try(() =>
+    private async void ForgetClick(object sender, RoutedEventArgs e)
     {
-        if (Selected == null || _connection != null) return;
-        _devices!.Revoke(Selected.Id);
-        LoadDevices();
-    });
+        if (Selected == null || _connection != null || _revoking || _devices == null || _closed) return;
+        var target = Selected;
+        _revoking = true;
+        Notice.Text = "";
+        DeviceChanged(null!, null!);
+        try
+        {
+            Func<CancellationToken, Task<bool>>? notifyRemote;
+            // 先可靠完成本机撤销与刷盘；若本机写入失败则绝不误报已撤销。
+            try
+            {
+                notifyRemote = CoordinatedSession.RevokeLocalAndPrepareRemote(_devices, target.Id);
+                LoadDevices();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException
+                or ArgumentException or InvalidOperationException)
+            {
+                Notice.Text = T("撤销失败，未能更新本机信任文件。请检查当前用户读写权限。",
+                    "Revocation failed. Could not update local trust file; check user permissions.");
+                return;
+            }
+
+            if (notifyRemote == null) return;
+
+            // 本机已可靠撤销后再限时通知协调节点（自带 4 秒超时，不因关闭窗口中断远端撤销，且关闭后不再触碰界面）。
+            bool remoteRevoked;
+            try
+            {
+                remoteRevoked = await Task.Run(() => notifyRemote(CancellationToken.None));
+            }
+            catch (Exception)
+            {
+                remoteRevoked = false;
+            }
+
+            if (!_closed && !remoteRevoked)
+            {
+                Notice.Text = T("已撤销本机信任；未能联系协调节点，待节点可达时可由管理员撤销。",
+                    "Revoked locally; coordinator unreachable. An admin can also revoke on the node.");
+            }
+        }
+        finally
+        {
+            _revoking = false;
+            if (!_closed) DeviceChanged(null!, null!);
+        }
+    }
 
     private void ReconnectClick(object sender, RoutedEventArgs e)
     {
-        if (Selected != null) Connect(Selected.Host, "", Selected.Id);
+        if (Selected == null) return;
+        if (Selected.UsesCoordinator) ConnectCoordinated(null, Selected.Id);
+        else Connect(Selected.Host, "", Selected.Id);
     }
 
     private void InviteClick(object sender, RoutedEventArgs e) => Connect(true, Addresses.Text.Trim());
@@ -256,7 +322,10 @@ public partial class PeerDiagnosticsView : UserControl
     {
         var invitation = Input.Text.Trim();
         Input.Clear();
-        Connect(false, invitation);
+        if (invitation.StartsWith(CoordinatorInvitation.Prefix, StringComparison.Ordinal))
+            ConnectCoordinated(invitation, null);
+        else
+            Connect(false, invitation);
     }
 
     private async void Connect(bool host, string input, Guid? id = null)
@@ -264,7 +333,8 @@ public partial class PeerDiagnosticsView : UserControl
         if (_connection != null || _devices == null || _closed) return;
         if (id == null && (host ? !System.Net.IPAddress.TryParse(input, out _) : !input.StartsWith("NG1/", StringComparison.Ordinal)))
         {
-            Notice.Text = T("请检查本机 IPv4 或完整邀请。", "Check the local IPv4 address or full invitation.");
+            Notice.Text = T("请检查本机 IPv4、直连邀请 (NG1) 或协调节点邀请 (NG2)。",
+                "Check the local IPv4 address, direct invite (NG1), or coordinator invite (NG2).");
             return;
         }
         if (_monitor == null) StartMonitoring();
@@ -300,9 +370,73 @@ public partial class PeerDiagnosticsView : UserControl
         }
     }
 
+    private async void ConnectCoordinated(string? invitation, Guid? id)
+    {
+        if (_connection != null || _devices == null || _closed) return;
+        if (id == null)
+        {
+            try { _ = CoordinatorInvitation.Parse(invitation ?? ""); }
+            catch (FormatException)
+            {
+                Notice.Text = T("协调节点邀请格式无效（必须为 HTTPS 的 NG2 邀请）。",
+                    "Invalid coordinator invitation (must be an HTTPS NG2 invitation).");
+                return;
+            }
+        }
+        if (_monitor == null) StartMonitoring();
+        else ShowClip(null);
+        Notice.Text = "";
+        using var lifetime = new CancellationTokenSource();
+        _connection = lifetime;
+        var session = new CoordinatedSession(
+            _devices,
+            () => _latest,
+            DirectPort,
+            LocalAddresses,
+            CoordinatedListenPort,
+            CoordinatedConnectFilter)
+        {
+            SyncInterval = CoordinatedSyncInterval ?? TimeSpan.FromSeconds(2),
+            DirectRetryInterval = CoordinatedDirectRetryInterval ?? TimeSpan.FromSeconds(4),
+            PairingPollInterval = CoordinatedPairingPollInterval ?? TimeSpan.FromSeconds(1),
+            AllowLoopbackDirectEndpoints = AllowLoopbackCoordinatedEndpoints,
+            AllowAnyDirectPort = AllowAnyCoordinatedDirectPort
+        };
+        _coordinatedSession = session;
+        Render();
+        try { await Task.Run(() => session.RunAsync(invitation, id, lifetime.Token)); }
+        catch (Exception) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Notice.Text = ex switch
+            {
+                FormatException => T("协调节点邀请格式无效。", "Invalid coordinator invitation."),
+                UnauthorizedAccessException => T("设备信任已被撤销或协调节点拒绝访问。", "Device trust was revoked or rejected by the coordinator."),
+                System.Security.Authentication.AuthenticationException => T("协调节点配对未完成，请核对邀请有效期、双方确认与节点证书。本机仍独立采样。",
+                    "Coordinator pairing failed. Check invite expiry, mutual confirmation and node TLS. Local sampling continues."),
+                _ => T("协调节点连接中断。请检查节点 HTTPS 可达性与信任状态。本机仍独立采样。",
+                    "Coordinator connection ended. Check HTTPS reachability and trust status. Local sampling continues.")
+            };
+        }
+        finally
+        {
+            _connection = null;
+            _coordinatedSession = null;
+            if (!_closed)
+            {
+                var message = Notice.Text;
+                Try(LoadDevices);
+                if (message.Length > 0) Notice.Text = message;
+                Render();
+            }
+        }
+    }
+
     private void DecisionClick(object sender, RoutedEventArgs e)
     {
-        _session?.Confirm(CheckCode.Text, sender == Accept);
+        var accept = sender == Accept;
+        if (_coordinatedSession != null) _coordinatedSession.Confirm(CheckCode.Text, accept);
+        else _session?.Confirm(CheckCode.Text, accept);
         Accept.IsEnabled = Reject.IsEnabled = false;
     }
 

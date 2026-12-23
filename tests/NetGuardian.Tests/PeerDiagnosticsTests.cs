@@ -81,6 +81,15 @@ public sealed class PeerDiagnosticsTests : IDisposable
     public void 拒绝非单播或含糊地址(string address) =>
         Assert.Throws<FormatException>(() => DirectSession.ParseAddress(address));
 
+    [Fact]
+    public void 非十六进制令牌校验返回失败且不抛FormatException()
+    {
+        var valid = new string('A', 64);
+        Assert.False(DirectSession.Match(valid, new string('Z', 64)));
+        Assert.False(DirectSession.Match(valid, "not-hex"));
+        Assert.True(DirectSession.Match(valid, valid));
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(3)]
