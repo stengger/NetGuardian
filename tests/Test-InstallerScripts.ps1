@@ -36,6 +36,13 @@ foreach ($name in $expectedLaunchFields.Keys) {
     }
 }
 $launchFlags = $launchFields['Flags'] -split '\s+'
+# postinstall 默认使用提权前的身份，直接启动要求管理员权限的主程序会触发错误 740。
+if ($installerScript -notmatch '(?im)^[ \t]*PrivilegesRequired[ \t]*=[ \t]*admin[ \t]*\r?$') {
+    throw '安装程序必须请求管理员权限。'
+}
+if ($launchFlags -notcontains 'runascurrentuser' -or $launchFlags -contains 'runasoriginaluser') {
+    throw '安装完成页必须沿用安装器的管理员身份启动 NetGuardian，避免错误 740。'
+}
 foreach ($flag in 'nowait', 'postinstall', 'skipifsilent') {
     if ($launchFlags -notcontains $flag) { throw "安装脚本的启动项缺少 $flag 标志。" }
 }

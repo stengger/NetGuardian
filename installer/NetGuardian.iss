@@ -50,7 +50,8 @@ Name: "{group}\卸载 NetGuardian"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\NetGuardian"; Filename: "{app}\NetGuardian.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\NetGuardian.exe"; Parameters: "--show-window"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,NetGuardian}"; Flags: nowait postinstall skipifsilent
+; 主程序要求管理员权限，完成页须沿用安装器已获授权的身份。
+Filename: "{app}\NetGuardian.exe"; Parameters: "--show-window"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,NetGuardian}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Code]
 function RunMaintenance(const Mode, ScriptPath, Directory: String): String;
