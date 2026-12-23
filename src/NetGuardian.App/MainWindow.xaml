@@ -1153,6 +1153,9 @@
                             <TabItem x:Name="UnattendedHealthToolsTab" Header="无人值守">
                                 <views:UnattendedHealthView x:Name="UnattendedHealthView" />
                             </TabItem>
+                            <TabItem x:Name="PeerToolsTab" Header="双端诊断">
+                                <views:PeerDiagnosticsView x:Name="PeerView" />
+                            </TabItem>
                         </TabControl>
                         <!-- 与模板共用表头高度和操作列宽度，按钮仍由窗口负责事件和本地化。 -->
                         <Grid Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingBlockGap}">

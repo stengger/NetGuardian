@@ -31,14 +31,14 @@ public sealed class WorkspaceReorganizationTests
     [Theory]
     [InlineData("zh-CN", 1180, 760)]
     [InlineData("en-US", 960, 500)]
-    public void 诊断四标签和报告三标签保留独立命令且设置仅含偏好(string language, double width, double height)
+    public void 诊断七标签和报告三标签保留独立命令且设置仅含偏好(string language, double width, double height)
     {
         DesktopFixture.Run(window =>
         {
             window.MinWidth = 960; window.MinHeight = 500;
             var text = new Localizer(); text.SetLanguage(language);
             UiAuditCaptureTests.PopulateLabels(window, text);
-            Assert.Equal(new[] { "QualityToolsTab", "SpeedToolsTab", "WebsiteToolsTab", "IpInfoToolsTab", "MultiTargetToolsTab", "UnattendedHealthToolsTab" },
+            Assert.Equal(new[] { "QualityToolsTab", "SpeedToolsTab", "WebsiteToolsTab", "IpInfoToolsTab", "MultiTargetToolsTab", "UnattendedHealthToolsTab", "PeerToolsTab" },
                 ((TabControl)window.FindName("ToolsTabControl")).Items.Cast<TabItem>().Select(t => t.Name));
             Assert.Equal(new[] { "IncidentsReportTab", "LogsReportTab", "DiagnosticReportTab" },
                 ((TabControl)window.FindName("ReportsTabs")).Items.Cast<TabItem>().Select(t => t.Name));

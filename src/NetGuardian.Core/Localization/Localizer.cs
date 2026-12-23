@@ -6,6 +6,7 @@ public sealed class Localizer
     {
         ["zh-CN"] = new()
         {
+            ["PeerTab"] = "双端诊断",
             ["AlertOfflineTitle"] = "NetGuardian 断网告警",
             ["AlertOfflineMessage"] = "连续 {0} 次探测异常（{1}）：{2}",
             ["AlertFailbackTitle"] = "NetGuardian 已回切主 Wi-Fi",
@@ -709,7 +710,7 @@ public sealed class Localizer
             ["SpeedMethodSummary"] = "这是一次短时 HTTP 吞吐测试；网站响应耗时不是游戏 Ping。侧栏显示的是本机接口流量。",
             ["SpeedMethodMore"] = "测量方法与限制",
             ["SpeedMethodDetail"] = "下载接收 5 MB，上传发送 1 MB。下载从开始读取响应流计时，上传包含发送请求及等待响应，两者计时范围不同。网站响应取最多两个成功 HTTP HEAD 请求的平均耗时，可能包含 DNS、连接、TLS 与服务端处理，不代表到测速目标的往返延迟。短时单次测试不等于宽带上限，也不足以评定游戏、会议或整体网络质量。Mbps 为兆比特/秒；侧栏以字节/秒统计多个活动接口，数值不能直接比较。",
-            ["SpeedCopy"] = "复制本次结果",
+            ["SpeedCopy"] = "复制",
             ["SpeedCopied"] = "结果已复制",
             ["SpeedCopyFailed"] = "剪贴板暂时不可用，请重试。",
             ["SpeedSamples"] = "有效响应样本 {0}/2",
@@ -1358,6 +1359,7 @@ public sealed class Localizer
         },
         ["en-US"] = new()
         {
+            ["PeerTab"] = "Peers",
             ["AlertOfflineTitle"] = "NetGuardian offline alert",
             ["AlertOfflineMessage"] = "{0} consecutive failed checks ({1}): {2}",
             ["AlertFailbackTitle"] = "NetGuardian returned to primary Wi-Fi",
@@ -2061,7 +2063,7 @@ public sealed class Localizer
             ["SpeedMethodSummary"] = "A short HTTP throughput test. Website response time is not gaming ping. The sidebar shows local interface traffic.",
             ["SpeedMethodMore"] = "Method and limitations",
             ["SpeedMethodDetail"] = "Download receives 5 MB; upload sends 1 MB. Download timing starts when reading the response stream; upload includes sending the request and waiting for the response. These timing boundaries differ. Website response is the mean of up to two successful HTTP HEAD requests and may include DNS, connection, TLS and server processing. It is not round-trip latency to the throughput target. One short test cannot establish broadband capacity or grade gaming, calls or overall network quality. Mbps means megabits per second. The sidebar totals multiple active interfaces in bytes per second; its values are not directly comparable.",
-            ["SpeedCopy"] = "Copy this result",
+            ["SpeedCopy"] = "Copy",
             ["SpeedCopied"] = "Result copied",
             ["SpeedCopyFailed"] = "Clipboard unavailable. Please try again.",
             ["SpeedSamples"] = "Valid response samples {0}/2",

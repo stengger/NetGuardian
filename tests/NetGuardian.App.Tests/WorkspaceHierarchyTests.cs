@@ -156,6 +156,7 @@ public sealed class WorkspaceHierarchyTests
     [Theory]
     [InlineData(1180, 760, "zh-CN")]
     [InlineData(1178, 758, "zh-CN")]
+    [InlineData(960, 500, "zh-CN")]
     [InlineData(960, 500, "en-US")]
     public void 诊断四页切换时主操作固定在标签栏右端(double width, double height, string language)
     {
@@ -197,13 +198,13 @@ public sealed class WorkspaceHierarchyTests
                         speed.Update(session, text, TimeSpan.Zero, cancelling: true);
                     }
                     DesktopFixture.Layout(window, width, height);
-                    DesktopFixture.Save(window, $"诊断-{tab}-{width}-{busy}.png");
+                    DesktopFixture.Save(window, $"诊断-{tab}-{language}-{width}-{busy}.png");
                     var action = busy && primary == quality ? cancel : primary;
                     Assert.True(action.IsVisible && action.ActualHeight > 0);
                     Assert.Equal(busy, cancel.IsVisible);
                     Assert.Equal(primary == quality && !busy, quality.IsVisible);
                     var first = Bounds(window, "QualityToolsTab");
-                    var last = Bounds(window, "IpInfoToolsTab");
+                    var last = Bounds(window, "PeerToolsTab");
                     var button = action.TransformToAncestor(window).TransformBounds(new Rect(action.RenderSize));
                     tabTop ??= first.Top;
                     Assert.InRange(Math.Abs(first.Top - tabTop.Value), 0, 1);

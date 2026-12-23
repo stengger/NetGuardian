@@ -1,0 +1,156 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace NetGuardian.Core.PeerDiagnostics;
+
+// 导出和线上摘要只允许固定字段，不接收名称、地址、进程参数等自由文本。
+public enum ExitKind { Unknown, Ethernet, Wireless, Tunnel, Other }
+public enum AppState { Unknown, Responsive, Hung, Exited, AbnormalExit }
+public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling }
+public sealed record Reading(DateTimeOffset At, ExitKind Exit = ExitKind.Unknown, int Route = 0,
+    int? Gateway = null, int? PublicA = null, int? PublicB = null, int? Signal = null,
+    long? Down = null, long? Up = null, int? Cpu = null, int? Delay = null, AppState App = AppState.Unknown)
+{
+    internal bool Valid => At != default && Enum.IsDefined(Exit) && Enum.IsDefined(App) && Route >= 0 &&
+        Gateway is null or >= -1 and <= 60000 && PublicA is null or >= -1 and <= 60000 &&
+        PublicB is null or >= -1 and <= 60000 && Signal is null or >= 0 and <= 100 &&
+        Cpu is null or >= 0 and <= 100 && Down is null or >= 0 && Up is null or >= 0 && Delay is null or >= 0;
+}
+
+public sealed record Delivery(long Missing, long Sent)
+{
+    internal bool Valid => Sent > 0 && Missing >= 0 && Missing <= Sent;
+}
+
+public sealed record Link(Reading? Peer, int? Rtt, Delivery? Outgoing, Delivery? Incoming, bool ClockReliable);
+public sealed record Frame(Reading Local, Link? Direct = null);
+public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool Interrupted = false, int Schema = 1)
+{
+    public bool Complete => !Interrupted && Frames.Length > 0 && Frames[0].Local.At <= At.AddSeconds(-19)
+        && Frames[^1].Local.At >= At.AddSeconds(9)
+        && !Frames.Zip(Frames.Skip(1)).Any(p => (p.Second.Local.At - p.First.Local.At).TotalSeconds > 2.5);
+
+    // 离线文件不具备同步时钟证据，只按双方手动标记的相对时间对照。
+    public Clip Compare(Clip other)
+    {
+        if (Kind == Marker.Rolling || other.Kind == Marker.Rolling) throw new InvalidDataException();
+        return this with { Frames = Frames.Select(f =>
+        {
+            var offset = f.Local.At - At;
+            var nearest = other.Frames.MinBy(g => (g.Local.At - other.At - offset).Duration());
+            var peer = nearest != null && (nearest.Local.At - other.At - offset).Duration().TotalSeconds <= 0.75
+                ? nearest.Local : null;
+            return f with { Direct = new(peer, null, null, null, false) };
+        }).ToArray() };
+    }
+}
+
+public sealed class Recorder
+{
+    private readonly Queue<Frame> _rolling = new();
+    private readonly List<(DateTimeOffset At, Marker Kind)> _pending = [];
+    public int Pending => _pending.Count;
+    public Frame? Latest { get; private set; }
+
+    public void Mark(DateTimeOffset at, Marker kind)
+    {
+        if (kind == Marker.Rolling || _pending.Count >= 12) throw new InvalidOperationException();
+        _pending.Add((at, kind));
+    }
+
+    public Clip Snapshot() => new(Latest?.Local.At ?? default, Marker.Rolling, _rolling.ToArray());
+
+    public Clip[] Add(Frame sample)
+    {
+        var now = sample.Local.At;
+        var clips = new List<Clip>();
+        if (Latest != null && now <= Latest.Local.At)
+        {
+            clips.AddRange(Finish());
+            _rolling.Clear();
+        }
+        Latest = sample;
+        _rolling.Enqueue(sample);
+        while (_rolling.Count > 1801 || (now - _rolling.Peek().Local.At).TotalMinutes > 30) _rolling.Dequeue();
+        while (Pending > 0 && now >= _pending[0].At.AddSeconds(10)) clips.Add(Take(false));
+        return clips.ToArray();
+    }
+
+    public IEnumerable<Clip> Finish()
+    {
+        while (Pending > 0) yield return Take(true);
+    }
+
+    private Clip Take(bool interrupted)
+    {
+        var (at, kind) = _pending[0];
+        _pending.RemoveAt(0);
+        return new(at, kind, _rolling.Where(f => (f.Local.At - at).TotalSeconds is >= -20 and <= 10).ToArray(), interrupted);
+    }
+}
+
+public sealed class ClipStore(string directory)
+{
+    private const int MaxClip = 256 * 1024;
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        MaxDepth = 8, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    public static Clip Read(string path)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaxClip) throw new InvalidDataException();
+        var data = new byte[(int)stream.Length];
+        stream.ReadExactly(data);
+        var clip = JsonSerializer.Deserialize<Clip>(data, Options);
+        if (clip is not { Schema: 1, Frames.Length: > 0 and <= 64 } || !Enum.IsDefined(clip.Kind)
+            || clip.Kind == Marker.Rolling || clip.At.Year is < 2000 or > 9900) throw new InvalidDataException();
+        DateTimeOffset previous = default;
+        foreach (var frame in clip.Frames)
+        {
+            if (frame?.Local is not { Valid: true } || frame.Local.At <= previous ||
+                (frame.Local.At - clip.At).TotalSeconds is < -20 or > 10 ||
+                frame.Direct is { Peer.Valid: false } or { Outgoing.Valid: false } or { Incoming.Valid: false }
+                    or { Rtt: < 0 or > 60000 }) throw new InvalidDataException();
+            previous = frame.Local.At;
+        }
+        return clip;
+    }
+
+    public static void Export(string path, Clip clip)
+    {
+        if (clip.Kind == Marker.Rolling || clip.Frames.Length == 0) throw new InvalidDataException();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(clip, Options);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    public void Save(Clip clip)
+    {
+        Directory.CreateDirectory(directory);
+        Export(Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}.ngclip"), clip);
+        History();
+    }
+
+    public FileInfo[] History()
+    {
+        if (!Directory.Exists(directory)) return [];
+        long total = 0;
+        var kept = new List<FileInfo>();
+        var cutoff = DateTime.UtcNow.AddDays(-7);
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles("mark-*.ngclip")
+                     .OrderByDescending(f => f.LastWriteTimeUtc))
+        {
+            if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            if (file.LastWriteTimeUtc < cutoff || (total += file.Length) > 100L * 1024 * 1024) file.Delete();
+            else kept.Add(file);
+        }
+        return kept.ToArray();
+    }
+}

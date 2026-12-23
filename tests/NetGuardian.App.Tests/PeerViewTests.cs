@@ -1,0 +1,191 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Windows;
+using System.Windows.Controls;
+using NetGuardian.App.Presentation;
+using NetGuardian.App.Views;
+using NetGuardian.Core.Localization;
+using NetGuardian.Core.PeerDiagnostics;
+using Wpf.Ui.Appearance;
+using Xunit;
+using Frame = NetGuardian.Core.PeerDiagnostics.Frame;
+
+namespace NetGuardian.App.Tests;
+
+[Collection("WPF 桌面")]
+public sealed class PeerViewTests
+{
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    [Fact]
+    public async Task 本机采样使用回环目标验证计时流量和取消()
+    {
+        var sampler = new PeerSampler(null, null) { FirstTarget = IPAddress.Loopback, SecondTarget = IPAddress.Loopback };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var samples = new List<Reading>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sampler.RunAsync(sample =>
+        {
+            samples.Add(sample);
+            if (samples.Count == 3) timeout.Cancel();
+            return Task.CompletedTask;
+        }, timeout.Token));
+        Assert.Equal(3, samples.Count);
+        Assert.All(samples, s =>
+        {
+            Assert.True(s.PublicA >= 0 && s.PublicB >= 0);
+            Assert.Equal(AppState.Unknown, s.App);
+            Assert.True(s.Delay >= 0);
+        });
+        Assert.Null(samples[0].Down);
+        Assert.NotNull(samples[2].Down);
+        Assert.InRange(samples[2].Cpu!.Value, 0, 100);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public async Task 真实配对入口确认后可标记停止撤销并关闭端口(ApplicationTheme theme)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-pair-");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        using var reserve = new TcpListener(IPAddress.Loopback, 0);
+        reserve.Start();
+        var port = ((IPEndPoint)reserve.LocalEndpoint).Port;
+        reserve.Stop();
+        var remote = new DirectSession(new DeviceStore(Path.Combine(directory.FullName, "other")),
+            () => new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 1, 16, 19, 84, 1000, 35000, 20, 5), port);
+        Task? remoteTask = null;
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.DirectPort = port;
+                view.LocalAddresses = () => ["127.0.0.1"];
+                view.SampleSource = async (publish, token) =>
+                {
+                    while (true)
+                    {
+                        await publish(new(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 2, 12, 21, null, 4096, 3072, 40, 6));
+                        await Task.Delay(500, token);
+                    }
+                };
+                view.Initialize(directory.FullName, null);
+                DesktopFixture.ShowPage(window, "PeerToolsTab");
+                DesktopFixture.Layout(window, 1180, 760);
+                using var frames = new UiTransitionWait.FrameRequests(window);
+                try
+                {
+                    Click(view.Invite);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Output.Text.StartsWith("NG1/"), 5000), view.Notice.Text);
+                    var invite = view.Output.Text;
+                    remoteTask = Task.Run(() => remote.RunAsync(false, invite, null, timeout.Token));
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.CheckCode.Text.Length == 6 && remote.Status.Code != null, 4500));
+                    Assert.Empty(view.Output.Text);
+                    Assert.Equal(remote.Status.Code, view.CheckCode.Text);
+                    Assert.True(remote.Confirm(view.CheckCode.Text, true));
+                    Click(view.Accept);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500), view.Notice.Text);
+                    Click(view.Stutter);
+                    Assert.Contains("待保存", view.Progress.Text);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-live-{theme}.png");
+                    Click(view.Monitor);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Trusted.Items.Count == 1 && view.Monitor.IsEnabled, 3000));
+                    Assert.Single(view.History.Items);
+                    Click(view.Open);
+                    Assert.Contains("不完整", view.Source.Text);
+                    view.Devices.IsExpanded = true;
+                    view.Scroll.ScrollToEnd();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-trust-{theme}.png");
+                    Click(view.Forget);
+                    Assert.Empty(view.Trusted.Items);
+                }
+                finally { view.Shutdown(); }
+            }, theme);
+        }
+        finally
+        {
+            timeout.Cancel();
+            try { if (remoteTask != null) await remoteTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception e) when (e is OperationCanceledException or IOException or SocketException) { }
+            directory.Delete(true);
+        }
+        reserve.Start();
+        reserve.Stop();
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, true, 960)]
+    [InlineData(ApplicationTheme.Light, true, 960)]
+    public void 双端诊断页面从实际导航进入并回放隔离片段(ApplicationTheme theme, bool english, int width)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-ui-");
+        try
+        {
+            var at = DateTimeOffset.UtcNow;
+            var frames = Enumerable.Range(-20, 31).Select(i => new Frame(
+                new(at.AddSeconds(i), ExitKind.Wireless, 2, 3, 21, 28, 80, 434000, 189000, 36, 2, AppState.Responsive),
+                new(new(at.AddSeconds(i), ExitKind.Ethernet, 1, 1, 14, 25, null, 300000, 580000, 48, 7, AppState.Responsive),
+                    53, new(2, 30), new(0, 30), false))).ToArray();
+            var clip = new Clip(at, Marker.Stutter, frames);
+            new ClipStore(Path.Combine(directory.FullName, "clips")).Save(clip);
+            DesktopFixture.Run(window =>
+            {
+                var labels = new Localizer();
+                labels.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["192.0.2.8"];
+                view.Initialize(directory.FullName, null);
+                view.SetLanguage(english);
+                PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
+                window.MinWidth = width;
+                window.MinHeight = 560;
+                DesktopFixture.Layout(window, width, english ? 560 : 760);
+                UiTransitionWait.Settle(window);
+                Assert.True(view.IsVisible && view.Monitor.IsEnabled && !view.Stutter.IsEnabled);
+                Assert.True(view.Open.IsEnabled);
+                DesktopFixture.Save(window, $"peer-empty-{theme}-{english}.png");
+                Click(view.Open);
+                UiTransitionWait.Settle(window);
+                Assert.Contains("2/30", view.Transport.Text);
+                Assert.Equal(20, view.Seek.Value);
+                Assert.Contains("53 ms", view.Transport.Text);
+                Assert.Contains(english ? "Clock" : "时钟", view.Transport.Text);
+                Assert.True(view.Seek.ActualWidth > 60);
+                Assert.True(view.Scroll.ExtentWidth <= view.Scroll.ViewportWidth + 1);
+                DesktopFixture.Save(window, $"peer-replay-{theme}-{english}.png");
+                view.ShowClip(clip.Compare(clip), true);
+                Assert.DoesNotContain("53 ms", view.Transport.Text);
+                view.Seek.Value = 0;
+                Click(view.Play);
+                PanelNavigationPresenter.Show(window, "SettingsPanel", labels);
+                Assert.Equal(english ? "Play" : "播放", view.Play.Content);
+                view.Shutdown();
+
+                var mini = new PeerMiniWindow(() => { })
+                {
+                    Title = labels.T("PeerTab"), Left = -20000, ShowActivated = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual
+                };
+                foreach (var resource in window.Resources.MergedDictionaries) mini.Resources.MergedDictionaries.Add(resource);
+                mini.Details.Text = view.Summary.Text + "\nUDP RTT  53 ms    ↑ 2/30   ↓ 0/30\nA / B   21 ms / 28 ms";
+                mini.Mark.Content = view.Stutter.Content;
+                try
+                {
+                    TestDesktopWindow.Show(mini);
+                    UiTransitionWait.Settle(mini);
+                    Assert.True(mini.Mark.IsVisible);
+                    DesktopFixture.Save(mini, $"peer-mini-{theme}-{english}.png");
+                }
+                finally { mini.Close(); }
+            }, theme);
+        }
+        finally { directory.Delete(true); }
+    }
+}

@@ -267,6 +267,7 @@ public sealed class UiAuditCaptureTests
         ((TextBlock)window.FindName("WifiRecoverySummaryText")).Text = string.Format(localizer.T("WifiRecoverySummary"), 0, 0, "—");
         WifiWorkspacePresentation.ApplyScanStatus(window, string.Format(localizer.T("WifiLastScan"), "—"), "", false);
         HomeViewPresentation.ApplyLanguage(window, localizer);
+        ((NetGuardian.App.Views.PeerDiagnosticsView)window.FindName("PeerView")).SetLanguage(localizer.Language == "en-US");
         ((NetGuardian.App.Views.SpeedTestView)window.FindName("SpeedView")).Update(new NetGuardian.Core.Network.SpeedTestSession(), localizer, TimeSpan.Zero);
         ((TextBlock)window.FindName("HealthStateText")).Text = localizer.T("NotChecked");
         ((TextBlock)window.FindName("CurrentWifiNameText")).Text = localizer.T("NotChecked");

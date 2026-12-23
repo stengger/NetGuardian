@@ -18,15 +18,23 @@ public sealed class ReplayReleaseNotesTests
     [InlineData(ApplicationTheme.Light)]
     [InlineData(ApplicationTheme.Dark)]
     public void 回放版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 8, 13), new(1, 9, 0), ["故障回放", "恢复演练", "证据与建议"]);
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 双端诊断说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 9, 0), new(1, 10, 0), ["双端诊断", "刚才卡了", "判断边界"]);
+
+    private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
-        var notes = File.ReadAllText(Path.Combine(root, "docs", "2026-12-23-release-1.9.0.md"));
+        var notes = File.ReadAllText(Path.Combine(root, "docs", $"2026-12-23-release-{version}.md"));
         DesktopFixture.Run(window =>
         {
             var text = new Localizer();
-            var old = new Version(1, 8, 13);
             DesktopFixture.ShowPage(window, "SettingsPanel");
-            using var session = new UpdateSession(new Feed(notes), old);
+            using var session = new UpdateSession(new Feed(notes, version), old);
             session.CheckAsync().GetAwaiter().GetResult();
             UpdatePresentation.Apply(window, session, old, text, true);
             var expander = (Expander)window.FindName("UpdateNotesExpander");
@@ -35,9 +43,9 @@ public sealed class ReplayReleaseNotesTests
             UiTransitionWait.Settle(window);
             ((ScrollViewer)window.FindName("SettingsScrollViewer")).ScrollToEnd();
             UiTransitionWait.Settle(window);
-            Check((ReleaseNotesView)window.FindName("UpdateNotesView"));
-            DesktopFixture.Save(window, $"update-{theme}.png");
-            var dialog = new ReleaseNotesDialog(text, new Version(1, 9, 0), notes)
+            Check((ReleaseNotesView)window.FindName("UpdateNotesView"), headings);
+            DesktopFixture.Save(window, $"update-{version}-{theme}.png");
+            var dialog = new ReleaseNotesDialog(text, version, notes)
             {
                 Owner = window, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
             };
@@ -47,27 +55,25 @@ public sealed class ReplayReleaseNotesTests
             {
                 TestDesktopWindow.Show(dialog);
                 UiTransitionWait.Settle(dialog);
-                Check(Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>()));
-                DesktopFixture.Save(dialog, $"notes-{theme}.png");
+                Check(Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>()), headings);
+                DesktopFixture.Save(dialog, $"notes-{version}-{theme}.png");
             }
             finally { dialog.Close(); }
         }, theme);
     }
 
-    private static void Check(ReleaseNotesView view)
+    private static void Check(ReleaseNotesView view, string[] headings)
     {
         Assert.True(view.IsVisible && view.ActualHeight > 0);
         var content = view.GetPlainText();
-        Assert.Contains("故障回放", content);
-        Assert.Contains("恢复演练", content);
-        Assert.Contains("证据与建议", content);
+        foreach (var heading in headings) Assert.Contains(heading, content);
         Assert.DoesNotContain("**", content);
     }
 
-    private sealed class Feed(string notes) : IUpdateService
+    private sealed class Feed(string notes, Version target) : IUpdateService
     {
         public Task<UpdateRelease?> CheckAsync(Version version, CancellationToken token) => Task.FromResult<UpdateRelease?>(new(
-            new Version(1, 9, 0), notes, new Uri("https://github.com/stengger/NetGuardian/releases/tag/v1.9.0"),
+            target, notes, new Uri($"https://github.com/stengger/NetGuardian/releases/tag/v{target}"),
             new UpdateAsset("setup.exe", new Uri("https://github.com"), 100, null),
             new UpdateAsset("setup.exe.sha256", new Uri("https://github.com"), 100, null)));
         public Task<DownloadedUpdate> DownloadAsync(UpdateRelease release, string directory, IProgress<UpdateProgress>? progress, CancellationToken token) =>

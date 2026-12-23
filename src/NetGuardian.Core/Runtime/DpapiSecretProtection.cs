@@ -14,14 +14,14 @@ internal static class DpapiSecretProtection
     private const uint CryptProtectLocalMachine = 0x04;
     private static readonly byte[] Entropy = "NetGuardian.SettingsSecret.v1"u8.ToArray();
 
-    public static string Protect(string value)
+    public static string Protect(string value, bool currentUserOnly = false)
     {
         if (string.IsNullOrEmpty(value) || !OperatingSystem.IsWindows()) return value;
 
         var plainBytes = Encoding.UTF8.GetBytes(value);
         try
         {
-            var protectedBytes = ProtectWindows(plainBytes);
+            var protectedBytes = ProtectWindows(plainBytes, currentUserOnly);
             return Prefix + Convert.ToBase64String(protectedBytes);
         }
         finally
@@ -59,7 +59,7 @@ internal static class DpapiSecretProtection
     }
 
     [SupportedOSPlatform("windows")]
-    private static byte[] ProtectWindows(byte[] plainBytes)
+    private static byte[] ProtectWindows(byte[] plainBytes, bool currentUserOnly)
     {
         var inHandle = GCHandle.Alloc(plainBytes, GCHandleType.Pinned);
         var entropyHandle = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
@@ -68,7 +68,7 @@ internal static class DpapiSecretProtection
         {
             var inBlob = new DataBlob { cbData = plainBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
             var entropyBlob = new DataBlob { cbData = Entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
-            var flags = CryptProtectUiForbidden | CryptProtectLocalMachine;
+            var flags = currentUserOnly ? CryptProtectUiForbidden : CryptProtectUiForbidden | CryptProtectLocalMachine;
             if (!NativeMethods.CryptProtectData(ref inBlob, null, ref entropyBlob, IntPtr.Zero, IntPtr.Zero, flags, out outBlob))
                 throw new CryptographicException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
 

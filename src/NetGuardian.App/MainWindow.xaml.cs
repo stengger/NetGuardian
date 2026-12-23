@@ -136,6 +136,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _speedTester = speedTester;
 
         InitializeComponent();
+        PeerView.Initialize(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NetGuardian", "PeerDiagnostics"), _wifi);
         _windowWorkArea = new WindowWorkArea(this);
         WifiWorkspaceLayout.EnablePersistence(this);
         WifiListsGrid.SizeChanged += (_, _) => ResponsiveLayout.ApplyWifi(this);
@@ -2085,6 +2087,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         MultiTargetToolsTab.Header = _localizer.T("MultiTargetTab");
         MultiTargetView.ApplyLocalization(_localizer);
         UnattendedHealthToolsTab.Header = _localizer.T("HealthTab");
+        PeerToolsTab.Header = _localizer.T("PeerTab");
+        PeerView.SetLanguage(IncidentEnglish);
         UnattendedHealthView.ApplyLocalization(_localizer);
         OpenUnattendedHealthButton.Content = _localizer.T("HealthOpenFromPolicy");
         AdapterConfigTab.Header = _localizer.T("AdapterOverview");
@@ -3122,6 +3126,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         _resourcesCleaned = true;
+        PeerView.Shutdown();
         _optimizationCancellation?.Cancel();
         _roamingCancellation?.Cancel();
         StopAutomaticUpdate();
