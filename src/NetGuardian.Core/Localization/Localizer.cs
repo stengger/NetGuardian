@@ -1355,7 +1355,26 @@ public sealed class Localizer
             ["DiffHintWifiTuningChanged"] = "无线网卡高级属性与基准不同，可在「Wi-Fi 优化」核对或一键还原。",
             ["DiffHintHostsChanged"] = "HOSTS 自定义映射已修改，请前往「HOSTS 检查」确认是否误覆盖关键域名。",
             ["DiffHintPowerChanged"] = "电源或无线节能策略已变动，可能引起空闲断网或休眠失联。",
-            ["DiffHintServiceChanged"] = "核心网络服务状态或启动类型变动，请检查服务是否被意外停止或禁用。"
+            ["DiffHintServiceChanged"] = "核心网络服务状态或启动类型变动，请检查服务是否被意外停止或禁用。",
+            ["LocalIpSectionTitle"] = "本机网络（即时读取）",
+            ["PublicIpSectionTitle"] = "公网出口",
+            ["IpInfoAutoQueryLabel"] = "进入页面自动查询公网",
+            ["LocalIpAdapterLabel"] = "当前出口网卡",
+            ["LocalIpIpv4Label"] = "内网 IPv4（含子网）",
+            ["LocalIpGatewayLabel"] = "默认网关（通常为路由器）",
+            ["LocalIpGatewayNone"] = "未配置",
+            ["LocalIpGatewayViaPhysical"] = "当前虚拟出口未配置（物理网卡 {0} 网关：{1}）",
+            ["LocalIpDnsLabel"] = "DNS 服务器",
+            ["LocalIpIpv6Label"] = "本机全局 IPv6",
+            ["LocalIpOtherAdaptersHeader"] = "其他活动网络接口（{0}）",
+            ["LocalIpUpdatedFormat"] = "本机快照：{0}",
+            ["IpInfoQueryCacheTag"] = "已复用 10 分钟缓存",
+            ["IpInfoQueryLiveTag"] = "在线查询",
+            ["IpInfoQueryResultDetail"] = "公网 IP：{0} · {1}（{2}）",
+            ["IpInfoLogSuccess"] = "IP 信息：公网查询成功（{0}，耗时 {1} ms）。",
+            ["IpInfoLogFailed"] = "IP 信息：公网查询失败。",
+            ["IpInfoLogCancelled"] = "IP 信息：公网查询已取消。",
+            ["ReportPreviewNotice"] = "当前展示最近一次监测结果（{0}）；点击「生成诊断报告」可执行含 HOSTS 与代理的完整诊断。"
         },
         ["en-US"] = new()
         {
@@ -2708,7 +2727,26 @@ public sealed class Localizer
             ["DiffHintWifiTuningChanged"] = "Wi-Fi adapter advanced properties drifted from baseline. Review or restore in Wi-Fi Optimization.",
             ["DiffHintHostsChanged"] = "Custom HOSTS entries changed. Inspect in the HOSTS tab for unintended overrides.",
             ["DiffHintPowerChanged"] = "Power or Wi-Fi power-saving settings changed, which may cause idle disconnects.",
-            ["DiffHintServiceChanged"] = "Core network service state or startup mode changed. Check whether it was stopped or disabled."
+            ["DiffHintServiceChanged"] = "Core network service state or startup mode changed. Check whether it was stopped or disabled.",
+            ["LocalIpSectionTitle"] = "Local network (instant)",
+            ["PublicIpSectionTitle"] = "Public internet exit",
+            ["IpInfoAutoQueryLabel"] = "Auto-query public IP on open",
+            ["LocalIpAdapterLabel"] = "Active outbound adapter",
+            ["LocalIpIpv4Label"] = "LAN IPv4 (prefix)",
+            ["LocalIpGatewayLabel"] = "Default gateway (router)",
+            ["LocalIpGatewayNone"] = "Not configured",
+            ["LocalIpGatewayViaPhysical"] = "None on virtual exit (physical adapter {0} gateway: {1})",
+            ["LocalIpDnsLabel"] = "DNS servers",
+            ["LocalIpIpv6Label"] = "Local global IPv6",
+            ["LocalIpOtherAdaptersHeader"] = "Other active adapters ({0})",
+            ["LocalIpUpdatedFormat"] = "Local snapshot: {0}",
+            ["IpInfoQueryCacheTag"] = "10-min cache",
+            ["IpInfoQueryLiveTag"] = "Live lookup",
+            ["IpInfoQueryResultDetail"] = "Public IP: {0} · {1} ({2})",
+            ["IpInfoLogSuccess"] = "IP info: public lookup succeeded ({0}, {1} ms).",
+            ["IpInfoLogFailed"] = "IP info: public lookup failed.",
+            ["IpInfoLogCancelled"] = "IP info: public lookup canceled.",
+            ["ReportPreviewNotice"] = "Showing latest monitoring summary ({0}). Click Generate diagnostic report to run a full check including HOSTS and proxy."
         }
     };
 

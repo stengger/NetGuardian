@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -14,6 +15,8 @@ public partial class MainWindow
     private bool _configurationReadFailed;
     private NetworkOperationMessage? _dnsOperationMessage;
     private NetworkOperationMessage? _dhcpOperationMessage;
+    private DateTimeOffset? _configurationCapturedAt;
+    private long _configurationCapturedGeneration = -1;
 
     private string SetDnsOperationMessage(string key, bool readFailed, params object[] arguments)
     {
@@ -43,10 +46,12 @@ public partial class MainWindow
             };
     }
 
-    private bool RefreshConfiguration()
+    private bool RefreshConfiguration(bool preserveUserEdits = false)
     {
+        if (preserveUserEdits && (_isNetworkActionRunning || _isApplyingDns)) return true;
         var previousId = (AdapterTargetComboBox.SelectedItem as NetworkAdapterCandidate)?.Id;
-        _dnsOperationMessage = _dhcpOperationMessage = null;
+        if (!preserveUserEdits)
+            _dnsOperationMessage = _dhcpOperationMessage = null;
         _isSyncingDnsControls = true;
         try
         {
@@ -57,13 +62,17 @@ public partial class MainWindow
                 AdapterTargetComboBox.ItemsSource = null;
                 NetworkLog($"{_localizer.T("ConfigurationWorkspace")}: {ex.Message}", UiLogLevel.Error);
             });
-            if (previousId != (AdapterTargetComboBox.SelectedItem as NetworkAdapterCandidate)?.Id || _configurationReadFailed)
+            var selectedChanged = previousId != (AdapterTargetComboBox.SelectedItem as NetworkAdapterCandidate)?.Id;
+            if ((!preserveUserEdits && (selectedChanged || _configurationReadFailed))
+                || (preserveUserEdits && selectedChanged && previousId is not null))
             {
                 SelectDnsPreset("none");
                 ApplyDnsPresetToFields();
             }
         }
         finally { _isSyncingDnsControls = false; }
+        _configurationCapturedAt = DateTimeOffset.Now;
+        _configurationCapturedGeneration = System.Threading.Volatile.Read(ref _networkGeneration);
         RefreshTargetDetails();
         DnsEmptyText.Text = _localizer.T(_configurationReadFailed ? "NetworkReadFailed" : "NoDnsRows");
         AdapterEmptyText.Text = _localizer.T(_configurationReadFailed ? "NetworkReadFailed" : "NoAdapterRows");
@@ -71,11 +80,13 @@ public partial class MainWindow
             DnsCurrentText.Text = DnsStatusText.Text = AdapterStatusText.Text = _localizer.T("NetworkReadFailed");
         else
         {
-            DnsStatusText.Text = _dnsRows.Count == 0 ? _localizer.T("NoDnsServers") : string.Format(_localizer.T("DnsServerCount"), _dnsRows.Count);
-            AdapterStatusText.Text = string.Format(_localizer.T("AdapterCount"), _adapterRows.Count);
+            if (_dnsOperationMessage is null)
+                DnsStatusText.Text = _dnsRows.Count == 0 ? _localizer.T("NoDnsServers") : string.Format(_localizer.T("DnsServerCount"), _dnsRows.Count);
+            if (_dhcpOperationMessage is null)
+                AdapterStatusText.Text = string.Format(_localizer.T("AdapterCount"), _adapterRows.Count);
         }
         UpdateEmptyStates();
-        RefreshProxyAndVpnBanners();
+        if (!preserveUserEdits) RefreshProxyAndVpnBanners();
         return !_configurationReadFailed;
     }
 

@@ -13,11 +13,13 @@ public partial class MainWindow
 {
     private readonly UnattendedHealthCheckService _unattendedHealthService = new();
     private readonly DiagnosticSession<UnattendedHealthReport> _unattendedHealthSession = new();
+    private DateTimeOffset? _unattendedHealthCompletedAt;
+    private DateTimeOffset? _unattendedHealthFailedAt;
 
     private void InitializeUnattendedHealth()
     {
         UnattendedHealthView.SetWatchedRemoteApps(_settings.WatchedRemoteApps);
-        UnattendedHealthView.RunRequested += async (_, _) => await RunUnattendedHealthCheckAsync();
+        UnattendedHealthView.RunRequested += async (_, _) => await RunUnattendedHealthCheckAsync(isAuto: false);
         UnattendedHealthView.CancelRequested += (_, _) =>
         {
             _unattendedHealthSession.Cancel();
@@ -27,19 +29,33 @@ public partial class MainWindow
         UnattendedHealthView.RemoteAppsChanged += (_, apps) => SaveWatchedRemoteApps(apps);
     }
 
-    private async Task RunUnattendedHealthCheckAsync()
+    private async Task RunUnattendedHealthCheckAsync(bool isAuto = false)
     {
         if (_resourcesCleaned || _unattendedHealthSession.IsBusy) return;
+        _autoUnattendedHealthInFlight = isAuto;
         var settingsSnapshot = _settings.CreateSnapshot();
-        await _unattendedHealthSession.RunAsync(
-            token => _unattendedHealthService.RunAsync(settingsSnapshot, _localizer, token),
-            RefreshUnattendedHealthUi);
-        if (_resourcesCleaned) return;
-        if (_unattendedHealthSession.Result is { } report)
+        try
         {
+            await _unattendedHealthSession.RunAsync(
+                token => _unattendedHealthService.RunAsync(settingsSnapshot, _localizer, token),
+                RefreshUnattendedHealthUi);
+        }
+        finally
+        {
+            _autoUnattendedHealthInFlight = false;
+        }
+        if (_resourcesCleaned) return;
+        if (_unattendedHealthSession.Phase == DiagnosticPhase.Complete && _unattendedHealthSession.Result is { } report)
+        {
+            _unattendedHealthCompletedAt = DateTimeOffset.Now;
+            _unattendedHealthFailedAt = null;
             DiagnosticLog(
                 $"{_localizer.T("HealthTab")}: OK={report.HealthyCount}, Warn={report.WarningCount}, Err={report.ErrorCount}, Unknown={report.UnknownCount}",
                 report.ErrorCount > 0 ? UiLogLevel.Warning : UiLogLevel.Information);
+        }
+        else if (_unattendedHealthSession.Phase == DiagnosticPhase.Failed)
+        {
+            _unattendedHealthFailedAt = DateTimeOffset.Now;
         }
     }
 
@@ -95,7 +111,7 @@ public partial class MainWindow
         ShowPanelByTag("UnattendedHealthToolsTab");
         if (_unattendedHealthSession.Result is null && !_unattendedHealthSession.IsBusy)
         {
-            await RunUnattendedHealthCheckAsync();
+            await RunUnattendedHealthCheckAsync(isAuto: false);
         }
     }
 }

@@ -22,10 +22,15 @@ namespace NetGuardian.App.Views;
 public partial class PeerDiagnosticsView : UserControl
 {
     private sealed record Choice<T>(string Label, T Value);
+    private static readonly Func<string[]> DefaultLocalAddressesFunc = AvailableAddresses;
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer _play = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _addressDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly Queue<Clip> _unsaved = new();
-    internal Func<string[]> LocalAddresses { get; set; } = AvailableAddresses;
+    internal Func<string[]> LocalAddresses { get; set; } = DefaultLocalAddressesFunc;
+    private LocalAddressChoice[] _localChoices = [];
+    private DirectDiagnosticDetail? _lastDirectFailureDetail;
+    private bool _networkSubscribed;
     internal Func<Func<Reading, Task>, CancellationToken, Task>? SampleSource { get; set; }
     internal int DirectPort { get; set; } = 48736;
     internal Func<int?>? CoordinatedListenPort { get; set; }
@@ -70,9 +75,24 @@ public partial class PeerDiagnosticsView : UserControl
             if (Seek.Value < Seek.Maximum) Seek.Value++;
             if (Seek.Value >= Seek.Maximum) Pause();
         };
+        _addressDebounce.Tick += (_, _) =>
+        {
+            _addressDebounce.Stop();
+            if (_closed || !IsVisible) return;
+            Try(LoadAddresses);
+            CheckActiveInviteAddressStillValid();
+            Render();
+        };
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) { Pause(); return; }
+            if (!IsVisible)
+            {
+                Pause();
+                _addressDebounce.Stop();
+                SetNetworkChangeSubscription(false);
+                return;
+            }
+            SetNetworkChangeSubscription(true);
             if (_devices != null)
             {
                 Try(LoadDevices);
@@ -81,6 +101,45 @@ public partial class PeerDiagnosticsView : UserControl
             }
             Render();
         };
+    }
+
+    private void SetNetworkChangeSubscription(bool subscribe)
+    {
+        if (subscribe == _networkSubscribed) return;
+        try
+        {
+            if (subscribe) NetworkChange.NetworkAddressChanged += OnPeerNetworkAddressChanged;
+            else NetworkChange.NetworkAddressChanged -= OnPeerNetworkAddressChanged;
+            _networkSubscribed = subscribe;
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException) { }
+    }
+
+    private void OnPeerNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        if (_closed || Dispatcher.HasShutdownStarted) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_closed || !IsVisible) return;
+            _addressDebounce.Stop();
+            _addressDebounce.Start();
+        }, DispatcherPriority.Background);
+    }
+
+    private void CheckActiveInviteAddressStillValid()
+    {
+        if (_session?.Invitation is not { } invite) return;
+        var parts = invite.Split('/');
+        if (parts.Length < 2) return;
+        var invitedIp = parts[1];
+        if (System.Net.IPAddress.TryParse(invitedIp, out var ip) && System.Net.IPAddress.IsLoopback(ip)) return;
+        var current = CurrentLocalIps();
+        if (current.Length > 0 && !current.Contains(invitedIp, StringComparer.Ordinal))
+        {
+            Notice.Text = T(
+                "当前邀请对应的本机地址已变更或离线，建议断开后重新生成邀请。",
+                "The local IPv4 in the active invitation is no longer available. Disconnect and create a new invite.");
+        }
     }
 
     internal void Initialize(string path, IWifiClient? wifi, ILogSink? log = null)
@@ -95,6 +154,8 @@ public partial class PeerDiagnosticsView : UserControl
     {
         _closed = true;
         _shutdown.Cancel();
+        SetNetworkChangeSubscription(false);
+        _addressDebounce.Stop();
         StopMonitoring();
         _refresh.Stop();
         _play.Stop();
@@ -217,18 +278,32 @@ public partial class PeerDiagnosticsView : UserControl
     });
 
     private static string[] AvailableAddresses() =>
-        NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up
-            && n.NetworkInterfaceType != NetworkInterfaceType.Loopback).Select(n => n.GetIPProperties())
-            .OrderByDescending(p => p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork))
-            .SelectMany(p => p.UnicastAddresses).Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(a => a.Address.ToString()).Distinct().ToArray();
+        LocalAddressInspector.Inspect().Select(c => c.Ip).ToArray();
+
+    private string[] CurrentLocalIps() =>
+        ReferenceEquals(LocalAddresses, DefaultLocalAddressesFunc)
+            ? _localChoices.Select(c => c.Ip).ToArray()
+            : LocalAddresses();
 
     private void LoadAddresses()
     {
-        var previous = Addresses.Text;
-        var addresses = LocalAddresses();
-        Addresses.ItemsSource = addresses;
-        Addresses.Text = addresses.Contains(previous) ? previous : addresses.FirstOrDefault() ?? "";
+        var previousIp = LocalAddressInspector.ExtractAddress(Addresses.Text);
+        if (ReferenceEquals(LocalAddresses, DefaultLocalAddressesFunc))
+        {
+            _localChoices = LocalAddressInspector.Inspect();
+            var labels = _localChoices.Select(c => c.FormatLabel(_english)).ToArray();
+            Addresses.ItemsSource = labels;
+            var matched = Array.FindIndex(_localChoices, c => string.Equals(c.Ip, previousIp, StringComparison.Ordinal));
+            if (matched >= 0) Addresses.Text = labels[matched];
+            else Addresses.Text = labels.FirstOrDefault() ?? "";
+        }
+        else
+        {
+            _localChoices = [];
+            var addresses = LocalAddresses();
+            Addresses.ItemsSource = addresses;
+            Addresses.Text = addresses.Contains(previousIp) ? previousIp : addresses.FirstOrDefault() ?? "";
+        }
     }
 
     private void LoadDevices()
@@ -324,7 +399,15 @@ public partial class PeerDiagnosticsView : UserControl
         else Connect(Selected.Host, "", Selected.Id);
     }
 
-    private void InviteClick(object sender, RoutedEventArgs e) => Connect(true, Addresses.Text.Trim());
+    private void InviteClick(object sender, RoutedEventArgs e)
+    {
+        var rawText = Addresses.Text;
+        var extracted = LocalAddressInspector.ExtractAddress(rawText);
+        Try(LoadAddresses);
+        if (!string.IsNullOrWhiteSpace(extracted) && !string.Equals(LocalAddressInspector.ExtractAddress(Addresses.Text), extracted, StringComparison.Ordinal))
+            Addresses.Text = extracted;
+        Connect(true, extracted);
+    }
 
     private void JoinClick(object sender, RoutedEventArgs e)
     {
@@ -345,24 +428,32 @@ public partial class PeerDiagnosticsView : UserControl
                 "Check the local IPv4 address, direct invite (NG1), or coordinator invite (NG2).");
             return;
         }
+        string? nonLocalHint = null;
+        if (id == null && host && System.Net.IPAddress.TryParse(input, out var parsedHostIp) && !System.Net.IPAddress.IsLoopback(parsedHostIp))
+        {
+            var localIps = CurrentLocalIps();
+            if (localIps.Length > 0 && !localIps.Contains(input, StringComparer.Ordinal))
+            {
+                nonLocalHint = T(
+                    "提示：所填地址不在当前已识别网卡列表中；如使用端口映射或虚拟组网，请确认对端可直接访问该地址与端口 48736。",
+                    "Note: This address is not on an active local adapter. If using port forwarding or overlay VPN, ensure port 48736 is reachable.");
+            }
+        }
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
-        Notice.Text = "";
+        Notice.Text = nonLocalHint ?? "";
+        _lastDirectFailureDetail = null;
         using var lifetime = new CancellationTokenSource();
         _connection = lifetime;
-        _session = new DirectSession(_devices, () => _latest, DirectPort);
+        _session = new DirectSession(_devices, () => _latest, DirectPort, _log is null ? null : _log.Write);
         var session = _session;
         Render();
         try { await Task.Run(() => session.RunAsync(host, input, id, lifetime.Token)); }
         catch (Exception) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            Notice.Text = ex switch
-            {
-                FormatException => T("邀请或地址格式无效。", "Invalid invitation or address."),
-                UnauthorizedAccessException => T("设备信任或本机访问权限不可用。", "Device trust or access unavailable."),
-                _ => T("未建立直连。请检查邀请有效期、双方确认和端口可达性。本机仍独立采样。", "Direct link failed. Check invitation, confirmation and port access. Local sampling continues.")
-            };
+            _lastDirectFailureDetail = session.LastDetail;
+            Notice.Text = FormatDirectFailure(ex, session.LastDetail);
         }
         finally
         {
@@ -395,6 +486,7 @@ public partial class PeerDiagnosticsView : UserControl
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
         Notice.Text = "";
+        _lastDirectFailureDetail = null;
         using var lifetime = new CancellationTokenSource();
         _connection = lifetime;
         var session = new CoordinatedSession(

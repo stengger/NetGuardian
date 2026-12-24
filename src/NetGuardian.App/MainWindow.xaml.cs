@@ -70,6 +70,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly ObservableCollection<AdapterRow> _adapterRows = [];
     private readonly ObservableCollection<QualityProbeRow> _qualityRows = [];
     private readonly ObservableCollection<WebsiteTestRow> _websiteRows = [];
+    private readonly ObservableCollection<IpInfoRow> _localIpInfoRows = [];
     private readonly ObservableCollection<IpInfoRow> _ipInfoRows = [];
     private readonly ObservableCollection<DiagnosticReportRow> _reportRows = [];
     private readonly DispatcherTimer _countdownTimer = new();
@@ -203,6 +204,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AdapterGrid.ItemsSource = _adapterRows;
         QualityProbeGrid.ItemsSource = _qualityRows;
         WebsiteGrid.ItemsSource = _websiteRows;
+        LocalIpInfoGrid.ItemsSource = _localIpInfoRows;
         IpInfoGrid.ItemsSource = _ipInfoRows;
         ReportGrid.ItemsSource = _reportRows;
         InitializeLogView();
@@ -228,6 +230,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeMultiTargetDiagnostic();
         InitializeUnattendedHealth();
         InitializeConfigSnapshots();
+        InitializeWorkspaceAutoLoad();
         NetworkChange.NetworkAddressChanged += DashboardNetworkChanged;
         ResetSpeedUi();
         RefreshConfiguration();
@@ -623,7 +626,19 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async void IpInfoRefresh_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiActionAsync(RefreshPublicIpInfoAsync);
+        await RunUiActionAsync(() => RefreshPublicIpInfoAsync(forceRefresh: true, isAuto: false));
+    }
+
+    private void IpInfoAutoQuery_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        _settings.AutoQueryPublicIpOnOpen = IpInfoAutoQueryCheckBox.IsChecked == true;
+        SaveSettings();
+        if (_settings.AutoQueryPublicIpOnOpen && ResolveActiveWorkspacePage() == WorkspacePageKind.IpInfo
+            && !_ipSession.IsBusy && _publicIpInfo.PeekCached() is null)
+        {
+            _ = RefreshPublicIpInfoAsync(forceRefresh: false, isAuto: true);
+        }
     }
 
     private async void ReportRun_Click(object sender, RoutedEventArgs e)
@@ -782,9 +797,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (sender != e.OriginalSource || sender is not TabControl { IsVisible: true }) return;
         PanelNavigationPresenter.Show(this, sender == ToolsTabControl ? "ToolsPanel" : sender == ReportsTabs ? "ReportsWorkspace" : "ConfigurationWorkspace", _localizer);
-        if (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible) RefreshProxyAndVpnBanners();
-        if (HostsConfigTab.IsVisible && !_hostsLoadedOnce) _ = RefreshHostsInspectorAsync();
-        if (ConfigDiffTab.IsVisible) LoadConfigSnapshotsIfNeeded();
+        NotifyWorkspaceNavigation();
     }
 
     private Button? _metricReturnTarget;
@@ -819,7 +832,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         QualityProbeGrid.ScrollIntoView(_qualityRows[target.Index]);
     }
 
-    private void ShowPanelByTag(string? tag)
+    private void ShowPanelByTag(string? tag) => ShowPanelByTag(tag, triggerAutoLoad: true);
+
+    private void ShowPanelByTag(string? tag, bool triggerAutoLoad)
     {
         PanelNavigationPresenter.Show(this, tag, _localizer);
         if (tag is not ("QualityPanel" or "ToolsPanel"))
@@ -834,19 +849,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             LoadPreviousUpdateResult();
             ApplyUpdateText();
         }
-        if (tag == "WifiPanel") _ = RefreshCurrentWifiAsync();
-        if (tag is "ConfigurationWorkspace" or "ToolsPanel" && (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible))
-        {
-            RefreshProxyAndVpnBanners();
-        }
-        if (tag is "ConfigurationWorkspace" or "HostsConfigTab" && HostsConfigTab.IsVisible && !_hostsLoadedOnce)
-        {
-            _ = RefreshHostsInspectorAsync();
-        }
-        if (tag is "ConfigurationWorkspace" or "ConfigDiffTab" && ConfigDiffTab.IsVisible)
-        {
-            LoadConfigSnapshotsIfNeeded();
-        }
+        if (tag == "WifiPanel" && triggerAutoLoad) _ = RefreshCurrentWifiAsync();
+        if (triggerAutoLoad) NotifyWorkspaceNavigation();
     }
 
     private async Task StartMonitoringAsync(bool checkImmediately = true)
@@ -1844,6 +1848,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ReportContextText.Text = ConnectivityReportPresentation.Context(report, origin, _localizer);
         ReportContextText.Visibility = Visibility.Visible;
         CurrentSsidText.Text = _reportSelection.KnownSsid ?? "—";
+        var activePage = ResolveActiveWorkspacePage();
+        if (activePage == WorkspacePageKind.Quality) TryAutoPreviewQualityFromMonitor();
+        else if (activePage == WorkspacePageKind.DiagnosticReport && _diagnosticSession.Result is null && !_diagnosticSession.IsBusy)
+            RefreshDiagnosticReportUi();
     }
 
     private string StateText(NetworkState state)
@@ -1954,6 +1962,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ApplyPolicyToUi();
         StartMonitoringOnLaunchCheckBox.IsChecked = _settings.StartMonitoringOnLaunch;
         StartMinimizedToTrayCheckBox.IsChecked = _settings.StartMinimizedToTray;
+        IpInfoAutoQueryCheckBox.IsChecked = _settings.AutoQueryPublicIpOnOpen;
         SelectComboByTag(LanguageComboBox, _settings.Language);
         SelectComboByTag(ThemeComboBox, _settings.Theme);
         SelectComboByTag(CloseBehaviorComboBox, _settings.CloseBehavior);
@@ -2222,6 +2231,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         WebsiteAddressColumn.Header = "IP";
         WebsiteDetailColumn.Header = _localizer.T("Detail");
         IpInfoRefreshButton.Content = _localizer.T("QueryPublicIpInfo");
+        LocalIpSectionTitle.Text = _localizer.T("LocalIpSectionTitle");
+        LocalIpNameColumn.Header = _localizer.T("Item");
+        LocalIpValueColumn.Header = _localizer.T("Value");
+        PublicIpSectionTitle.Text = _localizer.T("PublicIpSectionTitle");
+        IpInfoAutoQueryCheckBox.Content = _localizer.T("IpInfoAutoQueryLabel");
         IpInfoNameColumn.Header = _localizer.T("Item");
         IpInfoValueColumn.Header = _localizer.T("Value");
         ReportRunButton.Content = _localizer.T("RunDiagnosticReport");
@@ -2285,7 +2299,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         UpdateMonitorStatus();
         UpdateTrayText();
         var selected = (RootNavigation.SelectedItem as Wpf.Ui.Controls.NavigationViewItem)?.Tag?.ToString();
-        ShowPanelByTag(selected);
+        ShowPanelByTag(selected, triggerAutoLoad: false);
     }
 
     private void UpdateEmptyStates()
@@ -2893,6 +2907,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             supportsIpv4 ? adapter.GetIPProperties().GetIPv4Properties()?.IsDhcpEnabled : null);
     }
 
+    private void AddLocalIpInfoRow(string key, string value)
+    {
+        _localIpInfoRows.Add(new IpInfoRow(_localizer.T(key), string.IsNullOrWhiteSpace(value) ? "-" : value));
+    }
+
     private void AddIpInfoRow(string key, string value)
     {
         _ipInfoRows.Add(new IpInfoRow(_localizer.T(key), string.IsNullOrWhiteSpace(value) ? "-" : value));
@@ -3139,6 +3158,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _engine.Dispose();
         _ = ReleaseMonitorLeaseWhenIdleAsync();
         _logRefreshTimer.Stop();
+        _tabActivateDebounce.Stop();
         _countdownTimer.Stop();
         _sidebarSpeedTimer.Stop();
         NetworkChange.NetworkAddressChanged -= DashboardNetworkChanged;

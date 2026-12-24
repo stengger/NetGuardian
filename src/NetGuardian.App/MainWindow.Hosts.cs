@@ -12,6 +12,8 @@ public partial class MainWindow
 {
     private int _hostsInspectVersion;
     private bool _hostsLoadedOnce;
+    private bool _hostsLastReadFailed;
+    private DateTime? _hostsLastFileWriteUtc;
     private HostsInspectionReport? _latestHostsReport;
 
     private void InitializeHostsInspector()
@@ -19,6 +21,23 @@ public partial class MainWindow
         HostsInspectorView.RefreshRequested += async (_, _) => await RefreshHostsInspectorAsync();
         HostsInspectorView.CopyRequested += (_, _) => CopyHostsSummary();
         HostsInspectorView.LocateFileRequested += (_, _) => LocateHostsFile();
+    }
+
+    private async Task RefreshHostsIfNeededAsync()
+    {
+        if (_resourcesCleaned) return;
+        if (_hostsLoadedOnce && !_hostsLastReadFailed)
+        {
+            DateTime? currentWriteUtc = null;
+            try
+            {
+                var path = _latestHostsReport?.FilePath ?? HostsInspector.DefaultHostsPath;
+                if (File.Exists(path)) currentWriteUtc = File.GetLastWriteTimeUtc(path);
+            }
+            catch { }
+            if (currentWriteUtc == _hostsLastFileWriteUtc) return;
+        }
+        await RefreshHostsInspectorAsync();
     }
 
     private async Task RefreshHostsInspectorAsync()
@@ -39,6 +58,15 @@ public partial class MainWindow
 
         if (_resourcesCleaned || version != _hostsInspectVersion) return;
         _hostsLoadedOnce = true;
+        _hostsLastReadFailed = !report.ReadSucceeded;
+        try
+        {
+            _hostsLastFileWriteUtc = File.Exists(report.FilePath) ? File.GetLastWriteTimeUtc(report.FilePath) : null;
+        }
+        catch
+        {
+            _hostsLastFileWriteUtc = null;
+        }
         _latestHostsReport = report;
         HostsInspectorView.SetReport(report, _localizer);
     }

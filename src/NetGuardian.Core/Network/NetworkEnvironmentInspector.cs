@@ -34,6 +34,26 @@ public sealed record Ipv6DualStackStatus(
     bool PublicIpv6Reachable,
     string? PublicIpv6);
 
+/// <summary>单个活动网卡的本机网络摘要（含带前缀 IPv4、默认网关、DNS 与本机全局 IPv6）。</summary>
+public sealed record LocalAdapterSnapshot(
+    string Id,
+    string Name,
+    NetworkInterfaceType InterfaceType,
+    bool IsDefaultRoute,
+    bool IsVirtual,
+    IReadOnlyList<string> Ipv4Addresses,
+    IReadOnlyList<string> Gateways,
+    IReadOnlyList<string> DnsServers,
+    IReadOnlyList<string> GlobalIpv6Addresses);
+
+/// <summary>IP 信息页本机网络即时只读快照（与公网查询完全解耦）。</summary>
+public sealed record LocalNetworkSnapshot(
+    DateTimeOffset CapturedAt,
+    LocalAdapterSnapshot? PrimaryAdapter,
+    LocalAdapterSnapshot? PhysicalGatewayAdapter,
+    IReadOnlyList<LocalAdapterSnapshot> OtherAdapters,
+    ProxyAndVpnSnapshot ProxyAndVpn);
+
 /// <summary>采集默认路由出口、网卡物理/DHCP 扩展属性、hosts 自定义条目及 IPv6 双栈状态。</summary>
 public static class NetworkEnvironmentInspector
 {
@@ -230,6 +250,98 @@ public static class NetworkEnvironmentInspector
         }
     }
 
+    /// <summary>采集当前本机网络即时快照（默认出口网卡、内网 IPv4/前缀、网关/路由器、DNS、本机 IPv6、系统代理与 VPN）。</summary>
+    public static LocalNetworkSnapshot CaptureLocalNetworkSnapshot(ProxyAndVpnSnapshot? proxyOverride = null)
+    {
+        var defaultIdx = GetDefaultIpv4RouteInterfaceIndex();
+        var proxy = proxyOverride ?? ProxyAndVpnInspector.Inspect();
+        var snapshots = new List<LocalAdapterSnapshot>();
+
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                    continue;
+
+                IPInterfaceProperties props;
+                try { props = nic.GetIPProperties(); }
+                catch { continue; }
+
+                var isDefault = false;
+                if (defaultIdx.HasValue && nic.Supports(NetworkInterfaceComponent.IPv4))
+                {
+                    try
+                    {
+                        var v4Props = props.GetIPv4Properties();
+                        isDefault = v4Props is not null && v4Props.Index == defaultIdx.Value;
+                    }
+                    catch { }
+                }
+
+                var ipv4 = props.UnicastAddresses
+                    .Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address))
+                    .Select(u => u.PrefixLength is > 0 and <= 32 ? $"{u.Address}/{u.PrefixLength}" : u.Address.ToString())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+
+                var gateways = props.GatewayAddresses
+                    .Where(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(g.Address))
+                    .Select(g => g.Address.ToString())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+
+                var dns = props.DnsAddresses
+                    .Where(d => !IPAddress.IsLoopback(d) && !IPAddress.Any.Equals(d) && !d.IsIPv6SiteLocal)
+                    .Select(d => StripScopeId(d.ToString()))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                var ipv6 = props.UnicastAddresses
+                    .Where(u => u.Address.AddressFamily == AddressFamily.InterNetworkV6
+                        && !IPAddress.IsLoopback(u.Address)
+                        && !u.Address.IsIPv6LinkLocal
+                        && !u.Address.IsIPv6SiteLocal
+                        && !u.Address.IsIPv6Multicast)
+                    .Select(u => StripScopeId(u.Address.ToString()))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (ipv4.Length == 0 && gateways.Length == 0 && ipv6.Length == 0)
+                    continue;
+
+                var isVirtual = PeerDiagnostics.LocalAddressInspector.IsVirtualAdapter(nic);
+                snapshots.Add(new(nic.Id, nic.Name, nic.NetworkInterfaceType, isDefault, isVirtual, ipv4, gateways, dns, ipv6));
+            }
+        }
+        catch
+        {
+            // 忽略网卡瞬态枚举异常，返回已采集部分。
+        }
+
+        var ordered = snapshots
+            .OrderByDescending(a => a.IsDefaultRoute)
+            .ThenByDescending(a => !a.IsVirtual && a.Gateways.Count > 0)
+            .ThenByDescending(a => a.Gateways.Count > 0)
+            .ThenBy(a => a.IsVirtual)
+            .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var primary = ordered.FirstOrDefault();
+        LocalAdapterSnapshot? physicalGateway = null;
+        if (primary is { Gateways.Count: 0 } || primary is { IsVirtual: true })
+        {
+            physicalGateway = ordered.FirstOrDefault(a =>
+                !ReferenceEquals(a, primary) && !a.IsVirtual && a.Gateways.Count > 0);
+        }
+
+        var others = primary is null
+            ? Array.Empty<LocalAdapterSnapshot>()
+            : ordered.Where(a => !ReferenceEquals(a, primary)).ToArray();
+
+        return new LocalNetworkSnapshot(DateTimeOffset.Now, primary, physicalGateway, others, proxy);
+    }
+
     /// <summary>检查本机全局 IPv6 与公网 IPv6 双栈连通状态。</summary>
     public static async Task<Ipv6DualStackStatus> ProbeIpv6StatusAsync(
         CancellationToken cancellationToken = default,
@@ -249,7 +361,7 @@ public static class NetworkEnvironmentInspector
                 ? await publicIpv6Lookup(cancellationToken)
                 : await FetchPublicIpv6Async(cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

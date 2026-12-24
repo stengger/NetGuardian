@@ -29,6 +29,7 @@ public partial class PeerDiagnosticsView
         Accept.Content = T("数字一致", "Match");
         Reject.Content = T("拒绝", "Reject");
         Disconnect.Content = T("断开", "Disconnect");
+        DirectDetailsExpander.Header = T("连接详情", "Connection details");
         Devices.Header = T("已信任设备", "Trusted devices");
         Reconnect.Content = T("重新连接", "Reconnect");
         Forget.Content = T("撤销信任", "Revoke");
@@ -62,8 +63,76 @@ public partial class PeerDiagnosticsView
             AutomationProperties.SetName(control, label);
             control.ToolTip = label;
         }
+        if (_devices != null && IsVisible) Try(LoadAddresses);
         Pause();
         Render();
+    }
+
+    private string FormatDirectFailure(Exception ex, DirectDiagnosticDetail? detail)
+    {
+        if (ex is FormatException) return T("邀请或地址格式无效。", "Invalid invitation or address.");
+        if (ex is UnauthorizedAccessException) return T("设备信任或本机访问权限不可用。", "Device trust or access unavailable.");
+        return detail?.FailureKind switch
+        {
+            "port_in_use" => T("本机直连端口 48736 已被占用，请关闭重复实例后重试。本机仍独立采样。",
+                "Local direct port 48736 is already in use. Close duplicate instances and retry; local sampling continues."),
+            "listen_failed" => T("无法监听本机直连端口 48736，请检查端口权限或占用情况。本机仍独立采样。",
+                "Could not listen on local port 48736. Check port permissions or conflicts; local sampling continues."),
+            "tcp_refused" => T("对端拒绝 TCP 48736 连接（对端可能尚未生成邀请/监听，或邀请中的地址已过期）。本机仍独立采样。",
+                "TCP 48736 connection was refused (peer may not be listening or the invited IPv4 is stale). Local sampling continues."),
+            "tcp_timeout" => T("连接对端 TCP 48736 超时（可能因邀请地址已失效、跨网段路由不可达或系统防火墙未放行当前网络配置文件）。本机仍独立采样。",
+                "TCP 48736 timed out (possible stale invited IP, unreachable route, or firewall profile blocking inbound). Local sampling continues."),
+            "tcp_unreachable" => T("无法路由到邀请中的 IPv4 地址，请核对两端是否在同一局域网或 VPN 网段。本机仍独立采样。",
+                "No route to the invited IPv4. Verify both devices are on the same LAN or VPN subnet; local sampling continues."),
+            "tls_failed" or "tls_timeout" => T("直连 TLS 握手或证书指纹校验失败，请重新生成最新邀请并核对完整邀请串。本机仍独立采样。",
+                "Direct TLS handshake or certificate pin check failed. Generate a fresh invite and retry; local sampling continues."),
+            "invite_expired" => T("一次性直连邀请已超过 5 分钟有效期，请重新生成邀请。本机仍独立采样。",
+                "One-time direct invitation expired (5 min limit). Generate a new invite; local sampling continues."),
+            "confirm_rejected" or "confirm_timeout" => T("双方未完成 6 位数字确认或已取消配对，未保存设备信任。本机仍独立采样。",
+                "Six-digit confirmation was rejected or timed out; device trust was not saved. Local sampling continues."),
+            "udp_bind_failed" => T("UDP 探针端口绑定失败，请检查端口占用或系统权限。本机仍独立采样。",
+                "Failed to bind local UDP probe port. Check port conflicts or permissions; local sampling continues."),
+            _ => T("未建立直连。请检查本机地址是否最新、双方确认和端口 48736 可达性。本机仍独立采样。",
+                "Direct link failed. Check that local IPv4 is current, mutual confirmation, and port 48736 reachability. Local sampling continues.")
+        };
+    }
+
+    private string FormatDirectDetails(PeerStatus status, bool connected)
+    {
+        var detail = connected ? status.DirectDetail : _lastDirectFailureDetail;
+        var localIps = CurrentLocalIps();
+        var addrSummary = localIps.Length == 0
+            ? T("无可用 IPv4", "No active IPv4")
+            : T($"可用 {localIps.Length} 个", $"{localIps.Length} active");
+        var stageText = detail?.Stage switch
+        {
+            DirectStage.Listening => T("TCP 监听中（等待对端接入）", "Listening on TCP (awaiting peer)"),
+            DirectStage.TcpConnecting => T("正在建立 TCP 直连", "Connecting TCP"),
+            DirectStage.TlsHandshaking => T("TLS 握手与证书指纹校验中", "TLS handshake & pin verification"),
+            DirectStage.Authenticating => T("设备身份校验中", "Authenticating device"),
+            DirectStage.Confirming => T("等待双方核对 6 位数字", "Waiting for 6-digit confirmation"),
+            DirectStage.Exchanging => T("已建立认证直连", "Authenticated direct link active"),
+            DirectStage.UdpSilent => T("TCP 摘要通道正常，UDP 探针暂无回包", "TCP summaries active; no UDP probe replies yet"),
+            DirectStage.Failed => T($"直连阶段失败（{detail.FailureKind ?? "unknown"}）", $"Direct stage failed ({detail.FailureKind ?? "unknown"})"),
+            _ => T("等待候选或空闲", "Waiting for candidates / idle")
+        };
+        var udpText = detail?.Stage switch
+        {
+            DirectStage.Exchanging when detail.UdpEchoReceived => T("正常收发", "Replies OK"),
+            DirectStage.Exchanging => T("等待首个回包", "Awaiting first reply"),
+            DirectStage.UdpSilent => T("暂无回包（可能受 UDP 策略或 NAT 限制）", "No replies (possible UDP/NAT restriction)"),
+            _ => T("未开始", "Not started")
+        };
+        var lines = new System.Collections.Generic.List<string>
+        {
+            T($"本机地址：{addrSummary}   ·   当前阶段：{stageText}", $"Local IPv4: {addrSummary}   ·   Stage: {stageText}"),
+            T($"UDP 探针：{udpText}", $"UDP probe: {udpText}")
+        };
+        if (detail?.CandidateCount > 0)
+            lines.Add(T($"对端直连候选：{detail.CandidateCount} 个（优先匹配同子网）", $"Peer direct candidates: {detail.CandidateCount} (same-subnet prioritized)"));
+        if (detail?.SocketError is { } se)
+            lines.Add(T($"底层错误码：{se}", $"Socket error: {se}"));
+        return string.Join("\n", lines);
     }
 
     private string FormatCoordinatorFailure(CoordinatorFailureInfo info) => info.Kind switch
@@ -144,6 +213,11 @@ public partial class PeerDiagnosticsView
             PeerPhase.Confirm => T("请在两端核对相同的 6 位数字", "Verify the same six digits on both devices"),
             PeerPhase.Waiting when node != null => T($"等待对端加入或确认 · {node}", $"Waiting for peer · {node}"),
             PeerPhase.Waiting => T("等待对端确认", "Waiting for confirmation"),
+            PeerPhase.Connected when node != null && status.DirectDetail?.Stage == DirectStage.UdpSilent =>
+                T($"已直连 · UDP 探针暂无回包（TLS 摘要正常 · 协调节点 {node} 仅辅助发现）",
+                    $"Direct connected · No UDP probe replies (TLS summaries active; node {node} discovery only)"),
+            PeerPhase.Connected when status.DirectDetail?.Stage == DirectStage.UdpSilent =>
+                T("已直连 · UDP 探针暂无回包（TLS 摘要正常）", "Direct connected · No UDP probe replies (TLS summaries active)"),
             PeerPhase.Connected when node != null => T($"已直连 · 认证直连探针（协调节点 {node} 仅辅助发现）", $"Direct connected · Authenticated probe (node {node} discovery only)"),
             PeerPhase.Connected => T("已直连 · 认证直连探针与摘要交换中", "Direct connected · Authenticated summaries"),
             PeerPhase.SummaryOnly when status.Sync is { Health: PeerSyncHealth.SyncDelayed } =>
@@ -192,6 +266,9 @@ public partial class PeerDiagnosticsView
         Rolling.IsEnabled = latest != null;
         Setup.Visibility = Show(!connected);
         Pairing.Visibility = Show(connected);
+        var hasDetails = connected || _lastDirectFailureDetail != null;
+        DirectDetailsExpander.Visibility = Show(hasDetails);
+        if (hasDetails) DirectDetailsText.Text = FormatDirectDetails(status, connected);
         Devices.Visibility = Show(!connected);
         ConnectionTip.Visibility = Show(!connected);
         Connection.Text = Phase(status);
@@ -311,9 +388,12 @@ public partial class PeerDiagnosticsView
         if (link.EffectiveMode == LinkMode.SummaryOnly)
             return T("状态：仅摘要 · 直连不可达，已通过协调节点交换端到端加密摘要（不以节点延迟代替直连 RTT / 缺包）",
                 "Status: Summary only · Direct unreachable; E2EE summaries via coordinator (no direct RTT / gaps)");
+        var udpSilentSuffix = liveStatus?.DirectDetail?.Stage == DirectStage.UdpSilent
+            ? T("    ·  UDP 探针暂无回包", "    ·  No UDP probe replies")
+            : "";
         return T("状态：已直连 · ", "Status: Direct · ") + $"UDP RTT  {Latency(link.Rtt)}    " + T("发出缺包 ", "Out gaps ") + Count(link.Outgoing) +
             "    " + T("收到缺包 ", "In gaps ") + Count(link.Incoming) +
-            (link.ClockReliable ? "" : T("    ·  时钟不确定", "    ·  Clock uncertain"));
+            (link.ClockReliable ? "" : T("    ·  时钟不确定", "    ·  Clock uncertain")) + udpSilentSuffix;
     }
 
     private string Metrics(Reading? r)

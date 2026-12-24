@@ -39,6 +39,9 @@ public sealed class CoordinatedSession(
     private volatile bool _directActive;
     private Link? _directLink;
     private long _lastDirectPulse;
+    private long _directConnectedTick;
+    private DirectDiagnosticDetail? _directDetail;
+    private IPEndPoint? _lastSucceededEndpoint;
     private Reading? _summaryReading;
     private long _lastSummaryAt;
     private DateTimeOffset? _lastSummaryReceivedUtc;
@@ -105,14 +108,21 @@ public sealed class CoordinatedSession(
                     if (current.Phase == PeerPhase.Connecting && _lastSyncSuccessTick == 0 && failures == 0)
                         return current;
                     return new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost,
-                        Sync: new(PeerSyncHealth.LeaseExpired, false, failures, failureKind, lastSummaryUtc, null));
+                        Sync: new(PeerSyncHealth.LeaseExpired, false, failures, failureKind, lastSummaryUtc, null),
+                        DirectDetail: _directDetail);
                 }
 
                 if (_directActive && _directLink != null && now - _lastDirectPulse <= 3000)
                 {
                     var health = failures > 0 ? PeerSyncHealth.SyncDelayed : PeerSyncHealth.Healthy;
+                    var udpSilent = _directLink.Rtt == null && _directConnectedTick > 0 && now - _directConnectedTick >= 4000;
+                    var liveDetail = new DirectDiagnosticDetail(
+                        udpSilent ? DirectStage.UdpSilent : DirectStage.Exchanging,
+                        UdpEchoReceived: _directLink.Rtt != null,
+                        CandidateCount: _peerEndpoints.Length);
                     return new(PeerPhase.Connected, Link: _directLink, CoordinatorHost: _coordinatorHost,
-                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading),
+                        DirectDetail: liveDetail);
                 }
 
                 var summaryWindowMs = SummaryFreshnessWindow is { } customWindow
@@ -124,12 +134,14 @@ public sealed class CoordinatedSession(
                     return new(PeerPhase.SummaryOnly,
                         Link: new(lastSummaryReading, null, null, null, false, LinkMode.SummaryOnly),
                         CoordinatorHost: _coordinatorHost,
-                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading),
+                        DirectDetail: _directDetail);
                 }
 
                 var staleHealth = failures > 0 ? PeerSyncHealth.SyncDelayed : PeerSyncHealth.WaitingPeer;
                 return new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost,
-                    Sync: new(staleHealth, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+                    Sync: new(staleHealth, true, failures, failureKind, lastSummaryUtc, lastSummaryReading),
+                    DirectDetail: _directDetail);
             }
         }
     }
@@ -852,6 +864,7 @@ public sealed class CoordinatedSession(
                 listener.Start(4);
                 var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
                 SetBoundPort(actualPort, syncSignal);
+                SetDirectDetail(new(DirectStage.Listening));
 
                 while (!token.IsCancellationRequested && HasValidAuthLease)
                 {
@@ -873,6 +886,9 @@ public sealed class CoordinatedSession(
             catch (Exception ex) when (!token.IsCancellationRequested && ex is SocketException or IOException)
             {
                 SetBoundPort(0, syncSignal);
+                var kind = DirectSession.ClassifyDirectFailure(DirectStage.Listening, ex, false);
+                SetDirectDetail(new(DirectStage.Failed, kind, DirectSession.FindSocketError(ex)));
+                LogDirectFailureRateLimited(host: true, ex);
                 await Task.Delay(500, token).ConfigureAwait(false);
             }
             finally
@@ -909,9 +925,11 @@ public sealed class CoordinatedSession(
             catch (OperationCanceledException) { }
         });
 
+        var stage = DirectStage.TlsHandshaking;
         try
         {
             tcp.NoDelay = true;
+            SetDirectDetail(new(stage));
             using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(connCts.Token);
             handshakeCts.CancelAfter(TimeSpan.FromSeconds(6));
             using var tls = new SslStream(tcp.GetStream());
@@ -924,8 +942,12 @@ public sealed class CoordinatedSession(
             }, handshakeCts.Token).ConfigureAwait(false);
 
             if (!HasValidAuthLease) throw new UnauthorizedAccessException("协调节点授权租约已过期。");
+            stage = DirectStage.Authenticating;
+            SetDirectDetail(new(stage));
             await DirectSession.AuthenticateKnownAsync(tls, host: true, trust.Device.Id, trust.Token, handshakeCts.Token).ConfigureAwait(false);
 
+            stage = DirectStage.Exchanging;
+            lock (_stateGate) { _directConnectedTick = Environment.TickCount64; }
             var boundPort = ((IPEndPoint)tcp.Client.LocalEndPoint!).Port;
             await DirectSession.RunDirectExchangeAsync(tls, tcp, host: true, boundPort, latest, OnDirectLink, connCts.Token).ConfigureAwait(false);
         }
@@ -934,7 +956,11 @@ public sealed class CoordinatedSession(
         {
             // 直连失败、租约过期或对端畸形报文后安全退出当前连接，由外层继续按租约状态处理。
             if (!connCts.IsCancellationRequested)
+            {
+                var kind = DirectSession.ClassifyDirectFailure(stage, ex, false);
+                SetDirectDetail(new(DirectStage.Failed, kind, DirectSession.FindSocketError(ex)));
                 LogDirectFailureRateLimited(host: true, ex);
+            }
         }
         finally
         {
@@ -963,10 +989,16 @@ public sealed class CoordinatedSession(
             }
 
             IPEndPoint[] candidates;
+            IPEndPoint? lastOk;
             lock (_stateGate)
             {
                 candidates = _peerEndpointsExpiresAtUtc > DateTimeOffset.UtcNow ? _peerEndpoints.ToArray() : [];
+                lastOk = _lastSucceededEndpoint;
             }
+            if (candidates.Length > 1)
+                candidates = LocalAddressInspector.SortCandidates(candidates, lastOk);
+            if (candidates.Length == 0)
+                SetDirectDetail(new(DirectStage.None, CandidateCount: 0));
 
             var connectedAny = false;
             foreach (var endpoint in candidates)
@@ -992,14 +1024,18 @@ public sealed class CoordinatedSession(
                     catch (OperationCanceledException) { }
                 });
 
+                var stage = DirectStage.TcpConnecting;
                 try
                 {
+                    SetDirectDetail(new(stage, CandidateCount: candidates.Length));
                     using var tcp = new TcpClient(AddressFamily.InterNetwork);
                     using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(connCts.Token);
                     connectCts.CancelAfter(DirectConnectTimeout);
                     await tcp.ConnectAsync(endpoint.Address, endpoint.Port, connectCts.Token).ConfigureAwait(false);
                     tcp.NoDelay = true;
 
+                    stage = DirectStage.TlsHandshaking;
+                    SetDirectDetail(new(stage, CandidateCount: candidates.Length));
                     using var tls = new SslStream(tcp.GetStream(), false, (_, cert, _, _) =>
                         cert != null && string.Equals(DirectSession.Pin(cert), trust.Pin, StringComparison.OrdinalIgnoreCase));
                     await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -1010,10 +1046,18 @@ public sealed class CoordinatedSession(
                         AllowTlsResume = false
                     }, connectCts.Token).ConfigureAwait(false);
 
+                    stage = DirectStage.Authenticating;
+                    SetDirectDetail(new(stage, CandidateCount: candidates.Length));
                     await DirectSession.AuthenticateKnownAsync(tls, host: false, trust.Device.Id, trust.Token, connectCts.Token).ConfigureAwait(false);
 
                     connectedAny = true;
                     failures = 0;
+                    stage = DirectStage.Exchanging;
+                    lock (_stateGate)
+                    {
+                        _lastSucceededEndpoint = endpoint;
+                        _directConnectedTick = Environment.TickCount64;
+                    }
                     await DirectSession.RunDirectExchangeAsync(tls, tcp, host: false, endpoint.Port, latest, OnDirectLink, connCts.Token).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested &&
@@ -1021,7 +1065,11 @@ public sealed class CoordinatedSession(
                 {
                     ClearDirectLink();
                     if (!connCts.IsCancellationRequested)
+                    {
+                        var kind = DirectSession.ClassifyDirectFailure(stage, ex, false);
+                        SetDirectDetail(new(DirectStage.Failed, kind, DirectSession.FindSocketError(ex), CandidateCount: candidates.Length));
                         LogDirectFailureRateLimited(host: false, ex);
+                    }
                 }
                 finally
                 {
@@ -1059,7 +1107,13 @@ public sealed class CoordinatedSession(
         {
             _directActive = false;
             _directLink = null;
+            _directConnectedTick = 0;
         }
+    }
+
+    private void SetDirectDetail(DirectDiagnosticDetail detail)
+    {
+        lock (_stateGate) { _directDetail = detail; }
     }
 
     private void SetBoundPort(int port, SemaphoreSlim syncSignal)

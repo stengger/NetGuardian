@@ -1129,23 +1129,55 @@
                                 </Grid>
                             </TabItem>
                             <TabItem x:Name="IpInfoToolsTab">
-                                <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                                    <StackPanel Grid.Row="1">
-                                        <ScrollViewer x:Name="IpInfoStatusHost" Visibility="{Binding Text, ElementName=IpInfoStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="IpInfoStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" /></ScrollViewer>
-                                        <ProgressBar x:Name="IpInfoActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" /></StackPanel>
-                                    <Grid Grid.Row="2"><DataGrid x:Name="IpInfoGrid" HeadersVisibility="Column" RowHeaderWidth="0" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn x:Name="IpInfoNameColumn" Binding="{Binding Name}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
-                                            <DataGridTextColumn x:Name="IpInfoValueColumn" Binding="{Binding Value}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
-                                        </DataGrid.Columns>
-                                    </DataGrid><Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=IpInfoGrid, Converter={StaticResource InverseVisibility}}"><StackPanel Visibility="{Binding Visibility, ElementName=IpInfoStatusHost, Converter={StaticResource InverseVisibility}}">
- <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
- <TextBlock Grid.Row="3" x:Name="IpInfoEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
- <Button x:Name="IpInfoEmptyAction" Content="{Binding Content, ElementName=IpInfoRefreshButton}" IsEnabled="{Binding IsEnabled, ElementName=IpInfoRefreshButton}" ToolTip="{Binding ToolTip, ElementName=IpInfoRefreshButton}" Click="IpInfoRefresh_Click" HorizontalAlignment="Center" />
- </StackPanel></Border></Grid>
-
-                                </Grid>
+                                <ScrollViewer x:Name="IpInfoScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingTrailingGroupGap}" presentation:ScrollWheelChaining.IsEnabled="True">
+                                    <StackPanel>
+                                        <Border x:Name="LocalIpSectionCard" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingFieldGap}"
+                                                Visibility="{Binding HasItems, ElementName=LocalIpInfoGrid, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <StackPanel>
+                                                <DockPanel Margin="{DynamicResource SpacingBlockGap}">
+                                                    <TextBlock x:Name="LocalIpUpdatedText" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingLeadingGap}" />
+                                                    <TextBlock x:Name="LocalIpSectionTitle" Style="{DynamicResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <DataGrid x:Name="LocalIpInfoGrid" HeadersVisibility="Column" RowHeaderWidth="0" ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="{Binding Text, ElementName=LocalIpSectionTitle}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                                                    <DataGrid.Columns>
+                                                        <DataGridTextColumn x:Name="LocalIpNameColumn" Binding="{Binding Name}" Width="210" MinWidth="150" ElementStyle="{StaticResource GridTextStyle}" />
+                                                        <DataGridTextColumn x:Name="LocalIpValueColumn" Binding="{Binding Value}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
+                                                    </DataGrid.Columns>
+                                                </DataGrid>
+                                                <Expander x:Name="OtherAdaptersExpander" Margin="{DynamicResource SpacingBlockStart}" Visibility="Collapsed">
+                                                    <TextBlock x:Name="OtherAdaptersText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="4,6,4,2" />
+                                                </Expander>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border x:Name="PublicIpSectionCard" Style="{DynamicResource SectionBorderStyle}">
+                                            <StackPanel>
+                                                <DockPanel Margin="{DynamicResource SpacingBlockGap}">
+                                                    <CheckBox x:Name="IpInfoAutoQueryCheckBox" DockPanel.Dock="Right" VerticalAlignment="Center" Click="IpInfoAutoQuery_Changed" Margin="{DynamicResource SpacingLeadingGap}" />
+                                                    <TextBlock x:Name="PublicIpSectionTitle" Style="{DynamicResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <ScrollViewer x:Name="IpInfoStatusHost" Visibility="{Binding Text, ElementName=IpInfoStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                    <TextBlock x:Name="IpInfoStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
+                                                </ScrollViewer>
+                                                <ProgressBar x:Name="IpInfoActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
+                                                <Grid>
+                                                    <DataGrid x:Name="IpInfoGrid" MinHeight="160" HeadersVisibility="Column" RowHeaderWidth="0" ScrollViewer.VerticalScrollBarVisibility="Disabled" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.Name="{Binding Header, ElementName=IpInfoToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
+                                                        <DataGrid.Columns>
+                                                            <DataGridTextColumn x:Name="IpInfoNameColumn" Binding="{Binding Name}" Width="210" MinWidth="150" ElementStyle="{StaticResource GridTextStyle}" />
+                                                            <DataGridTextColumn x:Name="IpInfoValueColumn" Binding="{Binding Value}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
+                                                        </DataGrid.Columns>
+                                                    </DataGrid>
+                                                    <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=IpInfoGrid, Converter={StaticResource InverseVisibility}}">
+                                                        <StackPanel Visibility="{Binding Visibility, ElementName=IpInfoStatusHost, Converter={StaticResource InverseVisibility}}">
+                                                            <ui:SymbolIcon Symbol="Info24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                                                            <TextBlock x:Name="IpInfoEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                                                            <Button x:Name="IpInfoEmptyAction" Content="{Binding Content, ElementName=IpInfoRefreshButton}" IsEnabled="{Binding IsEnabled, ElementName=IpInfoRefreshButton}" ToolTip="{Binding ToolTip, ElementName=IpInfoRefreshButton}" Click="IpInfoRefresh_Click" HorizontalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </ScrollViewer>
                             </TabItem>
                             <TabItem x:Name="MultiTargetToolsTab" Header="多目标">
                                 <views:MultiTargetDiagnosticView x:Name="MultiTargetView" />

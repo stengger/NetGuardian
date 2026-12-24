@@ -67,7 +67,7 @@
                         </DockPanel>
                         <TextBlock x:Name="ConnectionTip" Style="{StaticResource Hint}" Margin="0,4,0,8"/>
                         <WrapPanel x:Name="Setup">
-                            <ComboBox x:Name="Addresses" IsEditable="True" Width="160" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="Addresses" IsEditable="True" MinWidth="220" MaxWidth="340" Margin="0,0,8,6"/>
                             <Button x:Name="Invite" Click="InviteClick" Margin="0,0,12,6"/>
                             <TextBox x:Name="Input" MaxLength="512" Width="180" IsUndoEnabled="False" Margin="0,0,8,6" VerticalContentAlignment="Center"/>
                             <Button x:Name="Join" Click="JoinClick" Margin="0,0,8,6"/>
@@ -80,6 +80,9 @@
                             <Button x:Name="Reject" Click="DecisionClick" Margin="0,0,8,6"/>
                             <Button x:Name="Disconnect" Click="DisconnectClick" Margin="0,0,8,6"/>
                         </WrapPanel>
+                        <Expander x:Name="DirectDetailsExpander" Margin="0,4,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="DirectDetailsText" Style="{StaticResource Hint}" Margin="4,6,0,0"/>
+                        </Expander>
                         <Expander x:Name="Devices" Margin="0,4,0,0">
                             <StackPanel Margin="4,8,0,0">
                                 <WrapPanel>

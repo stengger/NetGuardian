@@ -11,6 +11,13 @@ namespace NetGuardian.Core.PeerDiagnostics;
 
 public enum PeerPhase { Idle, Listening, Connecting, Confirm, Waiting, Connected, SummaryOnly, Retrying, Ended }
 public enum PeerSyncHealth { None, Healthy, WaitingPeer, SyncDelayed, LeaseExpired }
+public enum DirectStage { None, Listening, TcpConnecting, TlsHandshaking, Authenticating, Confirming, Exchanging, UdpSilent, Failed }
+public sealed record DirectDiagnosticDetail(
+    DirectStage Stage,
+    string? FailureKind = null,
+    SocketError? SocketError = null,
+    bool UdpEchoReceived = false,
+    int CandidateCount = 0);
 public sealed record PeerSyncInfo(
     PeerSyncHealth Health,
     bool LeaseValid,
@@ -23,28 +30,33 @@ public sealed record PeerStatus(
     string? Code = null,
     Link? Link = null,
     string? CoordinatorHost = null,
-    PeerSyncInfo? Sync = null);
+    PeerSyncInfo? Sync = null,
+    DirectDiagnosticDetail? DirectDetail = null);
 
-public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int port = 48736)
+public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int port = 48736, Action<string>? diagnosticLog = null)
 {
     private sealed record Hello(Guid Id, string Token);
     private sealed record Grant(Guid Id, string Token, string Code);
     private sealed record ChannelKeys(byte[] Keys, int Port);
     private sealed record Pulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time);
+    private readonly Action<string>? _diagnosticLog = diagnosticLog;
     private volatile PeerStatus _status = new(PeerPhase.Idle);
+    private volatile DirectDiagnosticDetail? _lastDetail;
     private volatile TaskCompletionSource<bool>? _decision;
     private DeviceStore.Trust? _trust;
     private string? _secret;
     private long _expiry;
     private long _lastPulse;
+    private long _exchangeStartedTick;
     private int _started;
+    public DirectDiagnosticDetail? LastDetail => _lastDetail;
     public PeerStatus Status
     {
         get
         {
             var current = _status;
             return current.Phase == PeerPhase.Connected && Environment.TickCount64 - Interlocked.Read(ref _lastPulse) > 3000
-                ? new(PeerPhase.Retrying) : current;
+                ? new(PeerPhase.Retrying, DirectDetail: _lastDetail) : current;
         }
     }
     public string? Invitation { get; private set; }
@@ -99,8 +111,23 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                 }
             }
             var ip = ParseAddress(address);
-            using var listener = host ? new TcpListener(IPAddress.IsLoopback(ip) ? ip : IPAddress.Any, port) : null;
-            listener?.Start(4);
+            TcpListener? listener = null;
+            if (host)
+            {
+                try
+                {
+                    listener = new TcpListener(IPAddress.IsLoopback(ip) ? ip : IPAddress.Any, port);
+                    listener.Start(4);
+                }
+                catch (SocketException ex)
+                {
+                    var kind = ex.SocketErrorCode == SocketError.AddressAlreadyInUse ? "port_in_use" : "listen_failed";
+                    _lastDetail = new(DirectStage.Failed, kind, ex.SocketErrorCode);
+                    LogDirectFailure(DirectStage.Listening, kind, ex);
+                    throw;
+                }
+            }
+            using var ownedListener = listener;
             var failures = 0;
             while (true)
             {
@@ -108,13 +135,18 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                 if (_trust != null) _trust = store.Get(_trust.Device.Id);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (_trust == null) deadline.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, _expiry - Environment.TickCount64)));
+                var stage = host ? DirectStage.Listening : DirectStage.TcpConnecting;
                 try
                 {
-                    _status = new(host ? PeerPhase.Listening : PeerPhase.Connecting);
-                    using var tcp = listener != null ? await listener.AcceptTcpClientAsync(deadline.Token) : new TcpClient(AddressFamily.InterNetwork);
+                    _lastDetail = new(stage);
+                    _status = new(host ? PeerPhase.Listening : PeerPhase.Connecting, DirectDetail: _lastDetail);
+                    using var tcp = ownedListener != null ? await ownedListener.AcceptTcpClientAsync(deadline.Token) : new TcpClient(AddressFamily.InterNetwork);
                     deadline.CancelAfter(8000);
                     if (!host) await tcp.ConnectAsync(ip, port, deadline.Token);
                     tcp.NoDelay = true;
+                    stage = DirectStage.TlsHandshaking;
+                    _lastDetail = new(stage);
+                    _status = new(PeerPhase.Connecting, DirectDetail: _lastDetail);
                     using var tls = host ? new SslStream(tcp.GetStream()) :
                         new SslStream(tcp.GetStream(), false, (_, cert, _, _) => cert != null && Pin(cert) == pin);
                     if (host)
@@ -129,17 +161,25 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                             TargetHost = "NetGuardian-Peer", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                             AllowRenegotiation = false, AllowTlsResume = false
                         }, deadline.Token);
+                    stage = DirectStage.Authenticating;
+                    _lastDetail = new(stage);
                     await Authenticate(tls, host, pin!, ip, deadline);
                     failures = 0;
+                    stage = DirectStage.Exchanging;
+                    Interlocked.Exchange(ref _exchangeStartedTick, Environment.TickCount64);
                     await Exchange(tls, tcp, host, token);
                 }
                 catch (Exception e) when (!token.IsCancellationRequested && e is IOException or SocketException
                     or AuthenticationException or OperationCanceledException or JsonException or FormatException or InvalidDataException)
                 {
+                    var failureKind = ClassifyDirectFailure(stage, e, _trust == null && Environment.TickCount64 >= _expiry);
+                    var sockErr = FindSocketError(e);
+                    _lastDetail = new(DirectStage.Failed, failureKind, sockErr);
+                    LogDirectFailure(stage, failureKind, e);
                     if (_trust == null && (_secret == null || !host || Environment.TickCount64 >= _expiry))
                         throw new AuthenticationException("配对未完成", e);
                     if (!host && failures >= 8) throw new IOException("重连次数已用尽", e);
-                    _status = new(PeerPhase.Retrying);
+                    _status = new(PeerPhase.Retrying, DirectDetail: _lastDetail);
                     await Task.Delay(host ? 300 : Math.Min(15000, 1000 << Math.Min(4, failures++)), token);
                 }
             }
@@ -182,13 +222,14 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
             grant.Id == Guid.Empty) throw new AuthenticationException();
         _ = Convert.FromHexString(grant.Token);
         _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _status = new(PeerPhase.Confirm, grant.Code);
+        _lastDetail = new(DirectStage.Confirming);
+        _status = new(PeerPhase.Confirm, grant.Code, DirectDetail: _lastDetail);
         var local = _decision.Task.WaitAsync(ct);
         var remote = Read<bool>(tls, ct);
         if (await Task.WhenAny(local, remote) == remote && !await remote) throw new AuthenticationException();
         var accepted = await local;
         _decision = null;
-        _status = new(PeerPhase.Waiting);
+        _status = new(PeerPhase.Waiting, DirectDetail: _lastDetail);
         await Write(tls, accepted, ct);
         if (!accepted)
         {
@@ -207,9 +248,58 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     private Task Exchange(SslStream tls, TcpClient tcp, bool host, CancellationToken token) =>
         RunDirectExchangeAsync(tls, tcp, host, port, latest, link =>
         {
-            Interlocked.Exchange(ref _lastPulse, Environment.TickCount64);
-            _status = new(PeerPhase.Connected, Link: link);
+            var now = Environment.TickCount64;
+            Interlocked.Exchange(ref _lastPulse, now);
+            var started = Interlocked.Read(ref _exchangeStartedTick);
+            var udpSilent = link.Rtt == null && started > 0 && now - started >= 4000;
+            _lastDetail = new(udpSilent ? DirectStage.UdpSilent : DirectStage.Exchanging, UdpEchoReceived: link.Rtt != null);
+            _status = new(PeerPhase.Connected, Link: link, DirectDetail: _lastDetail);
         }, token);
+
+    internal static string ClassifyDirectFailure(DirectStage stage, Exception ex, bool inviteExpired)
+    {
+        if (inviteExpired) return "invite_expired";
+        var sock = FindSocketError(ex);
+        if (sock == SocketError.AddressAlreadyInUse) return "port_in_use";
+        if (sock == SocketError.ConnectionRefused) return "tcp_refused";
+        if (sock == SocketError.TimedOut) return "tcp_timeout";
+        if (sock is SocketError.HostUnreachable or SocketError.NetworkUnreachable or SocketError.HostNotFound) return "tcp_unreachable";
+        if (ex is OperationCanceledException)
+            return stage switch
+            {
+                DirectStage.TcpConnecting => "tcp_timeout",
+                DirectStage.TlsHandshaking => "tls_timeout",
+                DirectStage.Confirming => "confirm_timeout",
+                _ => "timeout"
+            };
+        if (stage == DirectStage.TlsHandshaking) return "tls_failed";
+        if (stage == DirectStage.Confirming) return "confirm_rejected";
+        if (stage == DirectStage.Authenticating) return "auth_failed";
+        if (stage == DirectStage.Exchanging && sock is SocketError.AccessDenied or SocketError.AddressNotAvailable) return "udp_bind_failed";
+        return stage == DirectStage.TcpConnecting ? "tcp_failed" : "direct_failed";
+    }
+
+    internal static SocketError? FindSocketError(Exception? ex)
+    {
+        var depth = 0;
+        while (ex != null && depth++ < 8)
+        {
+            if (ex is SocketException sx) return sx.SocketErrorCode;
+            ex = ex.InnerException;
+        }
+        return null;
+    }
+
+    private void LogDirectFailure(DirectStage stage, string kind, Exception ex)
+    {
+        if (_diagnosticLog == null) return;
+        try
+        {
+            var sock = FindSocketError(ex)?.ToString() ?? "none";
+            _diagnosticLog($"[PeerDiagnostics] ng1_failed stage={stage} kind={kind} errorType={ex.GetType().Name} socketError={sock}");
+        }
+        catch { }
+    }
 
     internal static async Task AuthenticateKnownAsync(SslStream tls, bool host, Guid expectedId, string expectedToken, CancellationToken token)
     {

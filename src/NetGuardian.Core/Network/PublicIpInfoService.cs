@@ -17,27 +17,65 @@ public sealed class PublicIpInfoService
 
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly HttpClient _httpClient;
+    private readonly object _cacheGate = new();
     private PublicIpInfo? _cachedInfo;
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
+    private long _cacheGeneration;
+    private long _cachedForGeneration = -1;
 
     public PublicIpInfoService(HttpClient? httpClient = null)
     {
         _httpClient = httpClient ?? SharedHttpClient;
     }
 
-    public async Task<PublicIpInfo> GetAsync(CancellationToken cancellationToken = default, bool forceRefresh = false)
+    /// <summary>网络环境变化时递增代次并清空缓存，防止换网后展示上一个出口的公网信息。</summary>
+    public void InvalidateCache()
+    {
+        lock (_cacheGate)
+        {
+            _cacheGeneration++;
+            _cachedInfo = null;
+            _cachedAt = DateTimeOffset.MinValue;
+            _cachedForGeneration = -1;
+        }
+    }
+
+    /// <summary>读取当前仍在 10 分钟有效期内且未因换网失效的缓存公网信息。</summary>
+    public PublicIpInfo? PeekCached()
+    {
+        lock (_cacheGate)
+        {
+            if (_cachedInfo is not null
+                && _cachedForGeneration == _cacheGeneration
+                && DateTimeOffset.Now - _cachedAt < CacheDuration)
+            {
+                return _cachedInfo;
+            }
+            return null;
+        }
+    }
+
+    public async Task<PublicIpInfo> GetAsync(CancellationToken cancellationToken = default, bool forceRefresh = false) =>
+        (await GetWithCacheInfoAsync(cancellationToken, forceRefresh)).Info;
+
+    public async Task<(PublicIpInfo Info, bool FromCache)> GetWithCacheInfoAsync(
+        CancellationToken cancellationToken = default,
+        bool forceRefresh = false)
     {
         await _cacheLock.WaitAsync(cancellationToken);
         try
         {
-            if (!forceRefresh && _cachedInfo is not null && DateTimeOffset.Now - _cachedAt < CacheDuration)
+            if (!forceRefresh && PeekCached() is { } cached)
             {
-                return _cachedInfo;
+                return (cached, true);
             }
+
+            long requestGeneration;
+            lock (_cacheGate) { requestGeneration = _cacheGeneration; }
 
             try
             {
-                return Cache(await QueryIpWhoAsync(cancellationToken));
+                return (Cache(await QueryIpWhoAsync(cancellationToken), requestGeneration), false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -47,7 +85,7 @@ public sealed class PublicIpInfoService
             {
                 try
                 {
-                    return Cache(await QueryIpifyAsync(cancellationToken));
+                    return (Cache(await QueryIpifyAsync(cancellationToken), requestGeneration), false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -65,10 +103,17 @@ public sealed class PublicIpInfoService
         }
     }
 
-    private PublicIpInfo Cache(PublicIpInfo info)
+    private PublicIpInfo Cache(PublicIpInfo info, long requestGeneration)
     {
-        _cachedInfo = info;
-        _cachedAt = DateTimeOffset.Now;
+        lock (_cacheGate)
+        {
+            if (requestGeneration == _cacheGeneration)
+            {
+                _cachedInfo = info;
+                _cachedAt = DateTimeOffset.Now;
+                _cachedForGeneration = requestGeneration;
+            }
+        }
         return info;
     }
 

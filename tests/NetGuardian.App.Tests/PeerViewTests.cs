@@ -759,4 +759,56 @@ public sealed class PeerViewTests
             directory.Delete(true);
         }
     }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 直连NG1连接拒绝显示细分阶段提示并展开连接详情与记录脱敏日志(ApplicationTheme theme)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-ng1-err-");
+        using var reserve = new TcpListener(IPAddress.Loopback, 0);
+        reserve.Start();
+        var unusedPort = ((IPEndPoint)reserve.LocalEndpoint).Port;
+        reserve.Stop();
+
+        var log = new MemoryLogSink();
+        var secret = new string('C', 64);
+        var pin = new string('D', 64);
+        var invite = $"NG1/127.0.0.1/{pin}/{secret}";
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.DirectPort = unusedPort;
+                view.LocalAddresses = () => ["192.0.2.8"];
+                view.Initialize(directory.FullName, null, log);
+                DesktopFixture.ShowPage(window, "PeerToolsTab");
+                DesktopFixture.Layout(window, 1180, 760);
+                using var frames = new UiTransitionWait.FrameRequests(window);
+                try
+                {
+                    view.Input.Text = invite;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Notice.Text.Contains("拒绝 TCP 48736") && view.DirectDetailsExpander.IsVisible, 6000), view.Notice.Text);
+                    view.DirectDetailsExpander.IsExpanded = true;
+                    UiTransitionWait.Settle(window);
+                    Assert.Contains("tcp_refused", view.DirectDetailsText.Text);
+                    DesktopFixture.Save(window, $"peer-direct-details-{theme}.png");
+                }
+                finally { view.Shutdown(); }
+            }, theme);
+
+            Assert.Contains(log.Lines, l => l.Contains("ng1_failed") && l.Contains("kind=tcp_refused"));
+            Assert.All(log.Lines, l =>
+            {
+                Assert.DoesNotContain("127.0.0.1", l);
+                Assert.DoesNotContain("NG1/", l);
+                Assert.DoesNotContain(secret, l);
+                Assert.DoesNotContain(pin, l);
+            });
+        }
+        finally { directory.Delete(true); }
+    }
 }

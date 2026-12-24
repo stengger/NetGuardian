@@ -218,12 +218,16 @@ public partial class MainWindow
 
     private void RefreshProxyAndVpnIfDue()
     {
+        var active = ResolveActiveWorkspacePage();
         if (!_resourcesCleaned
             && Volatile.Read(ref _proxyBannerRunning) == 0
-            && (AdapterConfigTab.IsVisible || IpInfoToolsTab.IsVisible)
+            && active is WorkspacePageKind.AdapterConfig or WorkspacePageKind.IpInfo
             && DateTimeOffset.UtcNow >= _nextProxyBannerRefresh)
         {
-            RefreshProxyAndVpnBanners();
+            if (active == WorkspacePageKind.IpInfo)
+                _ = RefreshLocalNetworkSnapshotAsync(force: false);
+            else
+                RefreshProxyAndVpnBanners();
         }
     }
 
