@@ -55,7 +55,11 @@ public sealed class CoordinatedSession(
     /// <summary>直连重试基础间隔。</summary>
     public TimeSpan DirectRetryInterval { get; init; } = TimeSpan.FromSeconds(4);
     public TimeSpan DirectConnectTimeout { get; init; } = TimeSpan.FromMilliseconds(2200);
-    public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    public TimeSpan RequestTimeout { get; init; } = CoordinatorHttpClient.DefaultRequestTimeout;
+    /// <summary>配对阶段遇到瞬时超时或网络波动时的最大重试次数（不含首次请求；证书错误与业务拒绝绝不重试）。</summary>
+    public int PairingTransientRetries { get; init; } = 2;
+    /// <summary>配对阶段瞬时重试的基础退避间隔。</summary>
+    public TimeSpan PairingRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
     /// <summary>默认禁止回环直连候选；仅在受控回环测试中显式启用。</summary>
     public bool AllowLoopbackDirectEndpoints { get; init; }
     /// <summary>默认仅允许诊断端口（48736）；仅在受控测试中允许临时动态端口。</summary>
@@ -119,8 +123,8 @@ public sealed class CoordinatedSession(
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
-            using var client = new CoordinatorHttpClient(binding.ServerUrl, binding.ServerCertPin, TimeSpan.FromSeconds(3));
+            timeout.CancelAfter(TimeSpan.FromSeconds(4.5));
+            using var client = new CoordinatorHttpClient(binding.ServerUrl, binding.ServerCertPin, TimeSpan.FromSeconds(4));
             await client.RevokePairAsync(binding.PairId, binding.CoordinatorToken, timeout.Token).ConfigureAwait(false);
             return true;
         }
@@ -170,20 +174,16 @@ public sealed class CoordinatedSession(
         using var client = new CoordinatorHttpClient(invitation.ServerUrl, invitation.ServerCertPin, RequestTimeout);
 
         _status = new(PeerPhase.Connecting, CoordinatorHost: invitation.ServerHost);
-        JoinPairingResponse joined;
-        try
-        {
-            joined = await client.JoinPairingAsync(new JoinPairingRequest(
+        var joined = await RunPairingRequestAsync(
+            ct => client.JoinPairingAsync(new JoinPairingRequest(
                 invitation.InviteId,
                 invitation.InviteSecret,
                 myCertPin,
                 myPub,
-                []), token).ConfigureAwait(false);
-        }
-        catch (CoordinatorApiException ex)
-        {
-            throw new AuthenticationException($"协调节点拒绝邀请（{ex.ErrorCode}）。", ex);
-        }
+                []), ct),
+            token,
+            Math.Max(0, PairingTransientRetries),
+            "协调节点拒绝邀请").ConfigureAwait(false);
 
         if (joined.SlotIndex is not (0 or 1) || joined.PairId == Guid.Empty || joined.DeviceId == Guid.Empty ||
             string.IsNullOrWhiteSpace(joined.SlotToken))
@@ -191,116 +191,153 @@ public sealed class CoordinatedSession(
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         var remaining = joined.ExpiresAtUtc - DateTimeOffset.UtcNow;
-        if (remaining <= TimeSpan.Zero) throw new AuthenticationException("配对邀请已过期。");
+        if (remaining <= TimeSpan.Zero)
+            throw CreateInviteExpiredException();
         deadline.CancelAfter(remaining > TimeSpan.FromMinutes(15) ? TimeSpan.FromMinutes(15) : remaining);
         var ct = deadline.Token;
 
-        // 等待对端加入同一邀请（默认每秒轮询，避免等待阶段触发限流）。
-        PairingStatusResponse peerReady;
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            peerReady = await PollStatusSafeAsync(client, invitation.InviteId, joined.SlotToken, ct).ConfigureAwait(false);
-            if (peerReady.State == "ready_to_confirm") break;
-            if (peerReady.State is "rejected" or "expired")
-                throw new AuthenticationException($"配对已终止（{peerReady.State}）。");
-            _status = new(PeerPhase.Waiting, CoordinatorHost: invitation.ServerHost);
-            await Task.Delay(PairingPollInterval, ct).ConfigureAwait(false);
-        }
-
-        if (string.IsNullOrWhiteSpace(peerReady.PeerCertPin) ||
-            string.IsNullOrWhiteSpace(peerReady.PeerEcdhPublicKeyBase64) ||
-            peerReady.PeerDeviceId is not { } peerDeviceId || peerDeviceId == Guid.Empty)
-            throw new AuthenticationException("对端配对信息不完整。");
-
-        var derived = PeerKeyAgreement.Derive(ecdh, myCertPin, peerReady.PeerCertPin, peerReady.PeerEcdhPublicKeyBase64, invitation.InviteId);
-        _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _status = new(PeerPhase.Confirm, derived.SasCode, CoordinatorHost: invitation.ServerHost);
-
-        using var watchPeerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var peerWatch = WatchRemoteAbortAsync(client, invitation.InviteId, joined.SlotToken, watchPeerCts.Token);
-        var localDecision = _decision.Task.WaitAsync(ct);
-        var first = await Task.WhenAny(localDecision, peerWatch).ConfigureAwait(false);
-        if (first == peerWatch)
-        {
-            _decision = null;
-            await peerWatch.ConfigureAwait(false);
-            throw new AuthenticationException("对端已拒绝或邀请已过期。");
-        }
-
-        watchPeerCts.Cancel();
-        try { await peerWatch.ConfigureAwait(false); } catch (OperationCanceledException) { }
-
-        var accepted = await localDecision.ConfigureAwait(false);
-        _decision = null;
-        _status = new(PeerPhase.Waiting, CoordinatorHost: invitation.ServerHost);
-
-        ConfirmPairingResponse confirmResponse;
         try
         {
-            confirmResponse = await client.ConfirmPairingAsync(invitation.InviteId, joined.SlotToken,
-                new ConfirmPairingRequest(accepted, accepted ? derived.SasCommitmentHex : null), ct).ConfigureAwait(false);
-        }
-        catch (CoordinatorApiException ex)
-        {
-            throw new AuthenticationException($"配对确认未通过（{ex.ErrorCode}）。", ex);
-        }
-
-        if (!accepted || confirmResponse.State is "rejected" or "expired")
-            throw new AuthenticationException("双方未完成确认，未保存设备信任。");
-
-        var coordinatorToken = confirmResponse.CoordinatorToken;
-        while (string.IsNullOrWhiteSpace(coordinatorToken))
-        {
-            ct.ThrowIfCancellationRequested();
-            await Task.Delay(PairingPollInterval, ct).ConfigureAwait(false);
-            var status = await PollStatusSafeAsync(client, invitation.InviteId, joined.SlotToken, ct).ConfigureAwait(false);
-            if (status.State == "confirmed" && !string.IsNullOrWhiteSpace(status.CoordinatorToken))
+            // 等待对端加入同一邀请（默认每秒轮询，避免等待阶段触发限流）。
+            PairingStatusResponse peerReady;
+            while (true)
             {
-                coordinatorToken = status.CoordinatorToken;
-                break;
+                ct.ThrowIfCancellationRequested();
+                peerReady = await PollStatusSafeAsync(client, invitation.InviteId, joined.SlotToken, ct).ConfigureAwait(false);
+                if (peerReady.State == "ready_to_confirm") break;
+                if (peerReady.State == "expired") throw CreateInviteExpiredException();
+                if (peerReady.State == "rejected") throw CreatePairingRejectedException("对端已取消配对。");
+                _status = new(PeerPhase.Waiting, CoordinatorHost: invitation.ServerHost);
+                await Task.Delay(PairingPollInterval, ct).ConfigureAwait(false);
             }
-            if (status.State is "rejected" or "expired")
-                throw new AuthenticationException($"对端未确认（{status.State}）。");
-        }
 
-        var isHost = joined.SlotIndex == 0;
-        var binding = new DeviceStore.CoordinatorBinding(
-            invitation.ServerUrl,
-            invitation.ServerCertPin,
-            joined.PairId,
-            joined.DeviceId,
-            peerDeviceId,
-            coordinatorToken,
-            derived.E2eeKeyHex);
-        var device = new Device(joined.PairId, joined.PairId.ToString("N")[..8], "", isHost, invitation.ServerHost);
-        var trust = new DeviceStore.Trust(device, CoordinatorInvitation.NormalizeHex(peerReady.PeerCertPin, 64, "peerCertPin"),
-            derived.DirectTokenHex, binding);
-        token.ThrowIfCancellationRequested();
-        store.Add(trust);
-        return trust;
+            if (string.IsNullOrWhiteSpace(peerReady.PeerCertPin) ||
+                string.IsNullOrWhiteSpace(peerReady.PeerEcdhPublicKeyBase64) ||
+                peerReady.PeerDeviceId is not { } peerDeviceId || peerDeviceId == Guid.Empty)
+                throw new AuthenticationException("对端配对信息不完整。");
+
+            var derived = PeerKeyAgreement.Derive(ecdh, myCertPin, peerReady.PeerCertPin, peerReady.PeerEcdhPublicKeyBase64, invitation.InviteId);
+            _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _status = new(PeerPhase.Confirm, derived.SasCode, CoordinatorHost: invitation.ServerHost);
+
+            using var watchPeerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var peerWatch = WatchRemoteAbortAsync(client, invitation.InviteId, joined.SlotToken, watchPeerCts.Token);
+            var localDecision = _decision.Task.WaitAsync(ct);
+            var first = await Task.WhenAny(localDecision, peerWatch).ConfigureAwait(false);
+            if (first == peerWatch)
+            {
+                _decision = null;
+                await peerWatch.ConfigureAwait(false);
+                throw CreatePairingRejectedException("对端已拒绝或邀请已过期。");
+            }
+
+            watchPeerCts.Cancel();
+            try { await peerWatch.ConfigureAwait(false); } catch (OperationCanceledException) { }
+
+            var accepted = await localDecision.ConfigureAwait(false);
+            _decision = null;
+            _status = new(PeerPhase.Waiting, CoordinatorHost: invitation.ServerHost);
+
+            var confirmResponse = await RunPairingRequestAsync(
+                reqCt => client.ConfirmPairingAsync(invitation.InviteId, joined.SlotToken,
+                    new ConfirmPairingRequest(accepted, accepted ? derived.SasCommitmentHex : null), reqCt),
+                ct,
+                accepted ? Math.Max(0, PairingTransientRetries) : Math.Min(1, Math.Max(0, PairingTransientRetries)),
+                "配对确认未通过").ConfigureAwait(false);
+
+            if (confirmResponse.State == "expired")
+                throw CreateInviteExpiredException();
+            if (!accepted || confirmResponse.State == "rejected")
+                throw CreatePairingRejectedException("双方未完成确认，未保存设备信任。");
+
+            var coordinatorToken = confirmResponse.CoordinatorToken;
+            while (string.IsNullOrWhiteSpace(coordinatorToken))
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(PairingPollInterval, ct).ConfigureAwait(false);
+                var status = await PollStatusSafeAsync(client, invitation.InviteId, joined.SlotToken, ct).ConfigureAwait(false);
+                if (status.State == "confirmed")
+                {
+                    if (!string.IsNullOrWhiteSpace(status.CoordinatorToken))
+                    {
+                        coordinatorToken = status.CoordinatorToken;
+                        break;
+                    }
+                    throw new AuthenticationException("配对确认凭证在传输中丢失，请重新生成邀请并配对。",
+                        new CoordinatorApiException(HttpStatusCode.Gone, "token_lost", "配对确认凭证在传输中丢失。"));
+                }
+                if (status.State == "expired") throw CreateInviteExpiredException();
+                if (status.State == "rejected") throw CreatePairingRejectedException("对端未确认。");
+            }
+
+            var isHost = joined.SlotIndex == 0;
+            var binding = new DeviceStore.CoordinatorBinding(
+                invitation.ServerUrl,
+                invitation.ServerCertPin,
+                joined.PairId,
+                joined.DeviceId,
+                peerDeviceId,
+                coordinatorToken,
+                derived.E2eeKeyHex);
+            var device = new Device(joined.PairId, joined.PairId.ToString("N")[..8], "", isHost, invitation.ServerHost);
+            var trust = new DeviceStore.Trust(device, CoordinatorInvitation.NormalizeHex(peerReady.PeerCertPin, 64, "peerCertPin"),
+                derived.DirectTokenHex, binding);
+            token.ThrowIfCancellationRequested();
+            store.Add(trust);
+            return trust;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw CreateInviteExpiredException();
+        }
     }
 
-    private async Task<PairingStatusResponse> PollStatusSafeAsync(
-        CoordinatorHttpClient client, Guid inviteId, string slotToken, CancellationToken token)
+    private Task<PairingStatusResponse> PollStatusSafeAsync(
+        CoordinatorHttpClient client, Guid inviteId, string slotToken, CancellationToken token) =>
+        RunPairingRequestAsync(
+            ct => client.GetPairingStatusAsync(inviteId, slotToken, ct),
+            token,
+            Math.Max(3, Math.Max(0, PairingTransientRetries)),
+            "协调节点配对状态异常");
+
+    private async Task<T> RunPairingRequestAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken token,
+        int maxTransientRetries,
+        string apiFailurePrefix)
     {
-        var retries = 0;
+        var rateLimitRetries = 0;
+        var transportRetries = 0;
         while (true)
         {
             try
             {
-                return await client.GetPairingStatusAsync(inviteId, slotToken, token).ConfigureAwait(false);
+                return await action(token).ConfigureAwait(false);
             }
-            catch (CoordinatorApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests && retries++ < 4)
+            catch (CoordinatorApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests && rateLimitRetries++ < 4)
             {
                 await Task.Delay(TimeSpan.FromSeconds(ex.RetryAfterSeconds ?? 2), token).ConfigureAwait(false);
             }
             catch (CoordinatorApiException ex)
             {
-                throw new AuthenticationException($"协调节点配对状态异常（{ex.ErrorCode}）。", ex);
+                throw new AuthenticationException($"{apiFailurePrefix}（{ex.ErrorCode}）。", ex);
+            }
+            catch (Exception ex) when (transportRetries < maxTransientRetries &&
+                CoordinatorFailureClassifier.IsTransientPairingTransportError(ex, token))
+            {
+                transportRetries++;
+                var baseMs = Math.Max(10, PairingRetryDelay.TotalMilliseconds);
+                var delayMs = Math.Min(3000, baseMs * transportRetries);
+                await Task.Delay(TimeSpan.FromMilliseconds(delayMs), token).ConfigureAwait(false);
             }
         }
     }
+
+    private static AuthenticationException CreateInviteExpiredException() =>
+        new("配对邀请已过期。", new CoordinatorApiException(HttpStatusCode.Gone, "invite_expired", "配对邀请已过期。"));
+
+    private static AuthenticationException CreatePairingRejectedException(string message) =>
+        new(message, new CoordinatorApiException(HttpStatusCode.Conflict, "pairing_rejected", message));
 
     private async Task WatchRemoteAbortAsync(CoordinatorHttpClient client, Guid inviteId, string slotToken, CancellationToken token)
     {
@@ -308,8 +345,10 @@ public sealed class CoordinatedSession(
         {
             await Task.Delay(PairingPollInterval, token).ConfigureAwait(false);
             var status = await PollStatusSafeAsync(client, inviteId, slotToken, token).ConfigureAwait(false);
-            if (status.State is "rejected" or "expired")
-                throw new AuthenticationException($"对端已取消或邀请过期（{status.State}）。");
+            if (status.State == "expired")
+                throw CreateInviteExpiredException();
+            if (status.State == "rejected")
+                throw CreatePairingRejectedException("对端已拒绝或取消配对。");
         }
     }
 

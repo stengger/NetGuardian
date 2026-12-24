@@ -11,6 +11,7 @@ using NetGuardian.App.Presentation;
 using NetGuardian.App.Views;
 using NetGuardian.Coordinator;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Logging;
 using NetGuardian.Core.PeerDiagnostics;
 using Wpf.Ui.Appearance;
 using Xunit;
@@ -436,5 +437,130 @@ public sealed class PeerViewTests
             }, ApplicationTheme.Dark);
         }
         finally { directory.Delete(true); }
+    }
+
+    private sealed class MemoryLogSink : ILogSink
+    {
+        public List<string> Lines { get; } = [];
+        public void Write(string message) { lock (Lines) Lines.Add(message); }
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, false, 960)]
+    [InlineData(ApplicationTheme.Dark, true, 960)]
+    public async Task 协调节点超时证书错误与邀请过期在界面显示细分提示并记录脱敏日志(ApplicationTheme theme, bool english, int width)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-err-ui-");
+        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
+        {
+            ListenUrl = "https://127.0.0.1:0",
+            PublicUrl = "https://127.0.0.1:0",
+            PinServerCertificate = true,
+            DataDirectory = Path.Combine(directory.FullName, "srv"),
+            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+            InMemoryCertificate = cert
+        });
+        await server.StartAsync();
+        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
+            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+
+        using var blackhole = new TcpListener(IPAddress.Loopback, 0);
+        blackhole.Start();
+        var blackholePort = ((IPEndPoint)blackhole.LocalEndpoint).Port;
+        using var blackholeCts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var blackholeTask = Task.Run(async () =>
+        {
+            var held = new List<TcpClient>();
+            try
+            {
+                while (!blackholeCts.IsCancellationRequested)
+                    held.Add(await blackhole.AcceptTcpClientAsync(blackholeCts.Token));
+            }
+            catch { }
+            finally { foreach (var c in held) c.Dispose(); }
+        });
+
+        try
+        {
+            var secret = new string('A', 64);
+            var timeoutInvite = new CoordinatorInvitation($"https://127.0.0.1:{blackholePort}", certPin, Guid.NewGuid(), secret).Format();
+            var badPinInvite = new CoordinatorInvitation(serverUrl, new string('0', 64), Guid.NewGuid(), secret).Format();
+            var expiredInvite = new CoordinatorInvitation(serverUrl, certPin, Guid.NewGuid(), secret).Format();
+            var log = new MemoryLogSink();
+
+            DesktopFixture.Run(window =>
+            {
+                var labels = new Localizer();
+                labels.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["192.0.2.8"];
+                view.CoordinatedRequestTimeout = TimeSpan.FromMilliseconds(260);
+                view.CoordinatedPairingRetries = 1;
+                view.CoordinatedPairingRetryDelay = TimeSpan.FromMilliseconds(30);
+                view.SampleSource = async (publish, token) =>
+                {
+                    while (true)
+                    {
+                        await publish(new(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 1, 12, 18, null, 2048, 1024, 24, 2, AppState.Responsive));
+                        await Task.Delay(400, token);
+                    }
+                };
+                view.Initialize(Path.Combine(directory.FullName, "local"), null, log);
+                view.SetLanguage(english);
+                PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
+                window.MinWidth = width;
+                window.MinHeight = 560;
+                DesktopFixture.Layout(window, width, 680);
+                try
+                {
+                    // 1. 超时细化提示与截图验收
+                    view.Input.Text = timeoutInvite;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Notice.Text.Contains(english ? "timed out" : "超时") && view.Setup.IsVisible, 6000), view.Notice.Text);
+                    UiTransitionWait.Settle(window);
+                    Assert.True(view.Scroll.ExtentWidth <= view.Scroll.ViewportWidth + 1);
+                    DesktopFixture.Save(window, $"peer-coord-timeout-{theme}-{english}.png");
+
+                    // 2. TLS 证书指纹校验失败提示
+                    view.Input.Text = badPinInvite;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Notice.Text.Contains(english ? "TLS verification failed" : "TLS 校验失败") && view.Setup.IsVisible, 5000), view.Notice.Text);
+
+                    // 3. 邀请过期/不存在提示
+                    view.Input.Text = expiredInvite;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Notice.Text.Contains(english ? "expired or not found" : "已过期或不存在") && view.Setup.IsVisible, 5000), view.Notice.Text);
+                }
+                finally { view.Shutdown(); }
+            }, theme);
+
+            Assert.Contains(log.Lines, l => l.Contains("kind=Timeout"));
+            Assert.Contains(log.Lines, l => l.Contains("kind=TlsFailure"));
+            Assert.Contains(log.Lines, l => l.Contains("kind=InviteExpired"));
+            Assert.All(log.Lines, l =>
+            {
+                Assert.DoesNotContain("127.0.0.1", l);
+                Assert.DoesNotContain("NG2/", l);
+                Assert.DoesNotContain(secret, l);
+                Assert.DoesNotContain(certPin, l);
+            });
+        }
+        finally
+        {
+            blackholeCts.Cancel();
+            blackhole.Stop();
+            await blackholeTask;
+            await server.StopAsync();
+            await server.DisposeAsync();
+            directory.Delete(true);
+        }
     }
 }

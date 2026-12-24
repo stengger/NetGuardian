@@ -66,6 +66,55 @@ public partial class PeerDiagnosticsView
         Render();
     }
 
+    private string FormatCoordinatorFailure(CoordinatorFailureInfo info) => info.Kind switch
+    {
+        CoordinatorFailureKind.InvalidInvitation => T(
+            "协调节点邀请格式无效（必须为 HTTPS 的 NG2 邀请）。",
+            "Invalid coordinator invitation (must be an HTTPS NG2 invitation)."),
+        CoordinatorFailureKind.Timeout => T(
+            "连接协调节点超时（可能受跨境丢包、防火墙或代理延迟影响）。请稍后重试，或检查系统代理与节点线路；本机仍独立采样。",
+            "Coordinator request timed out (possible packet loss, firewall or proxy delay). Retry later or check system proxy; local sampling continues."),
+        CoordinatorFailureKind.TlsFailure => T(
+            "协调节点 TLS 校验失败（证书指纹不匹配，或代理/安全软件拦截了 HTTPS）。请核对最新邀请与代理设置；本机仍独立采样。",
+            "Coordinator TLS verification failed (certificate pin mismatch or HTTPS interception). Check the latest invite and proxy; local sampling continues."),
+        CoordinatorFailureKind.ProxyError => T(
+            "经系统代理连接协调节点失败。请检查系统代理是否正常运行及是否允许访问节点端口；本机仍独立采样。",
+            "Failed to reach coordinator via system proxy. Check system proxy status and port access; local sampling continues."),
+        CoordinatorFailureKind.NetworkUnreachable => T(
+            "无法连接到协调节点，请检查节点 HTTPS 端口可达性、防火墙或系统代理。本机仍独立采样。",
+            "Could not reach the coordinator. Check HTTPS port reachability, firewall or system proxy. Local sampling continues."),
+        CoordinatorFailureKind.InviteExpired => T(
+            "配对邀请已过期或不存在，请让管理员重新生成 NG2 邀请并在有效期内两端加入。本机仍独立采样。",
+            "Pairing invitation expired or not found. Ask the admin for a new NG2 invite and join on both devices before expiry. Local sampling continues."),
+        CoordinatorFailureKind.ClockSkew => T(
+            "本机系统时间与协调节点偏差过大，请校准系统时间后重试。本机仍独立采样。",
+            "System clock skew exceeds coordinator tolerance. Sync system time and retry. Local sampling continues."),
+        CoordinatorFailureKind.DuplicateDevice => T(
+            "本机已加入该邀请，请在另一台电脑粘贴同一邀请，或重新生成邀请。本机仍独立采样。",
+            "This device already joined this invite. Paste the same invite on the other device or create a new one. Local sampling continues."),
+        CoordinatorFailureKind.InviteConsumed => T(
+            "该邀请已被其他设备使用，请让管理员重新生成新的 NG2 邀请。本机仍独立采样。",
+            "This invitation was already used. Ask the admin for a new NG2 invite. Local sampling continues."),
+        CoordinatorFailureKind.PairingRejected => T(
+            "双方未完成 6 位数字确认或已拒绝配对，未保存设备信任。本机仍独立采样。",
+            "Six-digit confirmation was rejected or incomplete; device trust was not saved. Local sampling continues."),
+        CoordinatorFailureKind.TrustRevoked => T(
+            "设备信任已被撤销或协调节点拒绝访问。",
+            "Device trust was revoked or rejected by the coordinator."),
+        CoordinatorFailureKind.LocalStorageError => T(
+            "读写本机设备信任文件失败，请检查当前用户目录读写权限与安全软件拦截。本机仍独立采样。",
+            "Failed to read or write the local device trust file. Check user permissions and security software. Local sampling continues."),
+        CoordinatorFailureKind.PairingFailed when !string.IsNullOrWhiteSpace(info.ApiErrorCode) => T(
+            $"协调节点配对未完成（{CoordinatorRedaction.Sanitize(info.ApiErrorCode)}），请核对邀请、双方确认与节点状态。本机仍独立采样。",
+            $"Coordinator pairing failed ({CoordinatorRedaction.Sanitize(info.ApiErrorCode)}). Check invite, confirmation and node status. Local sampling continues."),
+        CoordinatorFailureKind.PairingFailed => T(
+            "协调节点配对未完成，请核对邀请有效期、双方确认与节点证书。本机仍独立采样。",
+            "Coordinator pairing failed. Check invite expiry, mutual confirmation and node TLS. Local sampling continues."),
+        _ => T(
+            "协调节点连接中断。请检查节点 HTTPS 可达性与信任状态。本机仍独立采样。",
+            "Coordinator connection ended. Check HTTPS reachability and trust status. Local sampling continues.")
+    };
+
     private string EventLabel(Marker kind) => kind switch
     {
         Marker.Stutter => T("卡顿", "Stutter"),

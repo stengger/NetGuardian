@@ -31,6 +31,9 @@ public sealed class CoordinatorHttpClient : IDisposable
     public string ServerUrl { get; }
     public string ServerHost { get; }
 
+    public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan MaxConnectTimeout = TimeSpan.FromSeconds(6);
+
     public CoordinatorHttpClient(
         string serverUrl,
         string? serverCertPin = null,
@@ -40,13 +43,14 @@ public sealed class CoordinatorHttpClient : IDisposable
         ServerUrl = CoordinatorInvitation.NormalizeServerUrl(serverUrl);
         ServerHost = new Uri(ServerUrl, UriKind.Absolute).Authority;
         var pin = CoordinatorInvitation.NormalizeOptionalPin(serverCertPin);
-        _requestTimeout = timeout ?? TimeSpan.FromSeconds(5);
+        _requestTimeout = timeout ?? DefaultRequestTimeout;
+        var connectTimeout = _requestTimeout < MaxConnectTimeout ? _requestTimeout : MaxConnectTimeout;
 
         _handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = _requestTimeout,
+            ConnectTimeout = connectTimeout,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             SslOptions = new SslClientAuthenticationOptions
             {
@@ -167,23 +171,36 @@ public sealed class CoordinatorHttpClient : IDisposable
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         }
 
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        var body = await ReadBoundedAsync(response.Content, CoordinatorProtocol.MaxResponseBodyBytes, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        try
         {
-            var errorCode = TryReadErrorCode(body) ?? response.StatusCode.ToString();
-            int? retryAfter = null;
-            if (response.Headers.RetryAfter?.Delta is { } delta)
-                retryAfter = (int)Math.Clamp(Math.Ceiling(delta.TotalSeconds), 1, 60);
-            else if (response.Headers.TryGetValues("Retry-After", out var vals) &&
-                     int.TryParse(vals.FirstOrDefault(), out var secs))
-                retryAfter = Math.Clamp(secs, 1, 60);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var body = await ReadBoundedAsync(response.Content, CoordinatorProtocol.MaxResponseBodyBytes, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorCode = TryReadErrorCode(body) ?? response.StatusCode.ToString();
+                int? retryAfter = null;
+                if (response.Headers.RetryAfter?.Delta is { } delta)
+                    retryAfter = (int)Math.Clamp(Math.Ceiling(delta.TotalSeconds), 1, 60);
+                else if (response.Headers.TryGetValues("Retry-After", out var vals) &&
+                         int.TryParse(vals.FirstOrDefault(), out var secs))
+                    retryAfter = Math.Clamp(secs, 1, 60);
 
-            throw new CoordinatorApiException(response.StatusCode, errorCode,
-                $"协调节点拒绝请求（{(int)response.StatusCode}: {errorCode}）。", retryAfter);
+                throw new CoordinatorApiException(response.StatusCode, errorCode,
+                    $"协调节点拒绝请求（{(int)response.StatusCode}: {errorCode}）。", retryAfter);
+            }
+            return JsonSerializer.Deserialize<T>(body, CoordinatorProtocol.StrictJson)
+                ?? throw new InvalidDataException("协调节点返回空响应。");
         }
-        return JsonSerializer.Deserialize<T>(body, CoordinatorProtocol.StrictJson)
-            ?? throw new InvalidDataException("协调节点返回空响应。");
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TaskCanceledException(
+                $"协调节点请求超时（>{_requestTimeout.TotalSeconds:0.#} 秒）。",
+                new TimeoutException($"Coordinator request timed out after {_requestTimeout.TotalSeconds:0.#}s.", ex));
+        }
+        catch (IOException ex) when (!token.IsCancellationRequested)
+        {
+            throw new HttpRequestException("与协调节点通信中断。", ex);
+        }
     }
 
     private static string? TryReadErrorCode(byte[] body)

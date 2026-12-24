@@ -828,4 +828,191 @@ public sealed class PeerCoordinatorTests : IDisposable
         Assert.Equal(0, await CoordinatorCli.RunAsync(["invite", "--server", host.Url, "--pin", host.CertPin, "--admin-token-file", tokenFile, "--ttl-seconds", "180"]));
         Assert.Equal(0, await CoordinatorCli.RunAsync(["list-pairs", "--server", host.Url, "--pin", host.CertPin, "--admin-token-file", tokenFile]));
     }
+
+    [Fact]
+    public void 协调节点故障分类与脱敏日志覆盖超时代理TLS过期时钟与禁止泄密()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(10), CoordinatorHttpClient.DefaultRequestTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(6), CoordinatorHttpClient.MaxConnectTimeout);
+
+        var timeout = CoordinatorFailureClassifier.Classify(new TaskCanceledException("timeout", new TimeoutException("elapsed")));
+        Assert.Equal(CoordinatorFailureKind.Timeout, timeout.Kind);
+        Assert.True(timeout.IsTransientTransport);
+
+        var tlsByEnum = CoordinatorFailureClassifier.Classify(new HttpRequestException(HttpRequestError.SecureConnectionError, "tls", new AuthenticationException("pin")));
+        Assert.Equal(CoordinatorFailureKind.TlsFailure, tlsByEnum.Kind);
+        Assert.False(tlsByEnum.IsTransientTransport);
+
+        var proxy = CoordinatorFailureClassifier.Classify(new HttpRequestException(HttpRequestError.ProxyTunnelError, "proxy"));
+        Assert.Equal(CoordinatorFailureKind.ProxyError, proxy.Kind);
+        Assert.False(proxy.IsTransientTransport);
+
+        var network = CoordinatorFailureClassifier.Classify(new HttpRequestException(HttpRequestError.ConnectionError, "refused", new SocketException((int)SocketError.ConnectionRefused)));
+        Assert.Equal(CoordinatorFailureKind.NetworkUnreachable, network.Kind);
+        Assert.True(network.IsTransientTransport);
+
+        Assert.Equal(CoordinatorFailureKind.InvalidInvitation, CoordinatorFailureClassifier.Classify(new FormatException("bad")).Kind);
+        Assert.Equal(CoordinatorFailureKind.TrustRevoked, CoordinatorFailureClassifier.Classify(new UnauthorizedAccessException()).Kind);
+        Assert.Equal(CoordinatorFailureKind.LocalStorageError, CoordinatorFailureClassifier.Classify(new IOException("disk")).Kind);
+        Assert.Equal(CoordinatorFailureKind.LocalStorageError, CoordinatorFailureClassifier.Classify(new CryptographicException("dpapi")).Kind);
+
+        Assert.Equal(CoordinatorFailureKind.InviteExpired,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("exp", new CoordinatorApiException(HttpStatusCode.Gone, "invite_expired", "exp"))).Kind);
+        Assert.Equal(CoordinatorFailureKind.InviteExpired,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("exp", new CoordinatorApiException(HttpStatusCode.Unauthorized, "invite_not_found_or_expired", "exp"))).Kind);
+        Assert.Equal(CoordinatorFailureKind.ClockSkew,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("clk", new CoordinatorApiException(HttpStatusCode.Unauthorized, "clock_skew", "clk"))).Kind);
+        Assert.Equal(CoordinatorFailureKind.DuplicateDevice,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("dup", new CoordinatorApiException(HttpStatusCode.Conflict, "duplicate_device", "dup"))).Kind);
+        Assert.Equal(CoordinatorFailureKind.InviteConsumed,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("full", new CoordinatorApiException(HttpStatusCode.Conflict, "invite_full", "full"))).Kind);
+        Assert.Equal(CoordinatorFailureKind.PairingRejected,
+            CoordinatorFailureClassifier.Classify(new AuthenticationException("rej", new CoordinatorApiException(HttpStatusCode.Conflict, "pairing_rejected", "rej"))).Kind);
+
+        var secretToken = new string('E', 64);
+        var leaky = CoordinatorFailureClassifier.Classify(
+            new AuthenticationException("bad", new CoordinatorApiException(HttpStatusCode.BadRequest, $"NG2/abc/def/{secretToken}", "bad")));
+        var logLine = leaky.FormatLogLine("pair");
+        Assert.Contains("stage=pair", logLine);
+        Assert.Contains("kind=PairingFailed", logLine);
+        Assert.DoesNotContain("NG2/", logLine);
+        Assert.DoesNotContain(secretToken, logLine);
+        Assert.DoesNotContain("172.245", logLine);
+    }
+
+    [Fact]
+    public async Task 配对阶段支持瞬时超时重试且证书指纹不匹配绝不重试并准确报告本地到期()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        await using var host = await TestCoordinatorHost.StartAsync(Path.Combine(_dir.FullName, "srv-retry"), rateLimit: 300, ipRateLimit: 600);
+        using var admin = host.CreateClient();
+        var realPort = new Uri(host.Url).Port;
+
+        // 1. 前置回环 TCP 转发器：第 1 次建连故意黑洞挂起触发超时，第 2 次正常转发，验证 Join 自动重试并成功配对
+        using var flakyListener = new TcpListener(IPAddress.Loopback, 0);
+        flakyListener.Start();
+        var flakyPort = ((IPEndPoint)flakyListener.LocalEndpoint).Port;
+        var acceptedCount = 0;
+        using var proxyCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var proxyTask = Task.Run(async () =>
+        {
+            var workers = new List<Task>();
+            try
+            {
+                while (!proxyCts.IsCancellationRequested)
+                {
+                    var client = await flakyListener.AcceptTcpClientAsync(proxyCts.Token);
+                    var seq = Interlocked.Increment(ref acceptedCount);
+                    workers.Add(Task.Run(async () =>
+                    {
+                        using (client)
+                        {
+                            if (seq == 1)
+                            {
+                                try { await Task.Delay(Timeout.Infinite, proxyCts.Token); } catch (OperationCanceledException) { }
+                                return;
+                            }
+                            using var upstream = new TcpClient();
+                            await upstream.ConnectAsync(IPAddress.Loopback, realPort, proxyCts.Token);
+                            var c2u = client.GetStream().CopyToAsync(upstream.GetStream(), proxyCts.Token);
+                            var u2c = upstream.GetStream().CopyToAsync(client.GetStream(), proxyCts.Token);
+                            await Task.WhenAny(c2u, u2c);
+                        }
+                    }));
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+            catch (SocketException) { }
+            finally { try { await Task.WhenAll(workers); } catch { } }
+        });
+
+        try
+        {
+            var invite = await admin.CreateInvitationAsync(host.AdminToken, 300, CancellationToken.None);
+            var parsed = CoordinatorInvitation.Parse(invite.Invitation);
+            var flakyInvite = new CoordinatorInvitation($"https://127.0.0.1:{flakyPort}", parsed.ServerCertPin, parsed.InviteId, parsed.InviteSecret).Format();
+
+            var storeA = new DeviceStore(Path.Combine(_dir.FullName, "retryA"));
+            var storeB = new DeviceStore(Path.Combine(_dir.FullName, "retryB"));
+            var sessA = new CoordinatedSession(storeA, () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+            {
+                RequestTimeout = TimeSpan.FromMilliseconds(450),
+                PairingTransientRetries = 2,
+                PairingRetryDelay = TimeSpan.FromMilliseconds(40),
+                PairingPollInterval = TimeSpan.FromMilliseconds(200),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+            var sessB = new CoordinatedSession(storeB, () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+            {
+                PairingPollInterval = TimeSpan.FromMilliseconds(200),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+
+            using var pairCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var tA = sessA.RunAsync(flakyInvite, null, pairCts.Token);
+            var tB = sessB.RunAsync(invite.Invitation, null, pairCts.Token);
+
+            var deadline = Environment.TickCount64 + 8000;
+            while (sessA.Status.Code == null || sessB.Status.Code == null)
+            {
+                if (tA.IsCompleted) await tA;
+                if (tB.IsCompleted) await tB;
+                Assert.True(Environment.TickCount64 < deadline, "首次超时重试后应完成配对协商");
+                await Task.Delay(50, pairCts.Token);
+            }
+            Assert.True(Volatile.Read(ref acceptedCount) >= 2, "预期第 1 次超时后自动重试第 2 次建连");
+            Assert.Equal(sessA.Status.Code, sessB.Status.Code);
+            Assert.True(sessA.Confirm(sessA.Status.Code!, true));
+            Assert.True(sessB.Confirm(sessB.Status.Code!, true));
+
+            deadline = Environment.TickCount64 + 6000;
+            while (storeA.List().Length == 0 || storeB.List().Length == 0)
+            {
+                if (tA.IsCompleted) await tA;
+                if (tB.IsCompleted) await tB;
+                Assert.True(Environment.TickCount64 < deadline, "确认后应保存设备信任");
+                await Task.Delay(50, pairCts.Token);
+            }
+            pairCts.Cancel();
+            try { await Task.WhenAll(tA, tB); } catch (OperationCanceledException) { }
+
+            // 2. 证书指纹不匹配绝不重试（只触发 1 次建连并归类为 TlsFailure）
+            var beforeWrongPin = Volatile.Read(ref acceptedCount);
+            var wrongPinInvite = new CoordinatorInvitation($"https://127.0.0.1:{flakyPort}", new string('0', 64), parsed.InviteId, parsed.InviteSecret).Format();
+            var wrongStore = new DeviceStore(Path.Combine(_dir.FullName, "wrongPin"));
+            var wrongSess = new CoordinatedSession(wrongStore, () => null)
+            {
+                RequestTimeout = TimeSpan.FromSeconds(3),
+                PairingTransientRetries = 2,
+                PairingRetryDelay = TimeSpan.FromMilliseconds(20)
+            };
+            var tlsEx = await Assert.ThrowsAnyAsync<HttpRequestException>(() => wrongSess.RunAsync(wrongPinInvite, null, CancellationToken.None));
+            Assert.Equal(CoordinatorFailureKind.TlsFailure, CoordinatorFailureClassifier.Classify(tlsEx).Kind);
+            Assert.Equal(beforeWrongPin + 1, Volatile.Read(ref acceptedCount));
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            flakyListener.Stop();
+            await proxyTask;
+        }
+
+        // 3. 等待对端期间本地邀请有效期自然届满：必须明确归类为 InviteExpired 而非 Timeout
+        host.Now = DateTimeOffset.UtcNow.AddSeconds(-57);
+        using var shortAdmin = new CoordinatorHttpClient(host.Url, host.CertPin) { Clock = () => host.Now };
+        var expiringInvite = await shortAdmin.CreateInvitationAsync(host.AdminToken, 60, CancellationToken.None);
+        var expStore = new DeviceStore(Path.Combine(_dir.FullName, "localExp"));
+        var expSess = new CoordinatedSession(expStore, () => null)
+        {
+            PairingPollInterval = TimeSpan.FromMilliseconds(200),
+            PairingTransientRetries = 1,
+            PairingRetryDelay = TimeSpan.FromMilliseconds(30)
+        };
+        var expEx = await Assert.ThrowsAsync<AuthenticationException>(() => expSess.RunAsync(expiringInvite.Invitation, null, CancellationToken.None));
+        Assert.Equal(CoordinatorFailureKind.InviteExpired, CoordinatorFailureClassifier.Classify(expEx).Kind);
+        Assert.Empty(expStore.List());
+    }
 }

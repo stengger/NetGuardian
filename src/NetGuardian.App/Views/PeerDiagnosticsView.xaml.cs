@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using NetGuardian.App.Presentation;
+using NetGuardian.Core.Logging;
 using NetGuardian.Core.PeerDiagnostics;
 using NetGuardian.Core.Wifi;
 using Frame = NetGuardian.Core.PeerDiagnostics.Frame;
@@ -32,9 +33,13 @@ public partial class PeerDiagnosticsView : UserControl
     internal TimeSpan? CoordinatedSyncInterval { get; set; }
     internal TimeSpan? CoordinatedDirectRetryInterval { get; set; }
     internal TimeSpan? CoordinatedPairingPollInterval { get; set; }
+    internal TimeSpan? CoordinatedRequestTimeout { get; set; }
+    internal int? CoordinatedPairingRetries { get; set; }
+    internal TimeSpan? CoordinatedPairingRetryDelay { get; set; }
     internal bool AllowLoopbackCoordinatedEndpoints { get; set; }
     internal bool AllowAnyCoordinatedDirectPort { get; set; }
     private IWifiClient? _wifi;
+    private ILogSink? _log;
     private DeviceStore? _devices;
     private ClipStore? _history;
     private Recorder _recorder = new();
@@ -76,9 +81,10 @@ public partial class PeerDiagnosticsView : UserControl
         };
     }
 
-    internal void Initialize(string path, IWifiClient? wifi)
+    internal void Initialize(string path, IWifiClient? wifi, ILogSink? log = null)
     {
         _wifi = wifi;
+        _log = log;
         _devices = new(path);
         _history = new(Path.Combine(path, "clips"));
     }
@@ -376,10 +382,11 @@ public partial class PeerDiagnosticsView : UserControl
         if (id == null)
         {
             try { _ = CoordinatorInvitation.Parse(invitation ?? ""); }
-            catch (FormatException)
+            catch (FormatException ex)
             {
-                Notice.Text = T("协调节点邀请格式无效（必须为 HTTPS 的 NG2 邀请）。",
-                    "Invalid coordinator invitation (must be an HTTPS NG2 invitation).");
+                var parsedInfo = CoordinatorFailureClassifier.Classify(ex);
+                _log?.Write(parsedInfo.FormatLogLine("parse"));
+                Notice.Text = FormatCoordinatorFailure(parsedInfo);
                 return;
             }
         }
@@ -399,6 +406,9 @@ public partial class PeerDiagnosticsView : UserControl
             SyncInterval = CoordinatedSyncInterval ?? TimeSpan.FromSeconds(2),
             DirectRetryInterval = CoordinatedDirectRetryInterval ?? TimeSpan.FromSeconds(4),
             PairingPollInterval = CoordinatedPairingPollInterval ?? TimeSpan.FromSeconds(1),
+            RequestTimeout = CoordinatedRequestTimeout ?? CoordinatorHttpClient.DefaultRequestTimeout,
+            PairingTransientRetries = CoordinatedPairingRetries ?? 2,
+            PairingRetryDelay = CoordinatedPairingRetryDelay ?? TimeSpan.FromSeconds(1),
             AllowLoopbackDirectEndpoints = AllowLoopbackCoordinatedEndpoints,
             AllowAnyDirectPort = AllowAnyCoordinatedDirectPort
         };
@@ -408,15 +418,9 @@ public partial class PeerDiagnosticsView : UserControl
         catch (Exception) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            Notice.Text = ex switch
-            {
-                FormatException => T("协调节点邀请格式无效。", "Invalid coordinator invitation."),
-                UnauthorizedAccessException => T("设备信任已被撤销或协调节点拒绝访问。", "Device trust was revoked or rejected by the coordinator."),
-                System.Security.Authentication.AuthenticationException => T("协调节点配对未完成，请核对邀请有效期、双方确认与节点证书。本机仍独立采样。",
-                    "Coordinator pairing failed. Check invite expiry, mutual confirmation and node TLS. Local sampling continues."),
-                _ => T("协调节点连接中断。请检查节点 HTTPS 可达性与信任状态。本机仍独立采样。",
-                    "Coordinator connection ended. Check HTTPS reachability and trust status. Local sampling continues.")
-            };
+            var failure = CoordinatorFailureClassifier.Classify(ex);
+            _log?.Write(failure.FormatLogLine(id.HasValue ? "reconnect" : "pair"));
+            Notice.Text = FormatCoordinatorFailure(failure);
         }
         finally
         {

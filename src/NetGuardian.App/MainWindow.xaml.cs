@@ -137,7 +137,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         InitializeComponent();
         PeerView.Initialize(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NetGuardian", "PeerDiagnostics"), _wifi);
+            "NetGuardian", "PeerDiagnostics"), _wifi, _fileLog);
         _windowWorkArea = new WindowWorkArea(this);
         WifiWorkspaceLayout.EnablePersistence(this);
         WifiListsGrid.SizeChanged += (_, _) => ResponsiveLayout.ApplyWifi(this);

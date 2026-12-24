@@ -32,10 +32,16 @@ public sealed class ReplayReleaseNotesTests
     public void 协调节点版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 10, 0), new(1, 11, 0), ["自建协调节点", "自动重连与加密降级", "零节点保留与部署工具"]);
 
-    private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings)
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 协调节点容错优化版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 11, 0), new(1, 11, 1), ["协调节点跨网超时与瞬时重试", "细分故障提示与脱敏诊断日志", "配对到期判定修正"], "2026-12-24-release-1.11.1.md");
+
+    private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
-        var notes = File.ReadAllText(Path.Combine(root, "docs", $"2026-12-23-release-{version}.md"));
+        var notes = File.ReadAllText(Path.Combine(root, "docs", fileName ?? $"2026-12-23-release-{version}.md"));
         DesktopFixture.Run(window =>
         {
             var text = new Localizer();
