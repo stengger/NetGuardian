@@ -21,11 +21,13 @@ public sealed class CoordinatedSession(
     int directPort = CoordinatorProtocol.DefaultDirectPort,
     Func<string[]>? localAddresses = null,
     Func<int?>? directListenPort = null,
-    Func<IPEndPoint, bool>? directConnectFilter = null)
+    Func<IPEndPoint, bool>? directConnectFilter = null,
+    Action<string>? diagnosticLog = null)
 {
     private readonly Func<string[]> _localAddresses = localAddresses ?? DefaultLocalAddresses;
     private readonly Func<int?> _directListenPort = directListenPort ?? (() => directPort);
     private readonly Func<IPEndPoint, bool>? _directConnectFilter = directConnectFilter;
+    private readonly Action<string>? _diagnosticLog = diagnosticLog;
     private readonly SummaryReplayGuard _summaryReplay = new();
     private readonly SummaryReplayGuard _endpointReplay = new();
     private readonly Guid _summarySessionId = Guid.NewGuid();
@@ -39,6 +41,14 @@ public sealed class CoordinatedSession(
     private long _lastDirectPulse;
     private Reading? _summaryReading;
     private long _lastSummaryAt;
+    private DateTimeOffset? _lastSummaryReceivedUtc;
+    private long _lastSyncSuccessTick;
+    private int _consecutiveSyncFailures;
+    private CoordinatorFailureKind _lastSyncFailureKind = CoordinatorFailureKind.Unknown;
+    private int _currentLeaseSeconds = 20;
+    private long _lastSummaryDropLogTick;
+    private long _lastDirectHostLogTick;
+    private long _lastDirectCallerLogTick;
     private IPEndPoint[] _peerEndpoints = [];
     private DateTimeOffset _peerEndpointsExpiresAtUtc;
     private long _peerEndpointsVersion;
@@ -55,7 +65,12 @@ public sealed class CoordinatedSession(
     /// <summary>直连重试基础间隔。</summary>
     public TimeSpan DirectRetryInterval { get; init; } = TimeSpan.FromSeconds(4);
     public TimeSpan DirectConnectTimeout { get; init; } = TimeSpan.FromMilliseconds(2200);
+    /// <summary>配对阶段单次请求总超时（默认 10 秒，TCP 建连上限 6 秒）。</summary>
     public TimeSpan RequestTimeout { get; init; } = CoordinatorHttpClient.DefaultRequestTimeout;
+    /// <summary>持续同步阶段单次请求总超时（默认 7 秒，TCP 建连上限 4.5 秒，短于摘要保鲜窗与授权租约）。</summary>
+    public TimeSpan? SyncRequestTimeout { get; init; }
+    /// <summary>可选覆盖摘要保鲜窗口；默认按 SyncInterval * 6 钳制在 8～12 秒。</summary>
+    public TimeSpan? SummaryFreshnessWindow { get; init; }
     /// <summary>配对阶段遇到瞬时超时或网络波动时的最大重试次数（不含首次请求；证书错误与业务拒绝绝不重试）。</summary>
     public int PairingTransientRetries { get; init; } = 2;
     /// <summary>配对阶段瞬时重试的基础退避间隔。</summary>
@@ -76,28 +91,46 @@ public sealed class CoordinatedSession(
                 return current;
 
             var now = Environment.TickCount64;
-            if (!HasValidAuthLease)
-            {
-                return current.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
-                    ? new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost)
-                    : current;
-            }
+            var leaseValid = HasValidAuthLease;
 
             lock (_stateGate)
             {
+                var failures = _consecutiveSyncFailures;
+                var failureKind = _lastSyncFailureKind;
+                var lastSummaryUtc = _lastSummaryReceivedUtc;
+                var lastSummaryReading = _summaryReading;
+
+                if (!leaseValid)
+                {
+                    if (current.Phase == PeerPhase.Connecting && _lastSyncSuccessTick == 0 && failures == 0)
+                        return current;
+                    return new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost,
+                        Sync: new(PeerSyncHealth.LeaseExpired, false, failures, failureKind, lastSummaryUtc, null));
+                }
+
                 if (_directActive && _directLink != null && now - _lastDirectPulse <= 3000)
-                    return new(PeerPhase.Connected, Link: _directLink, CoordinatorHost: _coordinatorHost);
+                {
+                    var health = failures > 0 ? PeerSyncHealth.SyncDelayed : PeerSyncHealth.Healthy;
+                    return new(PeerPhase.Connected, Link: _directLink, CoordinatorHost: _coordinatorHost,
+                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+                }
 
-                var summaryWindowMs = (long)Math.Clamp(SyncInterval.TotalMilliseconds * 4.5, 6000, 15000);
-                if (_summaryReading != null && now - _lastSummaryAt <= summaryWindowMs)
+                var summaryWindowMs = SummaryFreshnessWindow is { } customWindow
+                    ? Math.Max(100, (long)customWindow.TotalMilliseconds)
+                    : (long)Math.Clamp(SyncInterval.TotalMilliseconds * 6, 8000, 12000);
+                if (lastSummaryReading != null && now - _lastSummaryAt <= summaryWindowMs)
+                {
+                    var health = failures > 0 ? PeerSyncHealth.SyncDelayed : PeerSyncHealth.Healthy;
                     return new(PeerPhase.SummaryOnly,
-                        Link: new(_summaryReading, null, null, null, false, LinkMode.SummaryOnly),
-                        CoordinatorHost: _coordinatorHost);
-            }
+                        Link: new(lastSummaryReading, null, null, null, false, LinkMode.SummaryOnly),
+                        CoordinatorHost: _coordinatorHost,
+                        Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+                }
 
-            return current.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
-                ? new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost)
-                : current;
+                var staleHealth = failures > 0 ? PeerSyncHealth.SyncDelayed : PeerSyncHealth.WaitingPeer;
+                return new(PeerPhase.Retrying, CoordinatorHost: _coordinatorHost,
+                    Sync: new(staleHealth, true, failures, failureKind, lastSummaryUtc, lastSummaryReading));
+            }
         }
     }
 
@@ -160,7 +193,16 @@ public sealed class CoordinatedSession(
         {
             Interlocked.Exchange(ref _authLeaseExpiresAtTick, 0);
             _decision = null;
-            _directActive = false;
+            lock (_stateGate)
+            {
+                _directActive = false;
+                _directLink = null;
+                _summaryReading = null;
+                _lastSummaryAt = 0;
+                _lastSummaryReceivedUtc = null;
+                _consecutiveSyncFailures = 0;
+                _lastSyncFailureKind = CoordinatorFailureKind.Unknown;
+            }
             _status = new(PeerPhase.Ended, CoordinatorHost: _coordinatorHost);
         }
     }
@@ -357,7 +399,13 @@ public sealed class CoordinatedSession(
         var binding = trust.Coordinator!;
         var isHost = trust.Device.Host;
         using var cert = isHost ? store.Identity() : null;
-        using var client = new CoordinatorHttpClient(binding.ServerUrl, binding.ServerCertPin, RequestTimeout);
+        var syncTimeout = SyncRequestTimeout ?? (RequestTimeout < CoordinatorHttpClient.DefaultSyncRequestTimeout
+            ? RequestTimeout
+            : CoordinatorHttpClient.DefaultSyncRequestTimeout);
+        var syncConnectTimeout = syncTimeout < CoordinatorHttpClient.MaxSyncConnectTimeout
+            ? syncTimeout
+            : CoordinatorHttpClient.MaxSyncConnectTimeout;
+        using var client = new CoordinatorHttpClient(binding.ServerUrl, binding.ServerCertPin, syncTimeout, connectTimeout: syncConnectTimeout);
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var endpointSignal = new SemaphoreSlim(0, 1);
         using var syncSignal = new SemaphoreSlim(0, 1);
@@ -415,13 +463,20 @@ public sealed class CoordinatedSession(
         long endpointSequence = 0;
         DateTimeOffset lastSentReadingAt = default;
         var syncFailures = 0;
+        long outageStartTick = 0;
+        long lastDegradedLogTick = 0;
+        long rateLimitUntilTick = 0;
+        var leaseExpiredLogged = false;
 
         while (!token.IsCancellationRequested)
         {
             // 每次同步前核对本地信任未被撤销。
             _ = store.Get(trust.Device.Id);
 
+            var attemptStartTick = Environment.TickCount64;
+            DateTimeOffset? candidateReadingAt = null;
             int? retryAfterHint = null;
+            CoordinatorFailureInfo? attemptFailure = null;
             try
             {
                 var nowUtc = DateTimeOffset.UtcNow;
@@ -458,7 +513,7 @@ public sealed class CoordinatedSession(
                             ++summarySequence,
                             localSample,
                             nowUtc);
-                        lastSentReadingAt = localSample.At;
+                        candidateReadingAt = localSample.At;
                     }
                 }
 
@@ -469,58 +524,157 @@ public sealed class CoordinatedSession(
                     new SyncPairRequest(endpointEnvelope, summaryEnvelope, _directActive),
                     token).ConfigureAwait(false);
 
+                // 仅在请求成功后推进已发送样本标记，避免失败时误跳过当前有效采样。
+                if (candidateReadingAt.HasValue)
+                    lastSentReadingAt = candidateReadingAt.Value;
+
+                var nowTick = Environment.TickCount64;
                 var wasAuthorized = HasValidAuthLease;
                 var leaseSeconds = Math.Clamp(response.LeaseSeconds > 0 ? response.LeaseSeconds : 20, 10, 45);
-                Interlocked.Exchange(ref _authLeaseExpiresAtTick, Environment.TickCount64 + leaseSeconds * 1000L);
+                Interlocked.Exchange(ref _authLeaseExpiresAtTick, nowTick + leaseSeconds * 1000L);
+                Volatile.Write(ref _currentLeaseSeconds, leaseSeconds);
                 if (!wasAuthorized) ReleaseOnce(authSignal);
 
                 ProcessIncomingEndpoints(binding, response, endpointSignal);
                 if (!_directActive)
                     ProcessIncomingSummaries(binding, response.Envelopes);
 
-                // 仅在整轮同步全部成功后才清零失败计数。
+                if (syncFailures > 0)
+                    LogDiagnostic(CoordinatorLogEvents.SyncRecovered(syncFailures, nowTick - outageStartTick, nowTick - attemptStartTick));
+
                 syncFailures = 0;
+                outageStartTick = 0;
+                lastDegradedLogTick = 0;
+                leaseExpiredLogged = false;
+                lock (_stateGate)
+                {
+                    _lastSyncSuccessTick = nowTick;
+                    _consecutiveSyncFailures = 0;
+                    _lastSyncFailureKind = CoordinatorFailureKind.Unknown;
+                }
+            }
+            catch (CoordinatorApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
+                string.Equals(ex.ErrorCode, "clock_skew", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Exchange(ref _authLeaseExpiresAtTick, 0);
+                ClearDirectLink();
+                sessionCts.Cancel();
+                throw new AuthenticationException("本机系统时间与协调节点偏差过大，请校准系统时间后重试。", ex);
+            }
+            catch (CoordinatorApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized &&
+                string.Equals(ex.ErrorCode, "replay_detected", StringComparison.OrdinalIgnoreCase))
+            {
+                syncFailures++;
+                attemptFailure = CoordinatorFailureClassifier.Classify(ex);
             }
             catch (CoordinatorApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 Interlocked.Exchange(ref _authLeaseExpiresAtTick, 0);
                 ClearDirectLink();
                 sessionCts.Cancel();
-                throw new UnauthorizedAccessException($"协调节点已撤销或拒绝该设备信任（{ex.ErrorCode}）。", ex);
+                throw new UnauthorizedAccessException($"协调节点已撤销或拒绝该设备信任（{CoordinatorFailureClassifier.SanitizeApiCode(ex.ErrorCode)}）。", ex);
             }
             catch (CoordinatorApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 syncFailures++;
-                retryAfterHint = ex.RetryAfterSeconds ?? Math.Min(15, 2 * syncFailures);
+                attemptFailure = CoordinatorFailureClassifier.Classify(ex);
+                retryAfterHint = Math.Clamp(ex.RetryAfterSeconds ?? Math.Min(15, 2 * syncFailures), 1, 60);
+                var floorTick = Environment.TickCount64 + retryAfterHint.Value * 1000L;
+                if (floorTick > rateLimitUntilTick) rateLimitUntilTick = floorTick;
             }
             catch (Exception ex) when (!token.IsCancellationRequested &&
-                ex is HttpRequestException or CoordinatorApiException or TaskCanceledException or IOException or InvalidDataException)
+                ex is HttpRequestException or CoordinatorApiException or TaskCanceledException or IOException or InvalidDataException or System.Text.Json.JsonException)
             {
                 syncFailures++;
+                attemptFailure = CoordinatorFailureClassifier.Classify(ex);
+            }
+
+            if (attemptFailure != null)
+            {
+                var failTick = Environment.TickCount64;
+                long? lastOkAgeMs;
+                lock (_stateGate)
+                {
+                    _consecutiveSyncFailures = syncFailures;
+                    _lastSyncFailureKind = attemptFailure.Kind;
+                    lastOkAgeMs = _lastSyncSuccessTick > 0 ? failTick - _lastSyncSuccessTick : null;
+                }
+                if (syncFailures == 1)
+                {
+                    outageStartTick = failTick;
+                    lastDegradedLogTick = failTick;
+                    LogDiagnostic(CoordinatorLogEvents.SyncDegraded(attemptFailure, syncFailures, failTick - attemptStartTick, lastOkAgeMs, retryAfterHint));
+                }
+                else if (failTick - lastDegradedLogTick >= 30_000)
+                {
+                    lastDegradedLogTick = failTick;
+                    LogDiagnostic(CoordinatorLogEvents.SyncStillDegraded(attemptFailure, syncFailures, failTick - outageStartTick, lastOkAgeMs, retryAfterHint));
+                }
             }
 
             // 租约过期时立即清除过期候选与直连标记。
             if (!HasValidAuthLease)
             {
+                long? lastOkAgeMs;
+                bool hadSync;
                 lock (_stateGate)
                 {
                     _peerEndpoints = [];
                     _peerEndpointsExpiresAtUtc = default;
+                    hadSync = _lastSyncSuccessTick > 0;
+                    lastOkAgeMs = hadSync ? Environment.TickCount64 - _lastSyncSuccessTick : null;
+                }
+                if (hadSync && !leaseExpiredLogged)
+                {
+                    leaseExpiredLogged = true;
+                    LogDiagnostic(CoordinatorLogEvents.LeaseExpired(syncFailures, lastOkAgeMs));
                 }
             }
 
-            TimeSpan wait;
-            if (retryAfterHint.HasValue)
+            var afterTick = Environment.TickCount64;
+            if (rateLimitUntilTick > afterTick)
             {
-                wait = TimeSpan.FromSeconds(Math.Clamp(retryAfterHint.Value, 1, 30));
+                // 429 限流冷却期间不得被网络变化或直连事件提前唤醒，避免加剧限流。
+                await Task.Delay(TimeSpan.FromMilliseconds(rateLimitUntilTick - afterTick), token).ConfigureAwait(false);
+                DrainSignal(syncSignal);
+                continue;
             }
-            else if (syncFailures > 0)
+
+            TimeSpan wait;
+            if (syncFailures > 0)
             {
-                wait = TimeSpan.FromMilliseconds(Math.Min(12000, 1500 * Math.Min(8, syncFailures)));
+                var isFastTransient = attemptFailure?.Kind is CoordinatorFailureKind.Timeout or CoordinatorFailureKind.NetworkUnreachable
+                    || string.Equals(attemptFailure?.ApiErrorCode, "replay_detected", StringComparison.OrdinalIgnoreCase);
+                if (syncFailures == 1 && isFastTransient)
+                {
+                    var fastBaseMs = Math.Min(400, Math.Max(80, (int)(SyncInterval.TotalMilliseconds / 3)));
+                    var jitterMs = RandomNumberGenerator.GetInt32(0, Math.Min(150, Math.Max(1, fastBaseMs / 3)));
+                    wait = TimeSpan.FromMilliseconds(fastBaseMs + jitterMs);
+                }
+                else
+                {
+                    var expStep = Math.Min(3, Math.Max(0, syncFailures - (isFastTransient ? 2 : 1)));
+                    var baseMs = attemptFailure?.Kind is CoordinatorFailureKind.TlsFailure or CoordinatorFailureKind.ProxyError
+                        ? 2000 * (1 << Math.Min(2, expStep))
+                        : 1000 * (1 << expStep);
+                    var cappedMs = Math.Min(8000, baseMs);
+                    var jitterMs = RandomNumberGenerator.GetInt32(0, 250);
+                    wait = TimeSpan.FromMilliseconds(Math.Min(8000, cappedMs + jitterMs));
+                }
             }
             else
             {
-                wait = _directActive ? DirectSyncInterval : SyncInterval;
+                var baseInterval = _directActive ? DirectSyncInterval : SyncInterval;
+                var targetMs = baseInterval.TotalMilliseconds;
+                if (_directActive)
+                {
+                    var maxDirectMs = Math.Max(1000, Volatile.Read(ref _currentLeaseSeconds) * 1000.0 / 3.0);
+                    if (targetMs > maxDirectMs) targetMs = maxDirectMs;
+                }
+                var elapsedMs = afterTick - attemptStartTick;
+                var minFloorMs = Math.Min(250, Math.Max(50, targetMs / 2));
+                var remainingMs = Math.Max(minFloorMs, targetMs - elapsedMs);
+                wait = TimeSpan.FromMilliseconds(remainingMs);
             }
 
             try { await syncSignal.WaitAsync(wait, token).ConfigureAwait(false); }
@@ -570,12 +724,11 @@ public sealed class CoordinatedSession(
         var changed = false;
         lock (_stateGate)
         {
-            if (response.PeerEndpointsVersion != _peerEndpointsVersion || !EndpointsEqual(_peerEndpoints, nextEndpoints))
-            {
-                _peerEndpoints = nextEndpoints;
-                _peerEndpointsVersion = response.PeerEndpointsVersion;
+            var hadValid = _peerEndpoints.Length > 0 && _peerEndpointsExpiresAtUtc > nowUtc;
+            if (!EndpointsEqual(_peerEndpoints, nextEndpoints) || (!hadValid && nextEndpoints.Length > 0))
                 changed = true;
-            }
+            _peerEndpoints = nextEndpoints;
+            _peerEndpointsVersion = response.PeerEndpointsVersion;
             _peerEndpointsExpiresAtUtc = nextExpires;
         }
         if (changed) ReleaseOnce(endpointSignal);
@@ -586,7 +739,15 @@ public sealed class CoordinatedSession(
         if (envelopes.Length == 0) return;
         var now = DateTimeOffset.UtcNow;
         Reading? newest = null;
-        foreach (var env in envelopes.OrderBy(e => e.Sequence))
+        DateTimeOffset newestSentAt = default;
+        long newestSeq = 0;
+        var validCount = 0;
+        var rejectedCount = 0;
+        var replayedCount = 0;
+
+        // 按 (SessionId, Sequence) 升序做逐会话防重放，再从通过校验的候选中按样本与发送时间选最新，
+        // 避免对端重启后新会话低序号被旧会话高序号覆盖。
+        foreach (var env in envelopes.OrderBy(e => e.SessionId).ThenBy(e => e.Sequence))
         {
             try
             {
@@ -598,23 +759,54 @@ public sealed class CoordinatedSession(
                     env,
                     now,
                     TimeSpan.FromSeconds(15));
-                if (_summaryReplay.TryAccept(env.SessionId, env.Sequence))
+                if (!_summaryReplay.TryAccept(env.SessionId, env.Sequence))
+                {
+                    replayedCount++;
+                    continue;
+                }
+                validCount++;
+                if (newest == null ||
+                    reading.At > newest.At ||
+                    (reading.At == newest.At && (env.SentAtUtc > newestSentAt || (env.SentAtUtc == newestSentAt && env.Sequence > newestSeq))))
+                {
                     newest = reading;
+                    newestSentAt = env.SentAtUtc;
+                    newestSeq = env.Sequence;
+                }
             }
             catch (Exception ex) when (ex is CryptographicException or FormatException or InvalidDataException or System.Text.Json.JsonException)
             {
                 // 忽略损坏、过期、篡改或重放的密文摘要。
+                rejectedCount++;
+            }
+        }
+
+        if (rejectedCount > 0 || replayedCount > 0)
+        {
+            var nowTick = Environment.TickCount64;
+            var lastDropLog = Interlocked.Read(ref _lastSummaryDropLogTick);
+            if (lastDropLog == 0 || nowTick - lastDropLog >= 30_000)
+            {
+                Interlocked.Exchange(ref _lastSummaryDropLogTick, nowTick);
+                LogDiagnostic(CoordinatorLogEvents.SummaryDropped(envelopes.Length, validCount, rejectedCount, replayedCount));
             }
         }
 
         if (newest != null)
         {
+            var receivedAt = DateTimeOffset.UtcNow;
+            var applied = false;
             lock (_stateGate)
             {
-                _summaryReading = newest;
-                _lastSummaryAt = Environment.TickCount64;
+                if (_summaryReading == null || newest.At >= _summaryReading.At)
+                {
+                    _summaryReading = newest;
+                    _lastSummaryAt = Environment.TickCount64;
+                    _lastSummaryReceivedUtc = receivedAt;
+                    applied = true;
+                }
             }
-            if (!_directActive && HasValidAuthLease)
+            if (applied && !_directActive && HasValidAuthLease)
             {
                 _status = new(PeerPhase.SummaryOnly,
                     Link: new(newest, null, null, null, false, LinkMode.SummaryOnly),
@@ -741,6 +933,8 @@ public sealed class CoordinatedSession(
             ex is IOException or SocketException or AuthenticationException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException or FormatException or System.Text.Json.JsonException)
         {
             // 直连失败、租约过期或对端畸形报文后安全退出当前连接，由外层继续按租约状态处理。
+            if (!connCts.IsCancellationRequested)
+                LogDirectFailureRateLimited(host: true, ex);
         }
         finally
         {
@@ -826,6 +1020,8 @@ public sealed class CoordinatedSession(
                     ex is IOException or SocketException or AuthenticationException or OperationCanceledException or InvalidDataException or FormatException or System.Text.Json.JsonException)
                 {
                     ClearDirectLink();
+                    if (!connCts.IsCancellationRequested)
+                        LogDirectFailureRateLimited(host: false, ex);
                 }
                 finally
                 {
@@ -898,6 +1094,31 @@ public sealed class CoordinatedSession(
         }
         catch (ObjectDisposedException) { }
         catch (SemaphoreFullException) { }
+    }
+
+    private static void DrainSignal(SemaphoreSlim signal)
+    {
+        try
+        {
+            while (signal.CurrentCount > 0) signal.Wait(0);
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void LogDirectFailureRateLimited(bool host, Exception ex)
+    {
+        var nowTick = Environment.TickCount64;
+        var lastTick = host ? Interlocked.Read(ref _lastDirectHostLogTick) : Interlocked.Read(ref _lastDirectCallerLogTick);
+        if (lastTick != 0 && nowTick - lastTick < 30_000) return;
+        if (host) Interlocked.Exchange(ref _lastDirectHostLogTick, nowTick);
+        else Interlocked.Exchange(ref _lastDirectCallerLogTick, nowTick);
+        LogDiagnostic(CoordinatorLogEvents.DirectAttemptFailed(host, CoordinatorFailureClassifier.Classify(ex)));
+    }
+
+    private void LogDiagnostic(string line)
+    {
+        try { _diagnosticLog?.Invoke(line); }
+        catch { }
     }
 
     private static string[] DefaultLocalAddresses()

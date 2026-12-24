@@ -563,4 +563,200 @@ public sealed class PeerViewTests
             directory.Delete(true);
         }
     }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, true, 960)]
+    public async Task 协调节点等待对端更新与同步延迟在主界面和小窗一致渲染且不污染回放(ApplicationTheme theme, bool english, int width)
+    {
+        var directory = Directory.CreateTempSubdirectory("ng-peer-wait-ui-");
+        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
+        {
+            ListenUrl = "https://127.0.0.1:0",
+            PublicUrl = "https://127.0.0.1:0",
+            PinServerCertificate = true,
+            DataDirectory = Path.Combine(directory.FullName, "srv"),
+            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+            InMemoryCertificate = cert,
+            RateLimitPerMinute = 300,
+            IpRateLimitPerMinute = 600,
+            LeaseSeconds = 20
+        });
+        await server.StartAsync();
+        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
+            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        var serverPort = new Uri(serverUrl).Port;
+        using var admin = new CoordinatorHttpClient(serverUrl, certPin);
+        var created = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
+        var parsedInvite = CoordinatorInvitation.Parse(created.Invitation);
+
+        // 用可控回环转发器在 STA 线程外瞬时切断节点通信，避免 Kestrel 优雅关闭阻塞 WPF 测试线程
+        using var gateListener = new TcpListener(IPAddress.Loopback, 0);
+        gateListener.Start();
+        var gatePort = ((IPEndPoint)gateListener.LocalEndpoint).Port;
+        var blockGate = 0;
+        using var gateLoopCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var activeConnCts = new CancellationTokenSource();
+        var gateTask = Task.Run(async () =>
+        {
+            var workers = new List<Task>();
+            try
+            {
+                while (!gateLoopCts.IsCancellationRequested)
+                {
+                    var client = await gateListener.AcceptTcpClientAsync(gateLoopCts.Token);
+                    if (Volatile.Read(ref blockGate) != 0)
+                    {
+                        client.Dispose();
+                        continue;
+                    }
+                    workers.Add(Task.Run(async () =>
+                    {
+                        using (client)
+                        using (var upstream = new TcpClient())
+                        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(gateLoopCts.Token, activeConnCts.Token))
+                        {
+                            try
+                            {
+                                await upstream.ConnectAsync(IPAddress.Loopback, serverPort, linked.Token);
+                                var c2u = client.GetStream().CopyToAsync(upstream.GetStream(), linked.Token);
+                                var u2c = upstream.GetStream().CopyToAsync(client.GetStream(), linked.Token);
+                                await Task.WhenAny(c2u, u2c);
+                            }
+                            catch { }
+                        }
+                    }));
+                }
+            }
+            catch { }
+            finally { try { await Task.WhenAll(workers); } catch { } }
+        });
+        var gatedInvitation = new CoordinatorInvitation($"https://127.0.0.1:{gatePort}", certPin, parsedInvite.InviteId, parsedInvite.InviteSecret).Format();
+
+        var sendRemoteSample = true;
+        using var remoteCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var remoteStore = new DeviceStore(Path.Combine(directory.FullName, "remote"));
+        var remote = new CoordinatedSession(remoteStore,
+            () => sendRemoteSample
+                ? new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 2, -1, -1, 79, 2400, 3600, 62, 4, AppState.Responsive)
+                : null,
+            localAddresses: () => ["127.0.0.1"],
+            directListenPort: () => null)
+        {
+            SyncInterval = TimeSpan.FromMilliseconds(300),
+            PairingPollInterval = TimeSpan.FromMilliseconds(200),
+            AllowLoopbackDirectEndpoints = true,
+            AllowAnyDirectPort = true
+        };
+        var remoteTask = Task.Run(() => remote.RunAsync(created.Invitation, null, remoteCts.Token));
+        var log = new MemoryLogSink();
+
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                var labels = new Localizer();
+                labels.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["127.0.0.1"];
+                view.CoordinatedListenPort = () => null;
+                view.CoordinatedSyncInterval = TimeSpan.FromMilliseconds(300);
+                view.CoordinatedSyncRequestTimeout = TimeSpan.FromMilliseconds(450);
+                view.CoordinatedSummaryFreshnessWindow = TimeSpan.FromMilliseconds(750);
+                view.CoordinatedPairingPollInterval = TimeSpan.FromMilliseconds(200);
+                view.AllowLoopbackCoordinatedEndpoints = true;
+                view.AllowAnyCoordinatedDirectPort = true;
+                view.SampleSource = async (publish, token) =>
+                {
+                    while (true)
+                    {
+                        await publish(new(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 1, 12, 18, null, 4096, 2048, 27, 2, AppState.Responsive));
+                        await Task.Delay(350, token);
+                    }
+                };
+                view.Initialize(Path.Combine(directory.FullName, "local"), null, log);
+                view.SetLanguage(english);
+                PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
+                window.MinWidth = width;
+                window.MinHeight = 560;
+                DesktopFixture.Layout(window, width, 720);
+                using var frames = new UiTransitionWait.FrameRequests(window);
+                try
+                {
+                    view.Input.Text = gatedInvitation;
+                    Click(view.Join);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.CheckCode.Text.Length == 6 && remote.Status.Code != null, 7000), view.Notice.Text);
+                    Assert.True(remote.Confirm(view.CheckCode.Text, true));
+                    Click(view.Accept);
+
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Transport.Text.Contains(english ? "Summary only" : "仅摘要") &&
+                        view.PeerText.Text.Contains("79%") &&
+                        view.Summary.Text.Contains(english ? "Both public probes unanswered" : "两个公网探针均未响应"), 7000), view.Notice.Text);
+
+                    // 1. 对端停止发新摘要，节点仍在线 -> 显示「等待对端更新」+ 限时过期参考标注，
+                    //    同时实时故障判定立即清除旧对端故障，且新录制的滚动帧不再写入旧摘要。
+                    sendRemoteSample = false;
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Transport.Text.Contains(english ? "Waiting for peer" : "等待对端更新") &&
+                        view.PeerTitle.Text.Contains(english ? "Stale" : "已过期") &&
+                        view.Summary.Text.Contains(english ? "Remote-control cause undetermined" : "当前证据不足以判断远控故障"), 5000),
+                        $"Source={view.Source.Text} | Summary={view.Summary.Text} | Transport={view.Transport.Text} | PeerTitle={view.PeerTitle.Text}");
+                    Assert.DoesNotContain("UDP RTT", view.Transport.Text);
+                    Assert.True(view.Scroll.ExtentWidth <= view.Scroll.ViewportWidth + 1);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-coord-waiting-{theme}-{english}.png");
+
+                    // 泵动 Dispatcher 等待至少 1 个新采样周期后切到滚动回放，确认末尾帧的 Direct 为空（未混入过期样本）
+                    var pumpUntil = Environment.TickCount64 + 650;
+                    Assert.True(UiTransitionWait.UntilFrame(() => Environment.TickCount64 >= pumpUntil, 2500));
+                    Click(view.Rolling);
+                    UiTransitionWait.Settle(window);
+                    Assert.Contains(english ? "Unknown" : "未知", view.Transport.Text);
+                    Assert.Contains(english ? "No samples" : "暂无样本", view.PeerText.Text);
+                    Click(view.Live);
+                    UiTransitionWait.Settle(window);
+
+                    // 2. 瞬时阻断转发器（租约仍有效） -> 显示「同步延迟」并写入脱敏运行期日志
+                    Interlocked.Exchange(ref blockGate, 1);
+                    activeConnCts.Cancel();
+                    Assert.True(UiTransitionWait.UntilFrame(() =>
+                        view.Transport.Text.Contains(english ? "Sync delayed" : "同步延迟") &&
+                        view.Source.Text.Contains(english ? "Sync delayed" : "同步延迟"), 6000),
+                        $"Source={view.Source.Text} | Transport={view.Transport.Text}");
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"peer-coord-delayed-{theme}-{english}.png");
+                }
+                finally { view.Shutdown(); }
+            }, theme);
+
+            Assert.Contains(log.Lines, l => l.Contains("sync_degraded"));
+            Assert.All(log.Lines, l =>
+            {
+                Assert.DoesNotContain("127.0.0.1", l);
+                Assert.DoesNotContain("NG2/", l);
+                Assert.DoesNotContain(certPin, l);
+            });
+        }
+        finally
+        {
+            remoteCts.Cancel();
+            gateLoopCts.Cancel();
+            activeConnCts.Cancel();
+            gateListener.Stop();
+            try { await remoteTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or IOException or SocketException) { }
+            try { await gateTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            activeConnCts.Dispose();
+            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await server.StopAsync(stopCts.Token); } catch { }
+            await server.DisposeAsync();
+            directory.Delete(true);
+        }
+    }
 }

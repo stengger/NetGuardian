@@ -33,25 +33,31 @@ public sealed class CoordinatorHttpClient : IDisposable
 
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan MaxConnectTimeout = TimeSpan.FromSeconds(6);
+    public static readonly TimeSpan DefaultSyncRequestTimeout = TimeSpan.FromSeconds(7);
+    public static readonly TimeSpan MaxSyncConnectTimeout = TimeSpan.FromSeconds(4.5);
+    public static readonly TimeSpan DefaultPooledConnectionIdleTimeout = TimeSpan.FromSeconds(20);
 
     public CoordinatorHttpClient(
         string serverUrl,
         string? serverCertPin = null,
         TimeSpan? timeout = null,
-        IPEndPoint? connectOverride = null)
+        IPEndPoint? connectOverride = null,
+        TimeSpan? connectTimeout = null)
     {
         ServerUrl = CoordinatorInvitation.NormalizeServerUrl(serverUrl);
         ServerHost = new Uri(ServerUrl, UriKind.Absolute).Authority;
         var pin = CoordinatorInvitation.NormalizeOptionalPin(serverCertPin);
         _requestTimeout = timeout ?? DefaultRequestTimeout;
-        var connectTimeout = _requestTimeout < MaxConnectTimeout ? _requestTimeout : MaxConnectTimeout;
+        var effectiveConnectTimeout = connectTimeout ?? (_requestTimeout < MaxConnectTimeout ? _requestTimeout : MaxConnectTimeout);
+        if (effectiveConnectTimeout > _requestTimeout) effectiveConnectTimeout = _requestTimeout;
 
         _handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = connectTimeout,
+            ConnectTimeout = effectiveConnectTimeout,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = DefaultPooledConnectionIdleTimeout,
             SslOptions = new SslClientAuthenticationOptions
             {
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
@@ -188,8 +194,15 @@ public sealed class CoordinatorHttpClient : IDisposable
                 throw new CoordinatorApiException(response.StatusCode, errorCode,
                     $"协调节点拒绝请求（{(int)response.StatusCode}: {errorCode}）。", retryAfter);
             }
-            return JsonSerializer.Deserialize<T>(body, CoordinatorProtocol.StrictJson)
-                ?? throw new InvalidDataException("协调节点返回空响应。");
+            try
+            {
+                return JsonSerializer.Deserialize<T>(body, CoordinatorProtocol.StrictJson)
+                    ?? throw new InvalidDataException("协调节点返回空响应。");
+            }
+            catch (JsonException ex)
+            {
+                throw new InvalidDataException("协调节点返回了无效的 JSON 响应。", ex);
+            }
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         {

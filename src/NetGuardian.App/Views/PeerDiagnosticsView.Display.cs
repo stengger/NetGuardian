@@ -104,6 +104,12 @@ public partial class PeerDiagnosticsView
         CoordinatorFailureKind.LocalStorageError => T(
             "读写本机设备信任文件失败，请检查当前用户目录读写权限与安全软件拦截。本机仍独立采样。",
             "Failed to read or write the local device trust file. Check user permissions and security software. Local sampling continues."),
+        CoordinatorFailureKind.RateLimited => T(
+            "协调节点触发请求限流，请稍后再试。本机仍独立采样。",
+            "Coordinator rate limit reached. Retry shortly; local sampling continues."),
+        CoordinatorFailureKind.ResponseFormatError => T(
+            "协调节点返回了无效的响应格式（可能被代理或认证页劫持）。请检查节点地址与代理设置；本机仍独立采样。",
+            "Coordinator returned an invalid response format (possible proxy or captive portal interception). Check node address and proxy; local sampling continues."),
         CoordinatorFailureKind.PairingFailed when !string.IsNullOrWhiteSpace(info.ApiErrorCode) => T(
             $"协调节点配对未完成（{CoordinatorRedaction.Sanitize(info.ApiErrorCode)}），请核对邀请、双方确认与节点状态。本机仍独立采样。",
             $"Coordinator pairing failed ({CoordinatorRedaction.Sanitize(info.ApiErrorCode)}). Check invite, confirmation and node status. Local sampling continues."),
@@ -140,12 +146,33 @@ public partial class PeerDiagnosticsView
             PeerPhase.Waiting => T("等待对端确认", "Waiting for confirmation"),
             PeerPhase.Connected when node != null => T($"已直连 · 认证直连探针（协调节点 {node} 仅辅助发现）", $"Direct connected · Authenticated probe (node {node} discovery only)"),
             PeerPhase.Connected => T("已直连 · 认证直连探针与摘要交换中", "Direct connected · Authenticated summaries"),
+            PeerPhase.SummaryOnly when status.Sync is { Health: PeerSyncHealth.SyncDelayed } =>
+                T($"仅摘要 · 同步重试中（经 {node}，正自动重试直连）", $"Summary only · Sync retrying via {node} (retrying direct)"),
             PeerPhase.SummaryOnly => T($"仅摘要 · 直连不可达，经 {node} 交换端到端加密摘要（正自动重试直连）", $"Summary only · Direct unreachable; E2EE summaries via {node} (retrying direct)"),
+            PeerPhase.Retrying when node != null && status.Sync is { Health: PeerSyncHealth.WaitingPeer } waitSync =>
+                waitSync.LastSummaryReceivedUtc is { } lastUtc
+                    ? T($"节点在线 · 等待对端更新摘要（上次收到于 {Math.Max(0, (int)Math.Floor((DateTimeOffset.UtcNow - lastUtc).TotalSeconds))} 秒前 · {node}）",
+                        $"Node online · Waiting for peer update ({Math.Max(0, (int)Math.Floor((DateTimeOffset.UtcNow - lastUtc).TotalSeconds))}s ago · {node})")
+                    : T($"节点在线 · 等待对端首次采样（{node}）", $"Node online · Waiting for peer's first sample ({node})"),
+            PeerPhase.Retrying when node != null && status.Sync is { Health: PeerSyncHealth.SyncDelayed } delaySync =>
+                T($"同步延迟 · {DelayReason(delaySync.LastFailureKind)}（{node}）",
+                    $"Sync delayed · {DelayReason(delaySync.LastFailureKind)} ({node})"),
+            PeerPhase.Retrying when node != null && status.Sync is { Health: PeerSyncHealth.LeaseExpired } =>
+                T($"授权已过期 · 正在经 {node} 重新连接", $"Lease expired · Reconnecting via {node}"),
             PeerPhase.Retrying when node != null => T($"未知 · 连接中断，正经 {node} 重新发现并重试直连", $"Unknown · Reconnecting via {node}"),
             PeerPhase.Retrying => T("未知 · 连接中断，自动重试中", "Unknown · Disconnected, retrying"),
             _ => T("连接另一台设备", "Connect a device")
         };
     }
+
+    private string DelayReason(CoordinatorFailureKind kind) => kind switch
+    {
+        CoordinatorFailureKind.RateLimited => T("触发限流，冷却中", "rate-limited, cooling down"),
+        CoordinatorFailureKind.TlsFailure => T("TLS 校验异常，重试中", "TLS error, retrying"),
+        CoordinatorFailureKind.ProxyError => T("代理连接异常，重试中", "proxy error, retrying"),
+        CoordinatorFailureKind.ResponseFormatError => T("响应格式异常，重试中", "invalid response, retrying"),
+        _ => T("正在重试", "retrying")
+    };
 
     private void Render()
     {
@@ -191,6 +218,7 @@ public partial class PeerDiagnosticsView
             {
                 PeerPhase.Connected => "StatusHealthyBrush",
                 PeerPhase.SummaryOnly => "StatusWarningBrush",
+                PeerPhase.Retrying when status.Sync is { Health: PeerSyncHealth.SyncDelayed or PeerSyncHealth.LeaseExpired } => "StatusWarningBrush",
                 _ => "StatusInfoBrush"
             }
             : link?.EffectiveMode switch
@@ -200,12 +228,23 @@ public partial class PeerDiagnosticsView
                 _ => "StatusInfoBrush"
             };
         Source.SetResourceReference(TextBlock.ForegroundProperty, sourceBrush);
+        var liveStatus = _clip == null && connected ? status : null;
         Summary.Text = Finding(frame);
-        Transport.Text = PathText(link, _compared);
+        Transport.Text = PathText(link, _compared, liveStatus);
         LocalTitle.Text = T("本机", "Local") + Clock(frame?.Local);
-        PeerTitle.Text = T("对端", "Peer") + Clock(peer);
+        // 旧摘要仅在租约有效且距上次收到不超过 30 秒时作历史参考展示，绝不进入实时故障判断或回放记录。
+        Reading? stalePeer = null;
+        if (_clip == null && connected && peer == null &&
+            status.Sync is { LeaseValid: true, Health: PeerSyncHealth.WaitingPeer or PeerSyncHealth.SyncDelayed, LastSummaryReading: { } cachedPeer, LastSummaryReceivedUtc: { } cachedAt } &&
+            (DateTimeOffset.UtcNow - cachedAt) <= TimeSpan.FromSeconds(30))
+        {
+            stalePeer = cachedPeer;
+        }
+        PeerTitle.Text = stalePeer != null
+            ? T("对端", "Peer") + Clock(stalePeer) + T("  ·  已过期（仅供参考）", "  ·  Stale (reference)")
+            : T("对端", "Peer") + Clock(peer);
         LocalText.Text = Metrics(frame?.Local);
-        PeerText.Text = Metrics(peer);
+        PeerText.Text = Metrics(peer ?? stalePeer);
         if (_clip != null && frame != null)
         {
             var offset = (frame.Local.At - _clip.At).TotalSeconds;
@@ -216,7 +255,7 @@ public partial class PeerDiagnosticsView
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");
             _mini.Mark.Content = Stutter.Content;
             _mini.Mark.IsEnabled = ready;
-            _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct) + "\n" +
+            _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct, liveStatus: connected ? status : null) + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
                 "\n" + Progress.Text : T("已停止诊断", "Stopped");
         }
@@ -249,12 +288,26 @@ public partial class PeerDiagnosticsView
     private static string Latency(int? ms) => ms switch { null => "—", < 0 => "×", _ => $"{ms} ms" };
     private static string Public(Reading? r) => $"{Latency(r?.PublicA)} / {Latency(r?.PublicB)}";
     private static string Count(Delivery? d) => d == null ? "—" : $"{d.Missing}/{d.Sent}";
-    private string PathText(Link? link, bool compared = false)
+    private string PathText(Link? link, bool compared = false, PeerStatus? liveStatus = null)
     {
         if (compared)
             return T("按标记相对时间对照 · 未校时，无法推断方向丢包", "Aligned by mark · Clocks unverified, loss unknown");
         if (link == null || link.EffectiveMode == LinkMode.Unknown)
-            return T("状态：未知 · 未建立直连或摘要通道，不触发自动恢复或切网", "Status: Unknown · No direct or summary link; no recovery or network changes");
+        {
+            return liveStatus?.Sync?.Health switch
+            {
+                PeerSyncHealth.WaitingPeer => T(
+                    "状态：等待对端更新 · 协调节点在线，但暂未收到新鲜对端摘要（不参与当前故障判定，不触发自动恢复或切网）",
+                    "Status: Waiting for peer · Coordinator online, no fresh peer summary (excluded from live findings; no recovery or network changes)"),
+                PeerSyncHealth.SyncDelayed => T(
+                    "状态：同步延迟 · 授权仍有效，正自动重试协调节点同步（不参与当前故障判定，不触发自动恢复或切网）",
+                    "Status: Sync delayed · Lease active, retrying coordinator sync (excluded from live findings; no recovery or network changes)"),
+                PeerSyncHealth.LeaseExpired => T(
+                    "状态：授权已过期 · 协调节点暂不可达，已停止新直连并持续重连（不触发自动恢复或切网）",
+                    "Status: Lease expired · Coordinator unreachable, direct paused while reconnecting (no recovery or network changes)"),
+                _ => T("状态：未知 · 未建立直连或摘要通道，不触发自动恢复或切网", "Status: Unknown · No direct or summary link; no recovery or network changes")
+            };
+        }
         if (link.EffectiveMode == LinkMode.SummaryOnly)
             return T("状态：仅摘要 · 直连不可达，已通过协调节点交换端到端加密摘要（不以节点延迟代替直连 RTT / 缺包）",
                 "Status: Summary only · Direct unreachable; E2EE summaries via coordinator (no direct RTT / gaps)");

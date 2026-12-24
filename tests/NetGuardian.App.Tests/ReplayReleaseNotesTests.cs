@@ -38,6 +38,12 @@ public sealed class ReplayReleaseNotesTests
     public void 协调节点容错优化版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 11, 0), new(1, 11, 1), ["协调节点跨网超时与瞬时重试", "细分故障提示与脱敏诊断日志", "配对到期判定修正"], "2026-12-24-release-1.11.1.md");
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 协调节点持续同步稳定性版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 11, 1), new(1, 11, 2), ["协调节点持续同步稳定性优化", "清晰区分等待对端、同步延迟与授权过期", "同步健壮性修正与运行期脱敏日志"], "2026-12-24-release-1.11.2.md");
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

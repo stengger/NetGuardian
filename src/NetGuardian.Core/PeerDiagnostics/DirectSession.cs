@@ -10,7 +10,20 @@ using System.Text.Json;
 namespace NetGuardian.Core.PeerDiagnostics;
 
 public enum PeerPhase { Idle, Listening, Connecting, Confirm, Waiting, Connected, SummaryOnly, Retrying, Ended }
-public sealed record PeerStatus(PeerPhase Phase, string? Code = null, Link? Link = null, string? CoordinatorHost = null);
+public enum PeerSyncHealth { None, Healthy, WaitingPeer, SyncDelayed, LeaseExpired }
+public sealed record PeerSyncInfo(
+    PeerSyncHealth Health,
+    bool LeaseValid,
+    int ConsecutiveFailures,
+    CoordinatorFailureKind LastFailureKind,
+    DateTimeOffset? LastSummaryReceivedUtc,
+    Reading? LastSummaryReading);
+public sealed record PeerStatus(
+    PeerPhase Phase,
+    string? Code = null,
+    Link? Link = null,
+    string? CoordinatorHost = null,
+    PeerSyncInfo? Sync = null);
 
 public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int port = 48736)
 {

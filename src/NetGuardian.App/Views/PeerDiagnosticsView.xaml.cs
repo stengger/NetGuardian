@@ -34,6 +34,8 @@ public partial class PeerDiagnosticsView : UserControl
     internal TimeSpan? CoordinatedDirectRetryInterval { get; set; }
     internal TimeSpan? CoordinatedPairingPollInterval { get; set; }
     internal TimeSpan? CoordinatedRequestTimeout { get; set; }
+    internal TimeSpan? CoordinatedSyncRequestTimeout { get; set; }
+    internal TimeSpan? CoordinatedSummaryFreshnessWindow { get; set; }
     internal int? CoordinatedPairingRetries { get; set; }
     internal TimeSpan? CoordinatedPairingRetryDelay { get; set; }
     internal bool AllowLoopbackCoordinatedEndpoints { get; set; }
@@ -401,12 +403,15 @@ public partial class PeerDiagnosticsView : UserControl
             DirectPort,
             LocalAddresses,
             CoordinatedListenPort,
-            CoordinatedConnectFilter)
+            CoordinatedConnectFilter,
+            _log is null ? null : _log.Write)
         {
             SyncInterval = CoordinatedSyncInterval ?? TimeSpan.FromSeconds(2),
             DirectRetryInterval = CoordinatedDirectRetryInterval ?? TimeSpan.FromSeconds(4),
             PairingPollInterval = CoordinatedPairingPollInterval ?? TimeSpan.FromSeconds(1),
             RequestTimeout = CoordinatedRequestTimeout ?? CoordinatorHttpClient.DefaultRequestTimeout,
+            SyncRequestTimeout = CoordinatedSyncRequestTimeout,
+            SummaryFreshnessWindow = CoordinatedSummaryFreshnessWindow,
             PairingTransientRetries = CoordinatedPairingRetries ?? 2,
             PairingRetryDelay = CoordinatedPairingRetryDelay ?? TimeSpan.FromSeconds(1),
             AllowLoopbackDirectEndpoints = AllowLoopbackCoordinatedEndpoints,

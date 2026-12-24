@@ -7,8 +7,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using NetGuardian.Coordinator;
 using NetGuardian.Core.PeerDiagnostics;
@@ -1014,5 +1016,331 @@ public sealed class PeerCoordinatorTests : IDisposable
         var expEx = await Assert.ThrowsAsync<AuthenticationException>(() => expSess.RunAsync(expiringInvite.Invitation, null, CancellationToken.None));
         Assert.Equal(CoordinatorFailureKind.InviteExpired, CoordinatorFailureClassifier.Classify(expEx).Kind);
         Assert.Empty(expStore.List());
+    }
+
+    [Fact]
+    public async Task 持续同步独立超时429冷却多会话摘要排序401细分等待对端状态与脱敏日志()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // 1. 核对独立同步超时常量、细分分类与严格白名单日志脱敏
+        Assert.Equal(TimeSpan.FromSeconds(7), CoordinatorHttpClient.DefaultSyncRequestTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(4.5), CoordinatorHttpClient.MaxSyncConnectTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(20), CoordinatorHttpClient.DefaultPooledConnectionIdleTimeout);
+
+        Assert.Equal(CoordinatorFailureKind.RateLimited,
+            CoordinatorFailureClassifier.Classify(new CoordinatorApiException(HttpStatusCode.TooManyRequests, "rate_limited", "429", 3)).Kind);
+        Assert.Equal(CoordinatorFailureKind.ResponseFormatError,
+            CoordinatorFailureClassifier.Classify(new InvalidDataException("bad json", new System.Text.Json.JsonException())).Kind);
+        Assert.Equal(CoordinatorFailureKind.ClockSkew,
+            CoordinatorFailureClassifier.Classify(new CoordinatorApiException(HttpStatusCode.Unauthorized, "clock_skew", "skew")).Kind);
+        Assert.Equal("other", CoordinatorFailureClassifier.SanitizeApiCode("192.168.3.222:8443"));
+        Assert.Equal("clock_skew", CoordinatorFailureClassifier.SanitizeApiCode("CLOCK_SKEW"));
+
+        // 2. 真实协调节点：覆盖等待对端更新（Link 置空不污染证据）、单次慢请求快速恢复与脱敏日志
+        await using var host = await TestCoordinatorHost.StartAsync(Path.Combine(_dir.FullName, "srv-sync-stable"), rateLimit: 300, ipRateLimit: 600, leaseSeconds: 10);
+        using var admin = host.CreateClient();
+        var realPort = new Uri(host.Url).Port;
+
+        using var flakyListener = new TcpListener(IPAddress.Loopback, 0);
+        flakyListener.Start();
+        var flakyPort = ((IPEndPoint)flakyListener.LocalEndpoint).Port;
+        var dropNextSync = 0;
+        var droppedCount = 0;
+        using var proxyCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var proxyTask = Task.Run(async () =>
+        {
+            var workers = new List<Task>();
+            try
+            {
+                while (!proxyCts.IsCancellationRequested)
+                {
+                    var client = await flakyListener.AcceptTcpClientAsync(proxyCts.Token);
+                    workers.Add(Task.Run(async () =>
+                    {
+                        using (client)
+                        {
+                            if (Interlocked.Exchange(ref dropNextSync, 0) == 1)
+                            {
+                                Interlocked.Increment(ref droppedCount);
+                                try { await Task.Delay(Timeout.Infinite, proxyCts.Token); } catch (OperationCanceledException) { }
+                                return;
+                            }
+                            using var upstream = new TcpClient();
+                            await upstream.ConnectAsync(IPAddress.Loopback, realPort, proxyCts.Token);
+                            var c2u = client.GetStream().CopyToAsync(upstream.GetStream(), proxyCts.Token);
+                            var u2c = upstream.GetStream().CopyToAsync(client.GetStream(), proxyCts.Token);
+                            await Task.WhenAny(c2u, u2c);
+                        }
+                    }));
+                }
+            }
+            catch { }
+            finally { try { await Task.WhenAll(workers); } catch { } }
+        });
+
+        try
+        {
+            var invite = await admin.CreateInvitationAsync(host.AdminToken, 300, CancellationToken.None);
+            var parsed = CoordinatorInvitation.Parse(invite.Invitation);
+            var flakyInvite = new CoordinatorInvitation($"https://127.0.0.1:{flakyPort}", parsed.ServerCertPin, parsed.InviteId, parsed.InviteSecret).Format();
+
+            var storeA = new DeviceStore(Path.Combine(_dir.FullName, "stabA"));
+            var storeB = new DeviceStore(Path.Combine(_dir.FullName, "stabB"));
+            var logsA = new List<string>();
+            Reading? sampleB = new Reading(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 2, 16, 22, 83, 1200, 2400, 44, 3, AppState.Responsive);
+            var sampleA = new Reading(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 1, 11, 14, null, 1000, 1000, 20, 1, AppState.Responsive);
+
+            var sessA = new CoordinatedSession(storeA, () => sampleA with { At = DateTimeOffset.UtcNow },
+                localAddresses: () => ["127.0.0.1"], directListenPort: () => null,
+                diagnosticLog: line => { lock (logsA) logsA.Add(line); })
+            {
+                SyncInterval = TimeSpan.FromMilliseconds(350),
+                SyncRequestTimeout = TimeSpan.FromMilliseconds(600),
+                SummaryFreshnessWindow = TimeSpan.FromMilliseconds(900),
+                PairingPollInterval = TimeSpan.FromMilliseconds(200),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+            var sessB = new CoordinatedSession(storeB, () => sampleB == null ? null : sampleB with { At = DateTimeOffset.UtcNow },
+                localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+            {
+                SyncInterval = TimeSpan.FromMilliseconds(350),
+                PairingPollInterval = TimeSpan.FromMilliseconds(200),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+
+            using var runCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var tA = sessA.RunAsync(flakyInvite, null, runCts.Token);
+            var tB = sessB.RunAsync(invite.Invitation, null, runCts.Token);
+            try
+            {
+                var deadline = Environment.TickCount64 + 8000;
+                while (sessA.Status.Code == null || sessB.Status.Code == null)
+                {
+                    if (tA.IsCompleted) await tA;
+                    if (tB.IsCompleted) await tB;
+                    Assert.True(Environment.TickCount64 < deadline);
+                    await Task.Delay(40, runCts.Token);
+                }
+                Assert.True(sessA.Confirm(sessA.Status.Code!, true));
+                Assert.True(sessB.Confirm(sessB.Status.Code!, true));
+
+                deadline = Environment.TickCount64 + 8000;
+                while (sessA.Status.Phase != PeerPhase.SummaryOnly || sessA.Status.Link?.Peer?.Cpu != 44)
+                {
+                    if (tA.IsCompleted) await tA;
+                    if (tB.IsCompleted) await tB;
+                    Assert.True(Environment.TickCount64 < deadline);
+                    await Task.Delay(50, runCts.Token);
+                }
+
+                // 2a. 对端停止产出新采样超过保鲜窗：节点仍在线且租约有效 -> WaitingPeer，Link 为 null（不污染回放）
+                sampleB = null;
+                deadline = Environment.TickCount64 + 4000;
+                while (sessA.Status.Sync?.Health != PeerSyncHealth.WaitingPeer)
+                {
+                    Assert.True(Environment.TickCount64 < deadline, $"预期 WaitingPeer，实际={sessA.Status.Phase}/{sessA.Status.Sync?.Health}");
+                    await Task.Delay(60, runCts.Token);
+                }
+                var waiting = sessA.Status;
+                Assert.Equal(PeerPhase.Retrying, waiting.Phase);
+                Assert.Null(waiting.Link);
+                Assert.True(waiting.Sync!.LeaseValid);
+                Assert.Equal(44, waiting.Sync.LastSummaryReading?.Cpu);
+
+                // 恢复对端采样后立即回到 SummaryOnly
+                sampleB = new Reading(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 2, 16, 22, 83, 1200, 2400, 52, 3, AppState.Responsive);
+                deadline = Environment.TickCount64 + 4000;
+                while (sessA.Status.Phase != PeerPhase.SummaryOnly || sessA.Status.Link?.Peer?.Cpu != 52)
+                {
+                    Assert.True(Environment.TickCount64 < deadline);
+                    await Task.Delay(50, runCts.Token);
+                }
+            }
+            finally
+            {
+                runCts.Cancel();
+                try { await Task.WhenAll(tA, tB); } catch (OperationCanceledException) { }
+            }
+
+            // 2b. 用已保存信任重连，并在连接池上触发一次黑洞超时，验证快速恢复与脱敏日志
+            var pairId = Assert.Single(storeA.List()).Id;
+            Interlocked.Exchange(ref dropNextSync, 1);
+            using var recoverCts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var recA = new CoordinatedSession(storeA, () => sampleA with { At = DateTimeOffset.UtcNow },
+                localAddresses: () => ["127.0.0.1"], directListenPort: () => null,
+                diagnosticLog: line => { lock (logsA) logsA.Add(line); })
+            {
+                SyncInterval = TimeSpan.FromMilliseconds(350),
+                SyncRequestTimeout = TimeSpan.FromMilliseconds(450),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+            var recTask = recA.RunAsync(null, pairId, recoverCts.Token);
+            try
+            {
+                var deadline = Environment.TickCount64 + 6000;
+                while (true)
+                {
+                    bool recovered;
+                    lock (logsA) recovered = logsA.Any(l => l.Contains("sync_degraded")) && logsA.Any(l => l.Contains("sync_recovered"));
+                    if (recovered) break;
+                    if (recTask.IsCompleted) await recTask;
+                    Assert.True(Environment.TickCount64 < deadline, "预期记录 sync_degraded 与 sync_recovered");
+                    await Task.Delay(50, recoverCts.Token);
+                }
+                Assert.True(Volatile.Read(ref droppedCount) >= 1);
+            }
+            finally
+            {
+                recoverCts.Cancel();
+                try { await recTask; } catch (OperationCanceledException) { }
+            }
+
+            var trustA = storeA.Get(pairId);
+            lock (logsA)
+            {
+                Assert.Contains(logsA, l => l.Contains("sync_degraded kind=Timeout"));
+                Assert.Contains(logsA, l => l.Contains("sync_recovered priorFailures="));
+                Assert.All(logsA, l =>
+                {
+                    Assert.DoesNotContain("127.0.0.1", l);
+                    Assert.DoesNotContain(trustA.Coordinator!.CoordinatorToken, l);
+                    Assert.DoesNotContain(trustA.Coordinator.E2eeKeyHex, l);
+                    Assert.DoesNotContain("NG2/", l);
+                });
+            }
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            flakyListener.Stop();
+            await proxyTask;
+        }
+
+        // 3. 模拟受控服务端：一次性覆盖多会话乱序摘要、相同端点版本递增不提前唤醒直连、HTML 畸形响应、401 replay_detected、429 冷却及 401 clock_skew
+        var customStore = new DeviceStore(Path.Combine(_dir.FullName, "custom-client"));
+        var customPairId = Guid.NewGuid();
+        var localDevId = Guid.NewGuid();
+        var peerDevId = Guid.NewGuid();
+        var e2eeKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var devToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var mockCert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 1);
+        var mockPin = mockCert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+
+        var step = 0;
+        var requestTicks = new List<long>();
+        long rateLimitResponseTick = 0;
+        long postRateLimitRequestTick = 0;
+        var peerEndpointSession = Guid.NewGuid();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, o => o.UseHttps(mockCert)));
+        var mockApp = builder.Build();
+        mockApp.MapPost("/api/v1/pairs/{pairId:guid}/sync", (HttpContext ctx) =>
+        {
+            var current = Interlocked.Increment(ref step);
+            var nowTick = Environment.TickCount64;
+            lock (requestTicks) requestTicks.Add(nowTick);
+            if (rateLimitResponseTick > 0 && postRateLimitRequestTick == 0)
+                postRateLimitRequestTick = nowTick;
+
+            var nowUtc = DateTimeOffset.UtcNow;
+            var epEnv = PeerSummaryCrypto.EncryptEndpoints(e2eeKey, customPairId, peerDevId, localDevId,
+                peerEndpointSession, current, ["127.0.0.1:48736"], nowUtc, TimeSpan.FromSeconds(30));
+
+            if (current == 1)
+            {
+                // 同批返回旧会话高序号 (seq=50, -4s, Cpu=11) 与新会话低序号 (seq=1, -1s, Cpu=88)
+                var oldSession = Guid.NewGuid();
+                var newSession = Guid.NewGuid();
+                var oldEnv = PeerSummaryCrypto.Encrypt(e2eeKey, customPairId, peerDevId, localDevId, oldSession, 50,
+                    new Reading(nowUtc.AddSeconds(-4), ExitKind.Ethernet, 1, 2, 10, 12, null, 100, 100, 11, 1), nowUtc.AddSeconds(-4));
+                var newEnv = PeerSummaryCrypto.Encrypt(e2eeKey, customPairId, peerDevId, localDevId, newSession, 1,
+                    new Reading(nowUtc.AddSeconds(-1), ExitKind.Wireless, 2, 3, 14, 18, 90, 200, 300, 88, 2), nowUtc.AddSeconds(-1));
+                return Results.Json(new SyncPairResponse(epEnv, current, nowUtc, [oldEnv, newEnv], 20), CoordinatorProtocol.StrictJson);
+            }
+            if (current == 2)
+            {
+                // 端点版本递增但地址相同，验证不会反复打断 CallerDirectLoop 退避
+                return Results.Json(new SyncPairResponse(epEnv, current, nowUtc, [], 20), CoordinatorProtocol.StrictJson);
+            }
+            if (current == 3)
+            {
+                // 返回畸形 HTML 200，验证不崩溃会话
+                return Results.Text("<html>captive portal</html>", "text/html");
+            }
+            if (current == 4)
+            {
+                // 返回 401 replay_detected，验证不误判为撤销信任而是重试恢复
+                return Results.Json(new { error = "replay_detected" }, CoordinatorProtocol.StrictJson, statusCode: 401);
+            }
+            if (current == 5)
+            {
+                // 返回 429 Retry-After: 2
+                ctx.Response.Headers["Retry-After"] = "2";
+                Volatile.Write(ref rateLimitResponseTick, Environment.TickCount64);
+                return Results.Json(new { error = "rate_limited" }, CoordinatorProtocol.StrictJson, statusCode: 429);
+            }
+            // 第 6 次返回 401 clock_skew，验证归类为 ClockSkew 而非 TrustRevoked
+            return Results.Json(new { error = "clock_skew" }, CoordinatorProtocol.StrictJson, statusCode: 401);
+        });
+
+        await mockApp.StartAsync();
+        try
+        {
+            var mockUrl = CoordinatorInvitation.NormalizeServerUrl(
+                mockApp.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+            customStore.Add(new DeviceStore.Trust(
+                new Device(customPairId, "mock", "", Host: false, new Uri(mockUrl).Authority),
+                new string('A', 64),
+                new string('B', 64),
+                new DeviceStore.CoordinatorBinding(mockUrl, mockPin, customPairId, localDevId, peerDevId, devToken, e2eeKey)));
+
+            var directFilterCalls = 0;
+            var mockLogs = new List<string>();
+            var customSess = new CoordinatedSession(
+                customStore,
+                () => new Reading(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 1, 10, 12, null, 100, 100, 25, 1),
+                directConnectFilter: _ =>
+                {
+                    Interlocked.Increment(ref directFilterCalls);
+                    return false; // 阻断实际连接，仅观测 CallerDirectLoop 是否被端点版本递增误唤醒
+                },
+                diagnosticLog: line => { lock (mockLogs) mockLogs.Add(line); })
+            {
+                SyncInterval = TimeSpan.FromMilliseconds(260),
+                DirectRetryInterval = TimeSpan.FromSeconds(5),
+                AllowLoopbackDirectEndpoints = true,
+                AllowAnyDirectPort = true
+            };
+
+            using var mockCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            int? observedCpu = null;
+            var runTask = customSess.RunAsync(null, customPairId, mockCts.Token);
+            while (!runTask.IsCompleted)
+            {
+                if (customSess.Status.Link?.Peer?.Cpu is { } cpu) observedCpu = cpu;
+                await Task.Delay(30, mockCts.Token);
+            }
+
+            var finalEx = await Assert.ThrowsAsync<AuthenticationException>(() => runTask);
+            Assert.Equal(CoordinatorFailureKind.ClockSkew, CoordinatorFailureClassifier.Classify(finalEx).Kind);
+            Assert.Equal(88, observedCpu); // 新会话低序号 (Cpu=88) 未被旧会话高序号 (Cpu=11) 覆盖
+            Assert.Equal(1, Volatile.Read(ref directFilterCalls)); // 相同端点版本递增未提前唤醒直连退避
+            Assert.True(postRateLimitRequestTick - rateLimitResponseTick >= 1800,
+                $"429 Retry-After 冷却未守住：实际间隔={postRateLimitRequestTick - rateLimitResponseTick}ms");
+            lock (mockLogs)
+            {
+                Assert.Contains(mockLogs, l => l.Contains("sync_degraded kind=ResponseFormatError"));
+                Assert.All(mockLogs, l => Assert.DoesNotContain("127.0.0.1", l));
+            }
+        }
+        finally
+        {
+            await mockApp.StopAsync();
+            await mockApp.DisposeAsync();
+        }
     }
 }
