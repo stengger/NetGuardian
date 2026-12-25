@@ -350,4 +350,43 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="DiagnosticStatusPillBorderStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tone}" Value="Healthy">
+                    <Setter Property="Background" Value="{DynamicResource WifiConnectedBadgeBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                    <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                    <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Info">
+                    <Setter Property="Background" Value="{DynamicResource WifiPriorityBadgeBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DiagnosticStatusPillTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tone}" Value="Healthy">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusHealthyBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Warning">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Danger">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="Info">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
 </ResourceDictionary>

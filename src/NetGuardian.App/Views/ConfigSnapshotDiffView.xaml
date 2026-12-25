@@ -6,44 +6,7 @@
              Focusable="False" UseLayoutRounding="True"
              FontFamily="{DynamicResource AppFontFamily}" FontSize="{DynamicResource FontBody}">
     <UserControl.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="../Themes/Common.xaml" />
-            </ResourceDictionary.MergedDictionaries>
-            <Style x:Key="ImpactPillBorder" TargetType="Border">
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Padding" Value="8,2" />
-                <Setter Property="VerticalAlignment" Value="Center" />
-                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
-                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
-                        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Tone}" Value="Info">
-                        <Setter Property="Background" Value="{DynamicResource WifiPriorityBadgeBrush}" />
-                    </DataTrigger>
-                </Style.Triggers>
-            </Style>
-            <Style x:Key="ImpactPillText" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="{DynamicResource FontCaption}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding Tone}" Value="Danger">
-                        <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Tone}" Value="Warning">
-                        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Tone}" Value="Info">
-                        <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
-                    </DataTrigger>
-                </Style.Triggers>
-            </Style>
-        </ResourceDictionary>
+        <ResourceDictionary Source="../Themes/Common.xaml" />
     </UserControl.Resources>
 
     <Grid>
@@ -119,8 +82,8 @@
                             <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0,0,0,8">
                                 <StackPanel>
                                     <WrapPanel VerticalAlignment="Center">
-                                        <Border Style="{StaticResource ImpactPillBorder}" Margin="0,0,8,4">
-                                            <TextBlock Text="{Binding ImpactText}" Style="{StaticResource ImpactPillText}" />
+                                        <Border Style="{StaticResource DiagnosticStatusPillBorderStyle}" Margin="0,0,8,4">
+                                            <TextBlock Text="{Binding ImpactText}" Style="{StaticResource DiagnosticStatusPillTextStyle}" />
                                         </Border>
                                         <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4" Padding="8,2" Margin="0,0,8,4">
                                             <TextBlock Text="{Binding CategoryText}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
