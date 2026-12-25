@@ -244,39 +244,3 @@ public sealed class CoordinatorHttpClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 }
-
-/// <summary>实现 IPeerCoordinator，按已保存信任从自建协调节点拉取并端到端验签对端候选直连端点。</summary>
-public sealed class CoordinatorEndpointResolver(
-    DeviceStore store,
-    int expectedDirectPort = CoordinatorProtocol.DefaultDirectPort,
-    bool allowLoopback = false,
-    bool allowAnyPort = false) : IPeerCoordinator
-{
-    public async Task<IReadOnlyList<IPEndPoint>> ResolveAsync(Guid device, CancellationToken token)
-    {
-        var trust = store.Get(device);
-        var binding = trust.Coordinator ?? throw new InvalidOperationException("该设备未绑定协调节点。");
-        using var client = new CoordinatorHttpClient(binding.ServerUrl, binding.ServerCertPin);
-        var response = await client.SyncPairAsync(binding.PairId, binding.CoordinatorToken,
-            new SyncPairRequest(null, null, false), token).ConfigureAwait(false);
-        if (response.PeerEndpoints == null) return [];
-        try
-        {
-            var (endpoints, _) = PeerSummaryCrypto.DecryptEndpoints(
-                binding.E2eeKeyHex,
-                binding.PairId,
-                binding.PeerDeviceId,
-                binding.LocalDeviceId,
-                response.PeerEndpoints,
-                DateTimeOffset.UtcNow,
-                expectedDirectPort,
-                allowLoopback,
-                allowAnyPort);
-            return endpoints;
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException or InvalidDataException or JsonException)
-        {
-            return [];
-        }
-    }
-}

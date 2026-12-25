@@ -11,11 +11,6 @@ public sealed record Device(Guid Id, string Name, string Address, bool Host, str
     public bool UsesCoordinator => !string.IsNullOrWhiteSpace(CoordinatorHost);
 }
 
-public interface IPeerCoordinator
-{
-    Task<IReadOnlyList<IPEndPoint>> ResolveAsync(Guid device, CancellationToken token);
-}
-
 public sealed class DeviceStore(string directory)
 {
     internal sealed record CoordinatorBinding(

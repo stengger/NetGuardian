@@ -581,8 +581,14 @@ public sealed class PeerCoordinatorTests : IDisposable
                 sessB.Status is { Phase: PeerPhase.Connected, Link.EffectiveMode: LinkMode.Direct, Link.Rtt: not null },
                 "换网后自动重新发现并恢复直连", 12000);
 
-            var resolved = await new CoordinatorEndpointResolver(callerStore, allowLoopback: true, allowAnyPort: true)
-                .ResolveAsync(pairId, cts.Token);
+            var callerBinding = callerStore.Get(pairId).Coordinator!;
+            var syncEndpoints = await admin.SyncPairAsync(callerBinding.PairId, callerBinding.CoordinatorToken,
+                new SyncPairRequest(null, null, false), cts.Token);
+            Assert.NotNull(syncEndpoints.PeerEndpoints);
+            var (resolved, _) = PeerSummaryCrypto.DecryptEndpoints(
+                callerBinding.E2eeKeyHex, callerBinding.PairId, callerBinding.PeerDeviceId, callerBinding.LocalDeviceId,
+                syncEndpoints.PeerEndpoints, DateTimeOffset.UtcNow, CoordinatorProtocol.DefaultDirectPort,
+                allowLoopback: true, allowAnyPort: true);
             Assert.Contains(resolved, ep => ep.Port == activeHostListenPort.Value);
 
             var revoked = await admin.AdminRevokePairAsync(host.AdminToken, pairId, cts.Token);
