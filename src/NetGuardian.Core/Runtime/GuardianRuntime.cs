@@ -39,7 +39,9 @@ public sealed class MonitoringLease : IDisposable
 
 public sealed record GuardianStatus(int ProcessId, DateTimeOffset ProcessStartedAt, DateTimeOffset HeartbeatAt, string State,
     bool IsChecking, NetGuardian.Core.Models.ConnectivityReport? Report = null, int FailureStreak = 0, DateTimeOffset? NextCheckAt = null,
-    int ControlProtocolVersion = 0);
+    int ControlProtocolVersion = 0, string? RunAccountKind = null, int FailedRecoveryRounds = 0,
+    DateTimeOffset? DeviceFaultSinceUtc = null, DateTimeOffset? RecoveryCooldownUntilUtc = null,
+    DateTimeOffset? HighRiskCooldownUntilUtc = null);
 
 public static class GuardianStatusStore
 {

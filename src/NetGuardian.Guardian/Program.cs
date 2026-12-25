@@ -152,6 +152,22 @@ var operation = "启动守护";
 ConnectivityReport? lastReport = null;
 var progressTicks = DateTimeOffset.UtcNow.UtcTicks;
 var processStartedAt = new DateTimeOffset(Process.GetCurrentProcess().StartTime);
+static string ResolveRunAccountKind()
+{
+    try
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.IsSystem) return "SYSTEM";
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)
+            ? "ElevatedAdmin"
+            : "StandardUser";
+    }
+    catch
+    {
+        return "Unknown";
+    }
+}
+var runAccountKind = ResolveRunAccountKind();
 var wifi = new WifiClient();
 var profileInventory = new WifiProfileInventory(false, []);
 var nextInventoryCheck = DateTimeOffset.MinValue;
@@ -316,7 +332,7 @@ using var control = new GuardianControlSession(directory, lease,
 
 try
 {
-    log.Write($"后台守护启动，进程 {Environment.ProcessId}，版本 {typeof(MonitoringEngine).Assembly.GetName().Version}，配置 {Path.GetFileName(settingsPath)}，机器配置={useMachineCredentials}");
+    log.Write($"后台守护启动，进程 {Environment.ProcessId}，版本 {typeof(MonitoringEngine).Assembly.GetName().Version}，配置 {Path.GetFileName(settingsPath)}，机器配置={useMachineCredentials}，运行身份={runAccountKind}");
     var webhookUnreadableLogged = false;
     if (settings.Notifications.WebhookSecretUnreadable)
     {
@@ -373,7 +389,9 @@ try
         operation = "写入 guardian-status.json";
         var statusWritten = GuardianStatusStore.TryWrite(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : Volatile.Read(ref state), engine.IsChecking,
-            Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion),
+            Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion,
+            runAccountKind, engine.FailedRecoveryRounds, deviceFailures.FailedSince,
+            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc),
             out var statusWriteError);
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
         else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");
@@ -425,7 +443,7 @@ finally
         log.Write("后台停止等待超过90秒，放弃等待并释放进程锁，由计划任务负责后续恢复。");
     }
     await DrainNotificationsAsync();
-    try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false)); }
+    try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false, RunAccountKind: runAccountKind)); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"无法记录停止状态：{ex.Message}"); }
 }
 return 0;

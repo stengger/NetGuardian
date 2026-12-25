@@ -986,7 +986,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 EngineLog(args[0]?.ToString() ?? _localizer.T("CheckFailedLog"), UiLogLevel.Error);
                 break;
             case EngineEventKind.RecoveryCooldownActive:
-                EngineLog(string.Format(_localizer.T("RecoveryCooldownActive"), FormatDuration((TimeSpan)args[0]!)));
+                if (args.Count >= 4 && args[3] is true && args[1] is int failedRounds && args[2] is int targetRounds)
+                {
+                    EngineLog(string.Format(_localizer.T("RecoveryCooldownActiveWithEscalation"),
+                        FormatDuration((TimeSpan)args[0]!), failedRounds, targetRounds));
+                }
+                else
+                {
+                    EngineLog(string.Format(_localizer.T("RecoveryCooldownActive"), FormatDuration((TimeSpan)args[0]!)));
+                }
                 break;
             case EngineEventKind.RecoveryStarted:
                 _journal.RecordRecoveryStarted(args[0] is int streak ? streak : 0);
@@ -1060,7 +1068,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 break;
             }
             case EngineEventKind.RecoveryNoActionsEnabled:
-                EngineLog(_localizer.T("RecoveryNoActionsEnabled"));
+                if (args.Count > 0 && args[0] is string noActionReason && !string.IsNullOrWhiteSpace(noActionReason))
+                    EngineLog(string.Format(_localizer.T("RecoveryNoActionsEnabledWithReason"), noActionReason));
+                else
+                    EngineLog(_localizer.T("RecoveryNoActionsEnabled"));
                 break;
             case EngineEventKind.RecoveryFailed:
             {
@@ -1838,9 +1849,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         return string.IsNullOrWhiteSpace(ssid) ? _localizer.T("HiddenWifi") : ssid;
     }
 
+    private DateTimeOffset? _foregroundDeviceFaultSinceUtc;
+
     private void ApplyReport(ConnectivityReport report, ConnectivityReportOrigin origin = ConnectivityReportOrigin.Foreground, bool forceRefresh = false)
     {
         if (_resourcesCleaned) return;
+        if (origin == ConnectivityReportOrigin.Foreground)
+        {
+            if (report.State == NetworkState.AdapterFault) _foregroundDeviceFaultSinceUtc ??= DateTimeOffset.UtcNow;
+            else _foregroundDeviceFaultSinceUtc = null;
+        }
         var unchanged = _reportSelection.Report?.CheckedAt == report.CheckedAt && _reportSelection.Origin == origin;
         if (!_reportSelection.TryAccept(report, origin) || unchanged && !forceRefresh) return;
         RenderDashboardMetrics(report);
@@ -1852,6 +1870,28 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (activePage == WorkspacePageKind.Quality) TryAutoPreviewQualityFromMonitor();
         else if (activePage == WorkspacePageKind.DiagnosticReport && _diagnosticSession.Result is null && !_diagnosticSession.IsBusy)
             RefreshDiagnosticReportUi();
+    }
+
+    private void UpdateRecoveryWaitSummary(GuardianStatus? background, bool hasBackground)
+    {
+        if (_reportSelection.Report is not { } report) return;
+        var baseSummary = LocalizeSummary(report.Summary);
+        if (report.Ok)
+        {
+            SummaryText.Text = baseSummary;
+            return;
+        }
+        var nowUtc = DateTimeOffset.UtcNow;
+        var hint = hasBackground && background is not null
+            ? RecoveryWaitPresentation.BuildHint(
+                report.State, _settings.Policy, background.FailedRecoveryRounds,
+                background.DeviceFaultSinceUtc, background.RecoveryCooldownUntilUtc,
+                background.HighRiskCooldownUntilUtc, nowUtc, _localizer)
+            : RecoveryWaitPresentation.BuildHint(
+                report.State, _settings.Policy, _engine.FailedRecoveryRounds,
+                _foregroundDeviceFaultSinceUtc, _engine.RecoveryCooldownUntilUtc,
+                _engine.HighRiskCooldownUntilUtc, nowUtc, _localizer);
+        SummaryText.Text = string.IsNullOrWhiteSpace(hint) ? baseSummary : $"{baseSummary} · {hint}";
     }
 
     private string StateText(NetworkState state)
@@ -2386,12 +2426,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if (!_isNetworkActionRunning && background.State != "ManualControl" && background.Report is { } report)
                 ApplyReport(report, ConnectivityReportOrigin.Background);
+            UpdateRecoveryWaitSummary(background, hasBackground: true);
             FailureStreakText.Text = background.FailureStreak.ToString();
             NextCheckText.Text = background.NextCheckAt.HasValue
                 ? FormatDuration(background.NextCheckAt.Value > DateTimeOffset.Now ? background.NextCheckAt.Value - DateTimeOffset.Now : TimeSpan.Zero)
                 : "—";
             return;
         }
+        UpdateRecoveryWaitSummary(null, hasBackground: false);
         FailureStreakText.Text = _engine.FailureStreak.ToString();
 
         if (_engine.IsMonitoring && _engine.NextCheckAt.HasValue)

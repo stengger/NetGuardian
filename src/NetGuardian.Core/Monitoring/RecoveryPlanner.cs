@@ -76,10 +76,11 @@ public static class RecoveryPlanner
         return RecoveryDecision.Proceed;
     }
 
-    /// <summary>仅在完整恢复冷却内复扫，是否能发出请求仍取决于本次候选。</summary>
+    /// <summary>仅在完整恢复冷却内复扫，是否能发出请求仍取决于本次候选；明确 PnP 设备启动故障期间跳过无意义的备用 Wi-Fi 续扫。</summary>
     internal static bool ShouldRetryBackupSwitch(RecoveryDecision decision, MonitorPolicy policy,
-        DateTimeOffset? lastSwitchAt, DateTimeOffset now, TimeSpan interval) =>
-        decision.Kind == RecoveryDecisionKind.CooldownActive && policy.EnableAutoSwitch
+        DateTimeOffset? lastSwitchAt, DateTimeOffset now, TimeSpan interval, bool explicitPnpDeviceFault = false) =>
+        !explicitPnpDeviceFault
+        && decision.Kind == RecoveryDecisionKind.CooldownActive && policy.EnableAutoSwitch
         && lastSwitchAt is { } last && now - last >= interval && !policy.IsRecoverySuppressed(now, out _);
 
     /// <summary>
@@ -144,23 +145,35 @@ public static class RecoveryPlanner
             || (diagnostics.AdapterEnabled == true && diagnostics.SoftwareRadioOn == false);
     }
 
+    /// <summary>识别明确的 PnP 设备启动故障（如代码 10/43，排除代码 22 管理禁用）。</summary>
+    public static bool IsExplicitPnpDeviceFault(NetworkState state, WifiAdapterDiagnostics? diagnostics) =>
+        state == NetworkState.AdapterFault && diagnostics?.ProblemCode is > 0 and not 22;
+
+    /// <summary>明确 PnP 设备启动故障且本轮无可执行低风险动作时，可跳过额外普通轮次累计，直接进入受保护的高风险评估。</summary>
+    public static bool ShouldFastTrackHighRisk(MonitorPolicy policy, NetworkState state,
+        WifiAdapterDiagnostics? diagnostics, bool lowRiskAttempted) =>
+        policy.EnableHighRiskRecovery && !lowRiskAttempted && IsExplicitPnpDeviceFault(state, diagnostics);
+
     /// <summary>
     /// Decides whether high-risk recovery (WLAN service / adapter restart) may run.
-    /// Requires the master switch, a minimum number of fully-failed low-risk rounds,
+    /// Requires the master switch, a minimum number of fully-failed low-risk rounds
+    /// (or 1 round when fast-tracking an explicit PnP device startup fault),
     /// and an independent long cooldown.
     /// </summary>
     public static HighRiskDecision EvaluateHighRisk(
         MonitorPolicy policy,
         int failedRecoveryRounds,
         DateTimeOffset? lastHighRiskAt,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool isExplicitDeviceFault = false)
     {
         if (!policy.EnableHighRiskRecovery)
         {
             return new HighRiskDecision(HighRiskDecisionKind.NotEnabled, TimeSpan.Zero);
         }
 
-        if (failedRecoveryRounds < policy.HighRiskAfterFailedRounds)
+        var requiredRounds = isExplicitDeviceFault ? 1 : policy.HighRiskAfterFailedRounds;
+        if (failedRecoveryRounds < requiredRounds)
         {
             return new HighRiskDecision(HighRiskDecisionKind.BelowRounds, TimeSpan.Zero);
         }

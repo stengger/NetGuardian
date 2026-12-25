@@ -1379,7 +1379,15 @@ public sealed class Localizer
             ["WifiCachedSummary"] = "已显示系统缓存的 {0} 个附近网络（未触发射频扫描，点击「扫描」实时刷新）",
             ["WifiCachedEmpty"] = "系统暂无缓存的附近 Wi-Fi，点击「扫描」可实时刷新。",
             ["MultiTargetAutoRunLabel"] = "进入页面自动检测（快速模式）",
-            ["MultiTargetAutoRunTip"] = "开启后，进入「多目标」页时按轻量快速模式自动检测（60 秒缓存，离开页面自动取消）。"
+            ["MultiTargetAutoRunTip"] = "开启后，进入「多目标」页时按轻量快速模式自动检测（60 秒缓存，离开页面自动取消）。",
+            ["RecoveryCooldownActiveWithEscalation"] = "恢复冷却中，剩余 {0}（已失败 {1}/{2} 轮，冷却后将评估高风险设备恢复）。",
+            ["RecoveryNoActionsEnabledWithReason"] = "本轮恢复无可执行的普通动作：{0}。",
+            ["RecoveryWaitDeviceFaultDuration"] = "设备故障已持续 {0}",
+            ["RecoveryWaitSuppressed"] = "自动恢复已暂停/维护中（{0}）",
+            ["RecoveryWaitHighRiskCooldown"] = "高风险恢复冷却中，剩余 {0}",
+            ["RecoveryWaitCooldownRounds"] = "恢复冷却中，剩余 {0}（已失败 {1}/{2} 轮）",
+            ["RecoveryWaitCooldownSimple"] = "恢复冷却中，剩余 {0}",
+            ["RecoveryWaitHighRiskDisabled"] = "未开启高风险设备恢复"
         },
         ["en-US"] = new()
         {
@@ -2756,7 +2764,15 @@ public sealed class Localizer
             ["WifiCachedSummary"] = "Showing {0} cached nearby networks (no RF scan; click Scan to refresh live)",
             ["WifiCachedEmpty"] = "No cached nearby Wi-Fi networks yet. Click Scan to refresh live.",
             ["MultiTargetAutoRunLabel"] = "Auto-run on open (quick)",
-            ["MultiTargetAutoRunTip"] = "Automatically runs a lightweight quick check when opening Multi-Target (60s cache, canceled on tab leave)."
+            ["MultiTargetAutoRunTip"] = "Automatically runs a lightweight quick check when opening Multi-Target (60s cache, canceled on tab leave).",
+            ["RecoveryCooldownActiveWithEscalation"] = "Recovery cooldown active, {0} remaining ({1}/{2} failed rounds; high-risk device recovery will be evaluated next).",
+            ["RecoveryNoActionsEnabledWithReason"] = "No eligible low-risk recovery actions this round: {0}.",
+            ["RecoveryWaitDeviceFaultDuration"] = "Device fault active for {0}",
+            ["RecoveryWaitSuppressed"] = "Auto-recovery paused/maintenance ({0})",
+            ["RecoveryWaitHighRiskCooldown"] = "High-risk recovery cooldown, {0} left",
+            ["RecoveryWaitCooldownRounds"] = "Recovery cooldown, {0} left ({1}/{2} rounds)",
+            ["RecoveryWaitCooldownSimple"] = "Recovery cooldown, {0} left",
+            ["RecoveryWaitHighRiskDisabled"] = "High-risk device recovery disabled"
         }
     };
 

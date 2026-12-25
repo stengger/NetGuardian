@@ -73,6 +73,7 @@ public static class DiagnosticBundleExporter
         {
             (Path.Combine(baseDir, "guardian-status.json"), "runtime/guardian-status.json"),
             (Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json"),
+            (Path.Combine(baseDir, "alerts", "last-high-risk.json"), "alerts/last-high-risk.json"),
             (Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json")
         };
         foreach (var name in new[] { OptimizationComparisonStore.FileName, AdapterTuningBackupStore.FileName })
@@ -121,6 +122,10 @@ public static class DiagnosticBundleExporter
 
                 Write(new FileDetail("settings.redacted.json"), settingsJson);
                 Write(new FileDetail("environment/proxy-vpn.json"), proxyJson);
+                var recoverySummaryJson = JsonSerializer.Serialize(
+                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc),
+                    new JsonSerializerOptions(JsonOptions) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                Write(new FileDetail("runtime/recovery-summary.json"), recoverySummaryJson);
                 foreach (var (source, detail) in sources)
                 {
                     if (mode == DiagnosticExportMode.Privacy && (detail.ReadFailed || detail.OriginalBytes is null))
@@ -167,6 +172,129 @@ public static class DiagnosticBundleExporter
                 File.Delete(tempZip);
             }
         }
+    }
+
+    private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc)
+    {
+        var statusPath = Path.Combine(baseDir, "guardian-status.json");
+        var budgetPath = Path.Combine(baseDir, "recovery-budget.json");
+        var budgetCorruptPath = budgetPath + ".corrupt";
+        var alertPath = Path.Combine(baseDir, "alerts", "last-high-risk.json");
+
+        GuardianStatus? guardian = null;
+        if (ReadOptionalFile(statusPath, new FileDetail("runtime/guardian-status.json")) is { } statusText)
+        {
+            try { guardian = JsonSerializer.Deserialize<GuardianStatus>(statusText); }
+            catch (JsonException) { }
+        }
+
+        var budgetExists = false;
+        var budgetCorruptExists = false;
+        Dictionary<string, object>? budgetEntries = null;
+        string? budgetReadError = null;
+        try { budgetCorruptExists = File.Exists(budgetCorruptPath); } catch { }
+        var budgetDetail = new FileDetail("runtime/recovery-budget.json");
+        if (ReadOptionalFile(budgetPath, budgetDetail) is { } budgetText)
+        {
+            budgetExists = true;
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(budgetText);
+                if (parsed is not null)
+                {
+                    budgetEntries = new Dictionary<string, object>(StringComparer.Ordinal);
+                    foreach (var pair in parsed.OrderBy(item => item.Key, StringComparer.Ordinal))
+                    {
+                        var cooldown = pair.Key.Equals("ComputerRestart", StringComparison.OrdinalIgnoreCase)
+                            ? TimeSpan.FromHours(24)
+                            : TimeSpan.FromMinutes(Math.Max(1, settings.Policy.HighRiskCooldownMinutes));
+                        var remaining = pair.Value + cooldown - nowUtc;
+                        budgetEntries[pair.Key] = new
+                        {
+                            lastRunUtc = pair.Value,
+                            cooldownRemainingSeconds = remaining > TimeSpan.Zero ? (int)Math.Ceiling(remaining.TotalSeconds) : 0
+                        };
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                budgetReadError = "InvalidJson";
+            }
+        }
+        else if (budgetDetail.ReadFailed)
+        {
+            budgetReadError = budgetDetail.ReadError;
+        }
+
+        object? lastHighRiskAlert = null;
+        if (ReadOptionalFile(alertPath, new FileDetail("alerts/last-high-risk.json")) is { } alertText)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(alertText);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    lastHighRiskAlert = new
+                    {
+                        timestamp = root.TryGetProperty("Timestamp", out var ts) ? ts.GetString() : null,
+                        action = root.TryGetProperty("Action", out var act) ? act.GetString() : null,
+                        commandOk = root.TryGetProperty("CommandOk", out var cmd) && cmd.ValueKind == JsonValueKind.True,
+                        networkOkAfter = root.TryGetProperty("NetworkOkAfter", out var net) && net.ValueKind == JsonValueKind.True,
+                        stateBefore = root.TryGetProperty("StateBefore", out var sb) ? sb.GetString() : null,
+                        stateAfter = root.TryGetProperty("StateAfter", out var sa) ? sa.GetString() : null
+                    };
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        var suppressed = settings.Policy.IsRecoverySuppressed(nowUtc.ToLocalTime(), out var suppressReason);
+        return new
+        {
+            capturedAtUtc = nowUtc,
+            guardian = new
+            {
+                statusPresent = guardian is not null,
+                processId = guardian?.ProcessId,
+                runAccountKind = string.IsNullOrWhiteSpace(guardian?.RunAccountKind) ? "Unknown" : guardian!.RunAccountKind,
+                state = guardian?.State,
+                isChecking = guardian?.IsChecking ?? false,
+                heartbeatAtUtc = guardian?.HeartbeatAt,
+                failureStreak = guardian?.FailureStreak ?? 0,
+                failedRecoveryRounds = guardian?.FailedRecoveryRounds ?? 0,
+                deviceFaultSinceUtc = guardian?.DeviceFaultSinceUtc,
+                recoveryCooldownUntilUtc = guardian?.RecoveryCooldownUntilUtc,
+                highRiskCooldownUntilUtc = guardian?.HighRiskCooldownUntilUtc
+            },
+            policySnapshot = new
+            {
+                settings.Policy.CheckIntervalSeconds,
+                settings.Policy.ConsecutiveFailuresBeforeRecovery,
+                settings.Policy.RecoveryCooldownSeconds,
+                settings.Policy.EnableHighRiskRecovery,
+                settings.Policy.EnableWlanServiceRestart,
+                settings.Policy.EnableAdapterRestart,
+                settings.Policy.HighRiskAfterFailedRounds,
+                settings.Policy.HighRiskCooldownMinutes,
+                settings.Policy.PreferEthernetWhenHealthy,
+                settings.EnableComputerRestart,
+                settings.DeviceFailureMinutesBeforeRestart,
+                settings.Policy.PauseRecoveryUntilUtc,
+                settings.Policy.EnableMaintenanceWindow,
+                recoverySuppressedNow = suppressed,
+                recoverySuppressReason = suppressed ? suppressReason : null
+            },
+            highRiskBudget = new
+            {
+                fileExists = budgetExists,
+                corruptBackupExists = budgetCorruptExists,
+                readError = budgetReadError,
+                entries = budgetEntries ?? new Dictionary<string, object>()
+            },
+            lastHighRiskAlert
+        };
     }
 
     private static object BuildRedactedSettingsPayload(AppSettings settings)

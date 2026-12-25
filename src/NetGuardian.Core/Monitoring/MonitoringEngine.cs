@@ -79,7 +79,32 @@ public sealed partial class MonitoringEngine : IDisposable
     public bool IsMonitoring { get; private set; }
     public bool IsChecking { get; private set; }
     public int FailureStreak => _failureStreak;
+    public int FailedRecoveryRounds => Volatile.Read(ref _failedRecoveryRounds);
     public DateTimeOffset? NextCheckAt { get; private set; }
+
+    public DateTimeOffset? RecoveryCooldownUntilUtc
+    {
+        get
+        {
+            DateTimeOffset? last;
+            lock (_lifecycle) last = _lastRecoveryAttemptAt;
+            if (last is null) return null;
+            var until = last.Value.AddSeconds(Math.Max(0, _policyProvider().RecoveryCooldownSeconds)).ToUniversalTime();
+            return until > _time.GetUtcNow() ? until : null;
+        }
+    }
+
+    public DateTimeOffset? HighRiskCooldownUntilUtc
+    {
+        get
+        {
+            DateTimeOffset? last;
+            lock (_lifecycle) last = _lastHighRiskAt;
+            if (last is null) return null;
+            var until = last.Value.AddMinutes(Math.Max(0, _policyProvider().HighRiskCooldownMinutes)).ToUniversalTime();
+            return until > _time.GetUtcNow() ? until : null;
+        }
+    }
 
     /// <summary>How long to wait for a switched profile to actually connect.</summary>
     public TimeSpan WifiValidationTimeout { get; set; } = TimeSpan.FromSeconds(20);
@@ -258,6 +283,7 @@ public sealed partial class MonitoringEngine : IDisposable
             var policy = _policyProvider();
             ConnectivityReport? report = lightweight ? await TryLightweightCheckAsync(policy, token) : null;
             string? adapterName = null;
+            WifiAdapterDiagnostics? wifiDiagnostics = null;
             using var probeDeadline = new CancellationTokenSource(FullProbeTimeout);
             using var probeCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, probeDeadline.Token);
             var probeToken = probeCancellation.Token;
@@ -265,7 +291,7 @@ public sealed partial class MonitoringEngine : IDisposable
             {
                 if (report?.Ok != true)
                 {
-                    var wifiDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(probeToken).WaitAsync(probeToken);
+                    wifiDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(probeToken).WaitAsync(probeToken);
                     // 续试轮只读设备状态，不能借助初始诊断绕过完整恢复冷却。
                     if (_lastBackupSwitchAt is null || !policy.EnableAutoSwitch ||
                         RecoveryPlanner.Evaluate(policy, false, IsMonitoring, _failureStreak,
@@ -306,7 +332,7 @@ public sealed partial class MonitoringEngine : IDisposable
             CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
             token.ThrowIfCancellationRequested();
             if (report.WifiQueryFailed) return;
-            await TryRecoverIfNeededAsync(policy, report, adapterName, roundDeadline, token);
+            await TryRecoverIfNeededAsync(policy, report, adapterName, wifiDiagnostics, roundDeadline, token);
             if (report.Ok && IsMonitoring && !policy.IsRecoverySuppressed(_time.GetLocalNow(), out _))
             {
                 await TryPrimaryWifiFailbackIfDueAsync(policy, report.CurrentSsid, token);
@@ -372,17 +398,20 @@ public sealed partial class MonitoringEngine : IDisposable
     }
 
     private async Task TryRecoverIfNeededAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName,
-        DateTimeOffset roundDeadline, CancellationToken cancellationToken)
+        WifiAdapterDiagnostics? wifiDiagnostics, DateTimeOffset roundDeadline, CancellationToken cancellationToken)
     {
         var decision = RecoveryPlanner.Evaluate(
             policy, report.Ok, IsMonitoring, _failureStreak, _lastRecoveryAttemptAt, _time.GetLocalNow());
+        var explicitPnpFault = RecoveryPlanner.IsExplicitPnpDeviceFault(report.State, wifiDiagnostics);
 
         if (decision.Kind == RecoveryDecisionKind.CooldownActive)
         {
-            Raise(EngineEventKind.RecoveryCooldownActive, decision.CooldownRemaining);
             var latest = _policyProvider();
+            var targetRounds = explicitPnpFault ? 1 : latest.HighRiskAfterFailedRounds;
+            var willEscalate = latest.EnableHighRiskRecovery && RecoveryPlanner.IsDeviceLayerFailure(report.State);
+            Raise(EngineEventKind.RecoveryCooldownActive, decision.CooldownRemaining, _failedRecoveryRounds, targetRounds, willEscalate);
             if (RecoveryPlanner.ShouldRetryBackupSwitch(decision, latest, _lastBackupSwitchAt,
-                _time.GetLocalNow(), BackupSwitchRetryInterval))
+                _time.GetLocalNow(), BackupSwitchRetryInterval, explicitPnpFault))
             {
                 await TrySwitchWifiAsync(latest, report.CurrentSsid, cancellationToken, new(StringComparer.Ordinal),
                     roundDeadline, retry: true);
@@ -402,18 +431,19 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        _lastRecoveryAttemptAt = _time.GetLocalNow();
+        lock (_lifecycle) _lastRecoveryAttemptAt = _time.GetLocalNow();
         ResetBackupRetry();
-        await AttemptRecoveryAsync(policy, report, adapterName, roundDeadline, cancellationToken);
+        await AttemptRecoveryAsync(policy, report, adapterName, wifiDiagnostics, roundDeadline, cancellationToken);
     }
 
     private async Task AttemptRecoveryAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName,
-        DateTimeOffset roundDeadline, CancellationToken cancellationToken)
+        WifiAdapterDiagnostics? wifiDiagnostics, DateTimeOffset roundDeadline, CancellationToken cancellationToken)
     {
         var currentSsid = report.CurrentSsid;
         var attempted = false;
         var portalAttempted = new HashSet<string>(StringComparer.Ordinal);
         var skipCurrentReconnect = false;
+        var explicitPnpFault = RecoveryPlanner.IsExplicitPnpDeviceFault(report.State, wifiDiagnostics);
         Raise(EngineEventKind.RecoveryStarted, _failureStreak);
 
         if (policy.EnableDnsFlush && report.State == NetworkState.DnsIssue)
@@ -555,7 +585,7 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         bool? nearbyNetworks = null;
-        if (policy.EnableAutoSwitch)
+        if (policy.EnableAutoSwitch && !explicitPnpFault)
         {
             var switched = await TrySwitchWifiAsync(policy, currentSsid, cancellationToken, portalAttempted, roundDeadline);
             nearbyNetworks = switched.NearbyNetworks;
@@ -563,9 +593,19 @@ public sealed partial class MonitoringEngine : IDisposable
             if (switched.Connected) return;
         }
 
-        if (!attempted)
+        var fastTrackHighRisk = RecoveryPlanner.ShouldFastTrackHighRisk(policy, report.State, wifiDiagnostics, attempted);
+        if (fastTrackHighRisk)
         {
-            Raise(EngineEventKind.RecoveryNoActionsEnabled);
+            Observe(IncidentStepKind.ActionResult, adapterName,
+                $"检测到明确无线设备故障（PnP 代码 {wifiDiagnostics?.ProblemCode}），跳过低风险切网并立即评估高风险设备恢复。");
+        }
+        else if (!attempted)
+        {
+            var noActionReason = explicitPnpFault
+                ? $"无线设备存在 PnP 代码 {wifiDiagnostics?.ProblemCode} 故障，且未开启高风险设备恢复"
+                : null;
+            if (noActionReason is not null) Raise(EngineEventKind.RecoveryNoActionsEnabled, noActionReason);
+            else Raise(EngineEventKind.RecoveryNoActionsEnabled);
         }
 
         Raise(EngineEventKind.RecoveryFailed);
@@ -587,10 +627,11 @@ public sealed partial class MonitoringEngine : IDisposable
             }
         }
         _failedRecoveryRounds++;
-        await TryHighRiskRecoveryAsync(policy, report, adapterName, cancellationToken);
+        await TryHighRiskRecoveryAsync(policy, report, adapterName, fastTrackHighRisk, cancellationToken);
     }
 
-    private async Task TryHighRiskRecoveryAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName, CancellationToken cancellationToken)
+    private async Task TryHighRiskRecoveryAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName,
+        bool fastTrackExplicitFault, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!RecoveryPlanner.IsDeviceLayerFailure(report.State)) return;
@@ -603,7 +644,8 @@ public sealed partial class MonitoringEngine : IDisposable
             Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wiredAdapter ?? "Ethernet");
             return;
         }
-        var decision = RecoveryPlanner.EvaluateHighRisk(policy, _failedRecoveryRounds, _lastHighRiskAt, _time.GetLocalNow());
+        var decision = RecoveryPlanner.EvaluateHighRisk(policy, _failedRecoveryRounds, _lastHighRiskAt, _time.GetLocalNow(),
+            isExplicitDeviceFault: fastTrackExplicitFault);
         if (decision.Kind == HighRiskDecisionKind.CooldownActive)
         {
             Raise(EngineEventKind.HighRiskCooldownActive, decision.CooldownRemaining);
@@ -621,12 +663,45 @@ public sealed partial class MonitoringEngine : IDisposable
         report = await ProbeAsync(policy, diagnostics, cancellationToken);
         ObserveReport(report);
         if (!RecoveryPlanner.IsDeviceLayerFailure(report.State)) return;
+        var freshExplicitPnpFault = RecoveryPlanner.IsExplicitPnpDeviceFault(report.State, diagnostics);
+        // 若靠明确 PnP 故障快速通道进入评估，但此刻复测已不再是明确 PnP 故障，则必须回退遵守常规失败轮次门槛。
+        if (fastTrackExplicitFault && !freshExplicitPnpFault
+            && _failedRecoveryRounds < policy.HighRiskAfterFailedRounds)
+        {
+            return;
+        }
         adapterName = diagnostics.AdapterName;
         if (diagnostics.HardwareRadioOn == false || await DeferRestartForNearbyWifiAsync(report, cancellationToken)) return;
         var previousAttempt = _lastHighRiskAt;
+        var adapterFirst = freshExplicitPnpFault && !string.IsNullOrWhiteSpace(diagnostics.DeviceInstanceId)
+            && !string.IsNullOrWhiteSpace(adapterName);
+
+        if (adapterFirst)
+        {
+            // 明确 PnP 启动故障（如代码 10）优先直接重启设备实例，避免先花十几秒重启上层 WlanSvc；
+            // 若设备重启未能消除故障，再回退执行 WlanSvc 重启以完整保留整机兜底前的前置恢复证据。
+            if (RecoveryPlanner.AllowsHighRiskAction(policy, "Adapter", _time.GetLocalNow()) && await RunHighRiskActionAsync(
+                    previousAttempt, report, adapterName, "Adapter",
+                    token => _highRisk.RestartAdapterAsync(adapterName!, token),
+                    isExplicitDeviceFault: true, cancellationToken))
+            {
+                return;
+            }
+
+            if (RecoveryPlanner.AllowsHighRiskAction(policy, "WlanService", _time.GetLocalNow()))
+            {
+                await RunHighRiskActionAsync(
+                    previousAttempt, report, adapterName, "WlanService",
+                    token => _highRisk.RestartWlanServiceAsync(token),
+                    isExplicitDeviceFault: true, cancellationToken);
+            }
+            return;
+        }
+
         if (RecoveryPlanner.AllowsHighRiskAction(policy, "WlanService", _time.GetLocalNow()) && await RunHighRiskActionAsync(
                 previousAttempt, report, adapterName, "WlanService",
-                token => _highRisk.RestartWlanServiceAsync(token), cancellationToken))
+                token => _highRisk.RestartWlanServiceAsync(token),
+                isExplicitDeviceFault: freshExplicitPnpFault, cancellationToken))
         {
             return;
         }
@@ -635,7 +710,8 @@ public sealed partial class MonitoringEngine : IDisposable
         {
             await RunHighRiskActionAsync(
                 previousAttempt, report, adapterName, "Adapter",
-                token => _highRisk.RestartAdapterAsync(adapterName, token), cancellationToken);
+                token => _highRisk.RestartAdapterAsync(adapterName, token),
+                isExplicitDeviceFault: freshExplicitPnpFault, cancellationToken);
         }
     }
 
@@ -656,6 +732,7 @@ public sealed partial class MonitoringEngine : IDisposable
         string? targetAdapter,
         string action,
         Func<CancellationToken, Task<SystemCommandResult>> run,
+        bool isExplicitDeviceFault,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -664,7 +741,7 @@ public sealed partial class MonitoringEngine : IDisposable
             var now = _time.GetLocalNow();
             return IsMonitoring && RecoveryPlanner.AllowsHighRiskAction(_policyProvider(), action, now)
                 && RecoveryPlanner.AllowsHighRiskAction(current, action, now)
-                && RecoveryPlanner.EvaluateHighRisk(current!, _failedRecoveryRounds, previousAttempt, now).Kind == HighRiskDecisionKind.Proceed;
+                && RecoveryPlanner.EvaluateHighRisk(current!, _failedRecoveryRounds, previousAttempt, now, isExplicitDeviceFault).Kind == HighRiskDecisionKind.Proceed;
         }
         var policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy)) return true;
@@ -680,7 +757,7 @@ public sealed partial class MonitoringEngine : IDisposable
         {
             // 服务内部会在取消后执行有独立时限的必要收尾；完成前继续持有检查锁。
             commandResult = await run(cancellationToken);
-            _lastHighRiskAt = _time.GetLocalNow();
+            lock (_lifecycle) _lastHighRiskAt = _time.GetLocalNow();
         }
         catch (OperationCanceledException) { throw; }
         catch (RecoveryBudgetDeniedException denied)
@@ -699,7 +776,7 @@ public sealed partial class MonitoringEngine : IDisposable
             ObserveReport(check);
             return !RecoveryPlanner.IsDeviceLayerFailure(check.State) || fresh.HardwareRadioOn == false
                 || !string.Equals(targetAdapter, fresh.AdapterName, StringComparison.OrdinalIgnoreCase)
-                || action == "WlanService" && await DeferRestartForNearbyWifiAsync(check, cancellationToken);
+                || (action == "WlanService" || isExplicitDeviceFault) && await DeferRestartForNearbyWifiAsync(check, cancellationToken);
         }
         cancellationToken.ThrowIfCancellationRequested();
         await DelayAsync(HighRiskSettleDelay, cancellationToken);
@@ -720,7 +797,7 @@ public sealed partial class MonitoringEngine : IDisposable
         return reportAfter.Ok || !RecoveryPlanner.IsDeviceLayerFailure(reportAfter.State)
             || diagnostics.HardwareRadioOn == false
             || !string.Equals(diagnostics.AdapterName, targetAdapter, StringComparison.OrdinalIgnoreCase)
-            || action == "WlanService" && await DeferRestartForNearbyWifiAsync(reportAfter, cancellationToken);
+            || (action == "WlanService" || isExplicitDeviceFault) && await DeferRestartForNearbyWifiAsync(reportAfter, cancellationToken);
     }
 
     private void ReportBudgetDenied(string action, RecoveryBudgetReservation reservation)
@@ -867,8 +944,10 @@ public sealed partial class MonitoringEngine : IDisposable
         {
             if (attempt is not null)
             {
-                attempt.BudgetExpired = roundDeadline is { } deadlineAt && _time.GetUtcNow() >= deadlineAt;
-                attempt.Error = _wifi.LastConnectionFailure ?? "超时";
+                // 当候选超时已被剩余切换预算截短（timeout < WifiValidationTimeout）时，子定时器触发即代表整轮预算耗尽，避免与外层 window 定时器微小竞态导致多发下一条请求。
+                attempt.BudgetExpired = roundDeadline is { } deadlineAt
+                    && (_time.GetUtcNow() >= deadlineAt || timeout < WifiValidationTimeout);
+                attempt.Error = _wifi.LastConnectionFailure ?? (attempt.BudgetExpired ? "切换预算耗尽" : "超时");
             }
             Observe(IncidentStepKind.ActionResult, ssid, "连接或公网验证超时");
             Raise(EngineEventKind.CheckError, $"网络“{ssid}”在 {timeout.TotalSeconds:g} 秒内未完成连接或公网验证。");

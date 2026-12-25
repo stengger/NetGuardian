@@ -56,6 +56,12 @@ public sealed class ReplayReleaseNotesTests
     public void WiFi缓存与多目标自动加载版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 12, 0), new(1, 12, 1), ["Wi-Fi 页自动展示系统缓存附近网络", "多目标诊断页轻量自动检测与就地开关"], "2026-12-25-release-1.12.1.md");
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 明确设备故障快速升级版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 12, 1), new(1, 12, 2), ["明确无线设备故障（如代码 10）快速升级恢复", "恢复等待状态与诊断包证据增强"], "2026-12-25-release-1.12.2.md");
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

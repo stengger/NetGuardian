@@ -216,4 +216,77 @@ public sealed class AutoLoadAndIpInfoTests
             DesktopFixture.Save(window, $"multitarget-autoload-{theme}-{language}.png");
         }, theme);
     }
+
+    [Fact]
+    public void 恢复等待状态提示准确区分暂停高风险冷却与设备故障持续时长()
+    {
+        var nowUtc = new DateTimeOffset(2026, 12, 25, 4, 0, 0, TimeSpan.Zero);
+        var zh = new Localizer();
+        zh.SetLanguage("zh-CN");
+        var en = new Localizer();
+        en.SetLanguage("en-US");
+        var policy = new Core.Models.MonitorPolicy { EnableHighRiskRecovery = true, HighRiskAfterFailedRounds = 2 };
+
+        Assert.Null(RecoveryWaitPresentation.BuildHint(
+            Core.Models.NetworkState.Healthy, policy, 1, nowUtc.AddMinutes(-2), nowUtc.AddSeconds(90), null, nowUtc, zh));
+
+        var cooldownZh = RecoveryWaitPresentation.BuildHint(
+            Core.Models.NetworkState.AdapterFault, policy, 1, nowUtc.AddSeconds(-85), nowUtc.AddSeconds(125), null, nowUtc, zh);
+        Assert.NotNull(cooldownZh);
+        Assert.Contains("1 分 25 秒", cooldownZh);
+        Assert.Contains("2 分 5 秒", cooldownZh);
+        Assert.Contains("1/1", cooldownZh);
+
+        var highRiskEn = RecoveryWaitPresentation.BuildHint(
+            Core.Models.NetworkState.AdapterFault, policy, 1, nowUtc.AddMinutes(-4), nowUtc.AddSeconds(90), nowUtc.AddMinutes(26), nowUtc, en);
+        Assert.NotNull(highRiskEn);
+        Assert.Contains("4m", highRiskEn);
+        Assert.Contains("26m", highRiskEn);
+
+        policy.PauseRecoveryUntilUtc = nowUtc.AddMinutes(30);
+        var pausedZh = RecoveryWaitPresentation.BuildHint(
+            Core.Models.NetworkState.AdapterFault, policy, 0, nowUtc.AddSeconds(-30), null, null, nowUtc, zh);
+        Assert.NotNull(pausedZh);
+        Assert.Contains("暂停", pausedZh);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN", 1180, 760)]
+    [InlineData(ApplicationTheme.Dark, "zh-CN", 1180, 760)]
+    [InlineData(ApplicationTheme.Dark, "en-US", 960, 560)]
+    public void 概览页设备故障冷却与持续时长提示在明暗主题及窄窗下完整可见(
+        ApplicationTheme theme, string language, double width, double height)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, labels);
+            PanelNavigationPresenter.Show(window, "StatusPanel", labels);
+
+            var nowUtc = new DateTimeOffset(2026, 12, 25, 4, 0, 0, TimeSpan.Zero);
+            var policy = new Core.Models.MonitorPolicy { EnableHighRiskRecovery = true, HighRiskAfterFailedRounds = 2 };
+            var hint = RecoveryWaitPresentation.BuildHint(
+                Core.Models.NetworkState.AdapterFault, policy, 1, nowUtc.AddSeconds(-85),
+                nowUtc.AddSeconds(125), nowUtc.AddMinutes(27), nowUtc, labels);
+
+            ((TextBlock)window.FindName("HealthStateText")).Text = labels.T("AdapterFault");
+            AppThemePolicy.BindBrush((TextBlock)window.FindName("HealthStateText"), TextBlock.ForegroundProperty, "StatusDangerBrush");
+            var summary = (TextBlock)window.FindName("SummaryText");
+            summary.Text = $"MediaTek Wi-Fi 7 MT7925 Wireless LAN Card (Code 10) · {hint}";
+            ((TextBlock)window.FindName("FailureStreakText")).Text = "5";
+            ((TextBlock)window.FindName("NextCheckText")).Text = "8 s";
+
+            window.MinWidth = width;
+            window.MinHeight = height;
+            DesktopFixture.Layout(window, width, height);
+            UiTransitionWait.Settle(window);
+
+            Assert.True(summary.IsVisible);
+            var bounds = summary.TransformToAncestor(window).TransformBounds(new Rect(summary.RenderSize));
+            Assert.InRange(bounds.Right, 1, window.ActualWidth);
+            Assert.InRange(bounds.Bottom, 1, window.ActualHeight);
+            DesktopFixture.Save(window, $"adapter-fault-wait-{theme}-{language}.png");
+        }, theme);
+    }
 }

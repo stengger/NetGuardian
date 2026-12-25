@@ -255,7 +255,9 @@ public sealed class DiagnosticRedactionTests : IDisposable
         {
             Assert.Null(snapshotEntry);
             Assert.Null(backupEntry);
-            Assert.Equal(3, archive.Entries.Count);
+            // 基础条目包含 settings.redacted.json、environment/proxy-vpn.json、runtime/recovery-summary.json 与 manifest.json。
+            Assert.NotNull(archive.GetEntry("runtime/recovery-summary.json"));
+            Assert.Equal(4, archive.Entries.Count);
             return;
         }
 
