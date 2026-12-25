@@ -34,8 +34,24 @@ internal static class WorkspaceAutoLoadPolicy
     public static bool ShouldRefreshConfigSnapshot(DateTimeOffset? capturedAt, long capturedGen, long currentGen, DateTimeOffset now) =>
         capturedAt is null || capturedGen != currentGen || now - capturedAt.Value >= ConfigSnapshotCache;
 
+    public static bool HasValidLiveWifiScan(DateTimeOffset? lastActiveScanAt, long lastActiveScanGen, long currentGen, DateTimeOffset now) =>
+        lastActiveScanAt is { } completed && lastActiveScanGen == currentGen && now - completed < WifiAutoScanCache;
+
     public static bool ShouldLoadCachedWifi(DateTimeOffset? loadedAt, long loadedGen, long currentGen, DateTimeOffset now) =>
         loadedAt is null || loadedGen != currentGen || now - loadedAt.Value >= WifiCacheRefreshInterval;
+
+    public static bool ShouldLoadCachedWifi(
+        DateTimeOffset? loadedAt,
+        long loadedGen,
+        DateTimeOffset? lastActiveScanAt,
+        long lastActiveScanGen,
+        long currentGen,
+        DateTimeOffset now)
+    {
+        // 同网络代次内仍在 60 秒实时扫描有效期时，禁止 15 秒缓存刷新覆盖完整实时列表。
+        if (HasValidLiveWifiScan(lastActiveScanAt, lastActiveScanGen, currentGen, now)) return false;
+        return ShouldLoadCachedWifi(loadedAt, loadedGen, currentGen, now);
+    }
 
     public static bool ShouldAutoScanWifi(
         bool autoEnabled,
@@ -48,7 +64,7 @@ internal static class WorkspaceAutoLoadPolicy
         DateTimeOffset now)
     {
         if (!autoEnabled || peerSamplingActive) return false;
-        if (lastActiveScanAt is { } completed && lastActiveScanGen == currentGen && now - completed < WifiAutoScanCache)
+        if (HasValidLiveWifiScan(lastActiveScanAt, lastActiveScanGen, currentGen, now))
             return false;
         if (failedAt is { } failed && failedGen == currentGen && now - failed < AutoFailureCooldown)
             return false;

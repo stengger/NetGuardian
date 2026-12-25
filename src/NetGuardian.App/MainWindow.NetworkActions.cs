@@ -31,10 +31,23 @@ public partial class MainWindow
         var previousDnsStatus = DnsStatusText.Text;
         _isNetworkActionRunning = true;
         _networkActionStatusKey = "ManualNetworkWaiting";
+        Task? cancellingAutoScan = null;
+        if (_autoWifiScanInFlight && _wifiScan.IsBusy)
+        {
+            _autoWifiScanPendingAfterNetworkAction = true;
+            cancellingAutoScan = _wifiScanTask;
+            _wifiScan.Cancel();
+        }
         var resume = _engine.IsMonitoring;
         try
         {
             RefreshNetworkActionUi();
+            if (cancellingAutoScan is not null)
+            {
+                try { await cancellingAutoScan.WaitAsync(TimeSpan.FromMilliseconds(1500), cancellation.Token); }
+                catch (TimeoutException) { }
+                catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+            }
             if (resume || _monitorLease is not null)
             {
                 _engine.Stop();
@@ -72,7 +85,11 @@ public partial class MainWindow
                     if (DnsStatusText.Text == _localizer.T("ManualNetworkWaiting") || DnsStatusText.Text == _localizer.T("ManualNetworkRunning"))
                         DnsStatusText.Text = previousDnsStatus;
                     RefreshNetworkActionUi();
-                    if (!_isExiting) _ = RefreshCurrentWifiAsync();
+                    if (!_isExiting)
+                    {
+                        _ = RefreshCurrentWifiAsync();
+                        TriggerPendingAutoWifiScanAfterNetworkAction();
+                    }
                     if (resume && !_isExiting) await StartMonitoringAsync(checkImmediately: false);
                 }
             }

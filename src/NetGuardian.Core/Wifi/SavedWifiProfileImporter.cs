@@ -3,7 +3,12 @@ using NetGuardian.Core.Settings;
 
 namespace NetGuardian.Core.Wifi;
 
-public sealed record SavedWifiProfile(string ProfileName, string Ssid, string Authentication = "", bool? AutoConnect = null);
+public sealed record SavedWifiProfile(
+    string ProfileName,
+    string Ssid,
+    string Authentication = "",
+    bool? AutoConnect = null,
+    Guid? InterfaceGuid = null);
 public sealed record SavedWifiProfileInventory(bool Success, IReadOnlyList<SavedWifiProfile> Profiles,
     string? Error = null, int SkippedCount = 0, string? Warning = null)
 {
@@ -13,6 +18,20 @@ public sealed record WifiProfileImportResult(int AddedCount, bool Changed);
 
 public static class SavedWifiProfileImporter
 {
+    public static bool IsTemporaryVerifyProfileName(string? profileName)
+    {
+        if (string.IsNullOrEmpty(profileName)) return false;
+        const string prefix = "NetGuardian-Verify-";
+        if (!profileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var suffix = profileName.AsSpan(prefix.Length);
+        if (suffix.Length != 32) return false;
+        foreach (var ch in suffix)
+        {
+            if (!Uri.IsHexDigit(ch)) return false;
+        }
+        return true;
+    }
+
     internal static bool IsImportableProfileName(string profileName) => !string.IsNullOrWhiteSpace(profileName)
         && !profileName.StartsWith("NetGuardian-Verify-", StringComparison.OrdinalIgnoreCase);
 

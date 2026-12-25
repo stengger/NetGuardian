@@ -12,6 +12,8 @@ public partial class MainWindow
     private WorkspacePageKind _activeWorkspacePage = WorkspacePageKind.Other;
     private bool _autoPublicIpInFlight;
     private bool _autoUnattendedHealthInFlight;
+    private long? _pendingAutoWifiScanGeneration;
+    private bool _autoWifiScanPendingAfterNetworkAction;
 
     private void InitializeWorkspaceAutoLoad()
     {
@@ -91,12 +93,16 @@ public partial class MainWindow
         switch (next)
         {
             case WorkspacePageKind.Wifi:
-                if (!_wifiScan.IsBusy && !_wifiCacheLoading)
+                if (!_wifiScan.IsBusy)
                 {
                     var genNow = Volatile.Read(ref _networkGeneration);
-                    if (WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(_lastWifiSnapshotAt, _lastWifiSnapshotGeneration, genNow, DateTimeOffset.Now))
+                    if (WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(
+                        _lastWifiSnapshotAt, _lastWifiSnapshotGeneration,
+                        _lastActiveWifiScanAt, _lastActiveWifiScanGeneration,
+                        genNow, DateTimeOffset.Now))
                     {
-                        _ = LoadCachedWifiNetworksAsync();
+                        if (_wifiCacheLoading) _wifiCachePendingReload = true;
+                        else _ = LoadCachedWifiNetworksAsync();
                     }
                 }
                 break;
@@ -137,18 +143,33 @@ public partial class MainWindow
         switch (page)
         {
             case WorkspacePageKind.Wifi:
-                if (!_wifiScan.IsBusy && WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(
+                if (_userCancelledAutoWifiScanGeneration != gen && WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(
                     _settings.AutoScanWifiOnOpen, PeerView.IsSamplingActive,
                     _lastActiveWifiScanAt, _lastActiveWifiScanGeneration,
                     _lastAutoWifiScanFailedAt, _lastAutoWifiScanFailedGeneration,
                     gen, now))
                 {
-                    _ = ScanWifiAsync(isAuto: true);
+                    if (_isNetworkActionRunning)
+                    {
+                        _autoWifiScanPendingAfterNetworkAction = true;
+                    }
+                    else if (_wifiScan.IsBusy)
+                    {
+                        _pendingAutoWifiScanGeneration = gen;
+                    }
+                    else
+                    {
+                        _ = ScanWifiAsync(isAuto: true);
+                    }
                 }
-                else if (!_wifiScan.IsBusy && !_wifiCacheLoading
-                    && WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(_lastWifiSnapshotAt, _lastWifiSnapshotGeneration, gen, now))
+                else if (!_wifiScan.IsBusy
+                    && WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(
+                        _lastWifiSnapshotAt, _lastWifiSnapshotGeneration,
+                        _lastActiveWifiScanAt, _lastActiveWifiScanGeneration,
+                        gen, now))
                 {
-                    _ = LoadCachedWifiNetworksAsync();
+                    if (_wifiCacheLoading) _wifiCachePendingReload = true;
+                    else _ = LoadCachedWifiNetworksAsync();
                 }
                 break;
 
@@ -210,7 +231,7 @@ public partial class MainWindow
 
     private void HandleWorkspaceNetworkChanged()
     {
-        Interlocked.Increment(ref _networkGeneration);
+        var newGen = Interlocked.Increment(ref _networkGeneration);
         _publicIpInfo.InvalidateCache();
         _publicIpDisplayInfo = null;
         _latestIpv6Status = null;
@@ -218,11 +239,35 @@ public partial class MainWindow
         _configurationCapturedAt = null;
         _lastWifiSnapshotAt = null;
         _lastActiveWifiScanAt = null;
+        _lastWifiScanFailureReason = null;
+        _wifiScanResultGeneration = -1;
+        _userCancelledAutoWifiScanGeneration = null;
         _multiTargetCompletedAt = null;
 
+        // 换网时取消在途旧代次 Wi-Fi 缓存读取与自动扫描，避免旧结果覆盖新网络状态。
+        CancelWifiCacheLoad();
+        if (_autoWifiScanInFlight && _wifiScan.IsBusy) _wifiScan.Cancel();
+
         var active = ResolveActiveWorkspacePage();
+        if (active == WorkspacePageKind.Wifi)
+        {
+            // 仅当当前确有在途扫描阻塞新代次时挂起，避免无扫描或用户取消时重复触发。
+            if (_wifiScan.IsBusy) _pendingAutoWifiScanGeneration = newGen;
+            RefreshWifiWorkspaceSummary();
+        }
         if (active is WorkspacePageKind.Wifi or WorkspacePageKind.IpInfo
             or WorkspacePageKind.AdapterConfig or WorkspacePageKind.DnsConfig)
+        {
+            _tabActivateDebounce.Stop();
+            _tabActivateDebounce.Start();
+        }
+    }
+
+    private void TriggerPendingAutoWifiScanAfterNetworkAction()
+    {
+        if (!_autoWifiScanPendingAfterNetworkAction || _resourcesCleaned || _isExiting || _isNetworkActionRunning) return;
+        _autoWifiScanPendingAfterNetworkAction = false;
+        if (ResolveActiveWorkspacePage() == WorkspacePageKind.Wifi)
         {
             _tabActivateDebounce.Stop();
             _tabActivateDebounce.Start();

@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.App;
 
@@ -47,10 +48,23 @@ public sealed class AddWifiDialog : FluentDialogWindow
         _passwordBox.SetResourceReference(StyleProperty, "DialogPasswordBoxStyle");
         _ssidBox.Text = network?.Ssid ?? "";
         if (connectMode && !string.IsNullOrWhiteSpace(network?.Ssid)) _ssidBox.IsReadOnly = true;
-        // 只提供已有观测值供选择；未知字符串仍原样编辑、返回，不新增协议映射。
-        _authBox.ItemsSource = (authenticationOptions ?? Array.Empty<string>()).Append(network?.Authentication ?? "")
-            .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).ToArray();
-        _authBox.Text = network?.Authentication ?? "";
+        if (connectMode)
+        {
+            // 直连模式锁定已识别的认证方式，禁止用户在加密网络弹窗中改写为 Open 或其他热点的认证类型。
+            var lockedAuth = string.IsNullOrWhiteSpace(network?.Authentication) ? "WPA2-Personal" : network!.Authentication;
+            _authBox.IsEditable = false;
+            _authBox.ItemsSource = new[] { lockedAuth };
+            _authBox.SelectedIndex = 0;
+            _authBox.Text = lockedAuth;
+            _authBox.IsEnabled = false;
+        }
+        else
+        {
+            // 只提供已有观测值供选择；未知字符串仍原样编辑、返回，不新增协议映射。
+            _authBox.ItemsSource = (authenticationOptions ?? Array.Empty<string>()).Append(network?.Authentication ?? "")
+                .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).ToArray();
+            _authBox.Text = network?.Authentication ?? "";
+        }
         _passwordBox.Password = initialPassword ?? "";
         var hintText = localizer.T(_requirePassword ? "WifiConnectPasswordHint" : "PasswordHint");
         _passwordBox.ToolTip = hintText;
@@ -105,10 +119,18 @@ public sealed class AddWifiDialog : FluentDialogWindow
             button.SetResourceReference(StyleProperty, "DialogButtonStyle");
             Actions.Children.Add(button);
         }
+        bool IsPasswordMissing()
+        {
+            if (!_requirePassword) return false;
+            var authKind = WifiAuthenticationPolicy.Classify(_authBox.Text, network?.IsSecure ?? true);
+            return !WifiAuthenticationPolicy.IsPasswordValid(
+                authKind == WifiAuthKind.Unsupported ? WifiAuthKind.Wpa2Personal : authKind,
+                _passwordBox.Password);
+        }
         void UpdateAvailability()
         {
             var ssidInvalid = string.IsNullOrWhiteSpace(_ssidBox.Text);
-            var passwordMissing = _requirePassword && string.IsNullOrEmpty(_passwordBox.Password);
+            var passwordMissing = IsPasswordMissing();
             okButton.IsEnabled = !ssidInvalid && !passwordMissing;
             okButton.ToolTip = ssidInvalid ? localizer.T("SsidRequired")
                 : passwordMissing ? localizer.T("WifiConnectPasswordRequired") : null;
@@ -134,7 +156,7 @@ public sealed class AddWifiDialog : FluentDialogWindow
                 AutomationProperties.SetHelpText(_ssidBox, _errorText.Text);
                 UIElementAutomationPeer.CreatePeerForElement(_errorText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             }
-            if (_requirePassword && string.IsNullOrEmpty(_passwordBox.Password))
+            if (IsPasswordMissing())
             {
                 _passwordErrorText.Visibility = Visibility.Visible;
                 FormField.SetIsInvalid(_passwordBox, true);
@@ -153,7 +175,7 @@ public sealed class AddWifiDialog : FluentDialogWindow
                 _ssidBox.BringIntoView();
                 return;
             }
-            if (_requirePassword && string.IsNullOrEmpty(_passwordBox.Password))
+            if (IsPasswordMissing())
             {
                 ShowValidation();
                 _passwordBox.Focus();

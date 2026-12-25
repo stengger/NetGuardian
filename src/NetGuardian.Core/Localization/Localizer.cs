@@ -1390,13 +1390,17 @@ public sealed class Localizer
             ["RecoveryWaitHighRiskDisabled"] = "未开启高风险设备恢复",
             ["AutoScanWifiOnOpen"] = "进入页面自动扫描",
             ["WifiCachedPeerActiveSummary"] = "双端诊断采样中，仅显示系统缓存的 {0} 个网络（避免切信道抖动，点击「扫描」可手动刷新）",
+            ["WifiCachedAfterScanFailureSummary"] = "未能获取实时扫描结果，继续显示系统缓存（{0} 个）：{1}",
+            ["WifiAutoScanSaveFailed"] = "无法保存“进入页面自动扫描”设置，已恢复原状态：{0}",
             ["WifiConnectDialogTitle"] = "连接 Wi-Fi",
             ["WifiConnectAddToRecovery"] = "同时加入自动恢复列表",
-            ["WifiConnectPasswordRequired"] = "请输入此加密网络的密码。",
-            ["WifiConnectPasswordHint"] = "仅连接时默认使用手动配置；若连接失败会自动清理本次新建的无效配置。",
+            ["WifiConnectPasswordRequired"] = "请输入此加密网络的有效密码（不可全为空格）。",
+            ["WifiConnectPasswordHint"] = "先用临时手动配置验证连接，验证通过后再写入正式配置；若已在恢复列表中则保留原恢复策略，失败会自动清理临时配置。",
             ["ConnectOpenWifiTip"] = "直接连接此无密码开放 Wi-Fi（仅手动配置，不会自动加入恢复列表）",
-            ["ConnectPromptPasswordTip"] = "输入密码并直接连接到此 Wi-Fi",
-            ["WifiConnectSaveFailed"] = "未能写入“{0}”的系统无线配置，无法发起连接。"
+            ["ConnectPromptPasswordTip"] = "输入密码并验证连接到此 Wi-Fi",
+            ["WifiConnectUnsupportedTip"] = "暂不支持直连此安全类型（如企业网/802.1X 或 OWE），请先通过 Windows 系统连接。",
+            ["WifiConnectSaveFailed"] = "未能写入“{0}”的系统无线配置，无法发起连接。",
+            ["WifiConnectLocalSaveFailed"] = "已连接到 {0}，但保存本地恢复设置失败：{1}"
         },
         ["en-US"] = new()
         {
@@ -2784,13 +2788,17 @@ public sealed class Localizer
             ["RecoveryWaitHighRiskDisabled"] = "High-risk device recovery disabled",
             ["AutoScanWifiOnOpen"] = "Auto-scan on open",
             ["WifiCachedPeerActiveSummary"] = "Peer diagnostics active; showing {0} cached networks (no RF scan; click Scan to refresh live)",
+            ["WifiCachedAfterScanFailureSummary"] = "Could not get live scan results; showing {0} cached networks: {1}",
+            ["WifiAutoScanSaveFailed"] = "Failed to save auto-scan setting; reverted to previous state: {0}",
             ["WifiConnectDialogTitle"] = "Connect to Wi-Fi",
             ["WifiConnectAddToRecovery"] = "Also add to recovery list",
-            ["WifiConnectPasswordRequired"] = "Enter the password for this secured network.",
-            ["WifiConnectPasswordHint"] = "Uses a manual profile unless added to recovery; failed attempts clean up the new profile.",
+            ["WifiConnectPasswordRequired"] = "Enter a valid password for this secured network (cannot be blank spaces).",
+            ["WifiConnectPasswordHint"] = "Validates via a temporary manual profile before saving; existing recovery profiles keep their policy, and failed attempts clean up the temporary profile.",
             ["ConnectOpenWifiTip"] = "Connect directly to this open Wi-Fi (manual profile only; not added to auto-recovery)",
-            ["ConnectPromptPasswordTip"] = "Enter password and connect directly to this Wi-Fi",
-            ["WifiConnectSaveFailed"] = "Failed to save Windows Wi-Fi profile for \"{0}\"."
+            ["ConnectPromptPasswordTip"] = "Enter password and verify connection to this Wi-Fi",
+            ["WifiConnectUnsupportedTip"] = "Direct connect does not support this security type (e.g., Enterprise/802.1X or OWE). Connect via Windows first.",
+            ["WifiConnectSaveFailed"] = "Failed to save Windows Wi-Fi profile for \"{0}\".",
+            ["WifiConnectLocalSaveFailed"] = "Connected to {0}, but failed to save local recovery settings: {1}"
         }
     };
 

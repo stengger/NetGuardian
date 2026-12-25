@@ -68,6 +68,12 @@ public sealed class ReplayReleaseNotesTests
     public void WiFi自动扫描与直接连接版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 12, 2), new(1, 12, 3), ["Wi-Fi 页进页先出缓存并自动实时扫描", "支持无密码热点一键直连与加密热点弹窗直连"], "2026-12-25-release-1.12.3.md");
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void WiFi直连安全加固与扫描状态机修复版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 12, 3), new(1, 12, 4), ["加固 Wi-Fi 页「连接」直连事务与配置保护", "统一 Wi-Fi 认证协议支持与密码校验", "修复实时扫描来源判定与缓存换网状态机"], "2026-12-25-release-1.12.4.md");
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

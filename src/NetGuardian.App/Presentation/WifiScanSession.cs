@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.App.Presentation;
 
@@ -12,6 +13,7 @@ internal sealed class WifiScanSession
 {
     private CancellationTokenSource? _cancellation;
     public WifiScanPhase Phase { get; private set; }
+    public WifiLiveScanSource? LastSource { get; private set; }
     public IReadOnlyList<WifiNetwork>? Networks { get; private set; }
     public string? Error { get; private set; }
     public bool IsBusy => _cancellation is not null;
@@ -23,21 +25,35 @@ internal sealed class WifiScanSession
         _cancellation.Cancel();
     }
 
-    public async Task RunAsync(Func<CancellationToken, Task<IReadOnlyList<WifiNetwork>>> scan, Action changed)
+    public Task RunAsync(Func<CancellationToken, Task<IReadOnlyList<WifiNetwork>>> scan, Action changed) =>
+        RunLiveAsync(async token => new WifiLiveScanResult(WifiLiveScanSource.Fresh, await scan(token)), changed);
+
+    public async Task RunLiveAsync(Func<CancellationToken, Task<WifiLiveScanResult>> scan, Action changed)
     {
         if (IsBusy) return;
         using var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
         Phase = WifiScanPhase.Running;
+        LastSource = null;
         Networks = null;
         Error = null;
         try
         {
             changed();
-            var networks = await scan(cancellation.Token);
+            var result = await scan(cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            Networks = networks;
-            Phase = WifiScanPhase.Complete;
+            LastSource = result.Source;
+            if (result.Source == WifiLiveScanSource.Fresh)
+            {
+                Networks = result.Networks;
+                Phase = WifiScanPhase.Complete;
+            }
+            else
+            {
+                Networks = result.Networks.Count > 0 ? result.Networks : null;
+                Error = result.Error ?? "实时扫描未能确认完成。";
+                Phase = WifiScanPhase.Failed;
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -46,7 +62,7 @@ internal sealed class WifiScanSession
         catch (Exception ex)
         {
             if (cancellation.IsCancellationRequested) Phase = WifiScanPhase.Cancelled;
-            else { Error = ex.Message; Phase = WifiScanPhase.Failed; }
+            else { LastSource = WifiLiveScanSource.Failed; Error = ex.Message; Phase = WifiScanPhase.Failed; }
         }
         finally
         {

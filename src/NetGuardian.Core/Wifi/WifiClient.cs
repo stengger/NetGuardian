@@ -11,6 +11,7 @@ public sealed class WifiClient : IWifiClient
     private readonly WifiDeviceInspector _deviceInspector;
     public string? LastConnectionFailure { get; private set; }
     public string? LastAdapterEnableFailure => _netsh.LastAdapterEnableFailure;
+    public string? LastProfileError => _nativeScanner.LastProfileError;
 
     public WifiClient(INativeWifiConnector? nativeConnector = null, IWifiClient? fallback = null,
         WifiDeviceInspector? deviceInspector = null, INativeWifiProfileReader? nativeProfileReader = null)
@@ -37,6 +38,43 @@ public sealed class WifiClient : IWifiClient
         }
 
         return await _netsh.ScanAsync(cancellationToken);
+    }
+
+    public async Task<WifiLiveScanResult> ScanLiveAsync(CancellationToken cancellationToken = default)
+    {
+        WifiLiveScanResult nativeResult;
+        try
+        {
+            nativeResult = await _nativeScanner.ScanLiveAsync(cancellationToken);
+            if (nativeResult.Source == WifiLiveScanSource.Fresh)
+            {
+                return nativeResult;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            nativeResult = new(WifiLiveScanSource.Failed, [], $"原生实时扫描异常：{ex.Message}");
+        }
+
+        // 主动扫描未确认完成时只允许以 CachedFallback 标注回退数据，绝不伪装为 Fresh。
+        if (nativeResult.Networks.Count > 0)
+        {
+            return nativeResult;
+        }
+
+        try
+        {
+            var fallback = await _netsh.GetCachedNetworksAsync(cancellationToken);
+            if (fallback.Count > 0)
+            {
+                return new(WifiLiveScanSource.CachedFallback, fallback, nativeResult.Error ?? "主动扫描未完成，已回退显示系统缓存。");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+        }
+
+        return nativeResult;
     }
 
     public async Task<IReadOnlyList<WifiNetwork>> GetCachedNetworksAsync(CancellationToken cancellationToken = default)
@@ -139,6 +177,17 @@ public sealed class WifiClient : IWifiClient
         bool automatic, CancellationToken cancellationToken = default) =>
         Task.Run(() => _nativeScanner.SaveProfile(name, ssid, password, authentication, automatic), cancellationToken);
 
+    public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password,
+        string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.SaveProfileExact(profileName, ssid, password, authentication,
+            automatic: false, allowOverwrite: false, preferredInterfaceGuid), cancellationToken);
+
+    public Task<WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string ssid, string? password,
+        string authentication, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.SaveProfileExact(profileName, ssid, password, authentication,
+            automatic, allowOverwrite, preferredInterfaceGuid), cancellationToken);
+
     public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
     {
         return SaveProfileAsync(ssid, ssid, password, authentication, cancellationToken);
@@ -186,6 +235,12 @@ public sealed class WifiClient : IWifiClient
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
+        // 临时凭据验证配置必须经原生 WLAN 核实目标配置名连接成功，禁止回退仅检查命令退出码的 netsh。
+        if (SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName))
+        {
+            LastConnectionFailure = nativeFailure;
+            return false;
+        }
         var connected = await _netsh.ConnectProfileAsync(profileName, ssid, cancellationToken);
         if (!connected) LastConnectionFailure = $"{nativeFailure}；{_netsh.LastConnectionFailure ?? "回退连接请求未接受。"}";
         return connected;
@@ -195,6 +250,15 @@ public sealed class WifiClient : IWifiClient
     {
         return _netsh.DeleteProfileAsync(profileName, cancellationToken);
     }
+
+    public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.DeleteProfileExact(handle), cancellationToken);
+
+    public Task<WifiProfileDeleteResult> RestoreProfileBackupAsync(WifiProfileBackup backup, CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.RestoreProfileBackup(backup), cancellationToken);
+
+    public Task<int> CleanupTemporaryProfilesAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => _nativeScanner.CleanupTemporaryProfilesExact(cancellationToken), cancellationToken);
 
     public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
     {

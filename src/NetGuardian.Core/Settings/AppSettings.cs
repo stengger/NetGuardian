@@ -41,12 +41,28 @@ public sealed class AppSettings
     public List<string> CustomDiagnosticTargets { get; set; } = [];
     public List<WatchedRemoteAppConfig> WatchedRemoteApps { get; set; } = [];
 
-    /// <summary>创建供后台任务使用的独立配置副本，避免与界面编辑共享可变对象。</summary>
-    public AppSettings CreateSnapshot()
+    /// <summary>创建供后台任务与持久化事务使用的独立配置副本，保留必要的非序列化保护与运行时模式字段。</summary>
+    public AppSettings CreateSnapshot(IEnumerable<WifiProfile>? overrideProfiles = null)
     {
         var json = JsonSerializer.Serialize(this, SnapshotJsonOptions);
-        return JsonSerializer.Deserialize<AppSettings>(json, SnapshotJsonOptions)
+        var snapshot = JsonSerializer.Deserialize<AppSettings>(json, SnapshotJsonOptions)
             ?? throw new JsonException("无法创建应用配置快照。");
+        if (Notifications is not null && snapshot.Notifications is not null)
+        {
+            snapshot.Notifications.WebhookSecretUnreadable = Notifications.WebhookSecretUnreadable;
+            snapshot.Notifications.PreservedProtectedWebhookUrl = Notifications.PreservedProtectedWebhookUrl;
+        }
+        var sourceProfiles = (overrideProfiles ?? Profiles).ToList();
+        if (overrideProfiles is not null)
+        {
+            snapshot.Profiles = JsonSerializer.Deserialize<List<WifiProfile>>(
+                JsonSerializer.Serialize(sourceProfiles, SnapshotJsonOptions), SnapshotJsonOptions) ?? [];
+        }
+        for (var i = 0; i < Math.Min(sourceProfiles.Count, snapshot.Profiles.Count); i++)
+        {
+            snapshot.Profiles[i].WindowsAutoConnect = sourceProfiles[i].WindowsAutoConnect;
+        }
+        return snapshot;
     }
 }
 

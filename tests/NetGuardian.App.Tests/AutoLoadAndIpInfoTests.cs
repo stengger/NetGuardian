@@ -46,6 +46,10 @@ public sealed class AutoLoadAndIpInfoTests
         Assert.False(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(10)));
         Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(16)));
         Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 1, t0.AddSeconds(2)));
+        // 完整实时扫描后第 20 秒重新进页：15 秒缓存窗口已过，但 60 秒实时扫描仍有效，禁止缓存覆盖完整列表。
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, t0, 0, 0, t0.AddSeconds(20)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, t0, 0, 0, t0.AddSeconds(61)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, t0, 0, 1, t0.AddSeconds(5)));
 
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(false, false, null, -1, null, -1, 0, t0));
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, peerSamplingActive: true, null, -1, null, -1, 0, t0));
@@ -310,8 +314,8 @@ public sealed class AutoLoadAndIpInfoTests
         {
             var labels = new Localizer();
             labels.SetLanguage(language);
-            var network = new Core.Models.WifiNetwork("Office-Secure-5G", 82, "WPA2-PSK", "AES/CCMP", true, true);
-            var dialog = new AddWifiDialog(labels, network, authenticationOptions: ["WPA2-PSK", "WPA3-SAE"],
+            var network = new Core.Models.WifiNetwork("Office-Secure-5G", 82, "WPA3-SAE", "AES/CCMP", true, true);
+            var dialog = new AddWifiDialog(labels, network, authenticationOptions: ["Open", "WPA2-PSK", "WPA3-SAE"],
                 connectMode: true, showAddToRecoveryOption: true)
             {
                 Owner = window,
@@ -327,17 +331,107 @@ public sealed class AutoLoadAndIpInfoTests
                 UiTransitionWait.Settle(dialog);
                 Assert.Equal(labels.T("WifiConnectDialogTitle"), dialog.Title);
                 Assert.False(dialog.AddToRecoveryList);
+                var authBox = DesktopFixture.Descendants(dialog).OfType<ComboBox>().Single();
+                Assert.False(authBox.IsEnabled);
+                Assert.Equal("WPA3-SAE", dialog.Authentication);
                 var primary = DesktopFixture.Descendants(dialog).OfType<Wpf.Ui.Controls.Button>()
                     .Single(b => b.IsDefault);
                 Assert.Equal(labels.T("Connect"), primary.Content);
                 Assert.False(primary.IsEnabled);
                 var pwd = DesktopFixture.Descendants(dialog).OfType<Wpf.Ui.Controls.PasswordBox>().Single();
+                // 纯空格密码与底层校验一致，不可提交。
+                pwd.Password = "    ";
+                UiTransitionWait.Settle(dialog);
+                Assert.False(primary.IsEnabled);
                 pwd.Password = "sample-pass-123";
                 UiTransitionWait.Settle(dialog);
                 Assert.True(primary.IsEnabled);
                 DesktopFixture.Save(dialog, $"wifi-connect-dialog-{theme}-{language}.png");
             }
             finally { dialog.Close(); }
+        }, theme);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void WiFi失败保留缓存与双端采样提示和更多菜单开关在明暗主题下完整可见(ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, labels);
+            PanelNavigationPresenter.Show(window, "WifiPanel", labels);
+
+            var nearbyGrid = (DataGrid)window.FindName("NearbyGrid");
+            nearbyGrid.ItemsSource = new[]
+            {
+                new { Ssid = "Redmi_9F56_5G", SignalPercent = 85, Authentication = "WPA2-PSK", PriorityBadge = "#1" }
+            };
+            ((TextBlock)window.FindName("NearbyEmptyText")).Visibility = Visibility.Collapsed;
+            var summaryText = (TextBlock)window.FindName("WifiRecoverySummaryText");
+            summaryText.Text = string.Format(labels.T("WifiRecoverySummary"), 1, 2, "—");
+
+            // 1. 主动扫描失败但保留缓存且顶部附近可用显示横线
+            var cachedAt = string.Format(labels.T("WifiCachedAt"), "15:10:02");
+            var failDetail = string.Format(labels.T("WifiCachedAfterScanFailureSummary"), 1, "无线网卡实时扫描等待超时。");
+            WifiWorkspacePresentation.ApplyScanStatus(window, cachedAt, failDetail, failed: true);
+            var autoScanItem = (MenuItem)window.FindName("AutoScanWifiMenuItem");
+            autoScanItem.IsChecked = true;
+
+            window.MinWidth = 1180;
+            window.MinHeight = 760;
+            DesktopFixture.Layout(window, 1180, 760);
+            UiTransitionWait.Settle(window);
+
+            var caption = (TextBlock)window.FindName("WifiLastScanText");
+            Assert.Contains("—", summaryText.Text);
+            Assert.Contains(failDetail, caption.ToolTip?.ToString() ?? "");
+            DesktopFixture.Save(window, $"wifi-scan-failed-cached-{theme}-{language}.png");
+
+            // 1b. 展开「更多」菜单并验证“进入页面自动扫描”菜单项可见且可独立渲染截图
+            var moreButton = (Button)window.FindName("WifiMoreButton");
+            var moreMenu = moreButton.ContextMenu!;
+            moreMenu.PlacementTarget = moreButton;
+            moreMenu.IsOpen = true;
+            UiTransitionWait.Settle(window);
+            Assert.True(autoScanItem.IsVisible);
+            Assert.Equal(labels.T("AutoScanWifiOnOpen"), autoScanItem.Header);
+            var previewDir = Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR");
+            if (!string.IsNullOrWhiteSpace(previewDir) && moreMenu.ActualWidth > 0 && moreMenu.ActualHeight > 0)
+            {
+                var bounds = System.Windows.Media.VisualTreeHelper.GetDescendantBounds(moreMenu);
+                var width = Math.Max(1, (int)Math.Ceiling(bounds.Width + 16));
+                var height = Math.Max(1, (int)Math.Ceiling(bounds.Height + 16));
+                var dv = new System.Windows.Media.DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    var bg = (System.Windows.Media.Brush)window.FindResource("ApplicationBackgroundBrush");
+                    dc.DrawRectangle(bg, null, new Rect(0, 0, width, height));
+                    var brush = new System.Windows.Media.VisualBrush(moreMenu) { Stretch = System.Windows.Media.Stretch.None };
+                    dc.DrawRectangle(brush, null, new Rect(8, 8, bounds.Width, bounds.Height));
+                }
+                var menuBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                menuBitmap.Render(dv);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(menuBitmap));
+                System.IO.Directory.CreateDirectory(previewDir);
+                using var stream = System.IO.File.Create(System.IO.Path.Combine(previewDir, $"wifi-more-menu-{theme}-{language}.png"));
+                encoder.Save(stream);
+            }
+            moreMenu.IsOpen = false;
+
+            // 2. 双端诊断采样期间停留在只读缓存提示
+            var peerSummary = string.Format(labels.T("WifiCachedPeerActiveSummary"), 1);
+            WifiWorkspacePresentation.ApplyScanStatus(window, cachedAt, peerSummary, failed: false);
+            DesktopFixture.Layout(window, 1180, 760);
+            UiTransitionWait.Settle(window);
+            Assert.Contains(peerSummary, caption.ToolTip?.ToString() ?? "");
+            if (language == "zh-CN" && theme == ApplicationTheme.Dark)
+                DesktopFixture.Save(window, "wifi-peer-active-cached-Dark.png");
         }, theme);
     }
 }

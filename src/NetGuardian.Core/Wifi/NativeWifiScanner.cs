@@ -124,7 +124,16 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
                 return false;
             }
 
-            var xml = NetshWifiClient.BuildWlanProfileXml(profileName, ssid, password, authentication, automatic);
+            string xml;
+            try
+            {
+                xml = NetshWifiClient.BuildWlanProfileXml(profileName, ssid, password, authentication, automatic);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                LastProfileError = ex.Message;
+                return false;
+            }
             var interfaceGuid = interfaces[0].InterfaceGuid;
 
             var result = WlanSetProfile(
@@ -338,6 +347,7 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
             Dot11AuthAlgorithm.RsnaPsk => "WPA2-PSK",
             Dot11AuthAlgorithm.Wpa3 => "WPA3",
             Dot11AuthAlgorithm.Wpa3Sae => "WPA3-SAE",
+            Dot11AuthAlgorithm.Owe => "OWE",
             _ => value.ToString()
         };
     }
@@ -504,7 +514,8 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
         Rsna = 6,
         RsnaPsk = 7,
         Wpa3 = 8,
-        Wpa3Sae = 9
+        Wpa3Sae = 9,
+        Owe = 10
     }
 
     internal enum Dot11CipherAlgorithm : uint

@@ -12,7 +12,7 @@ public sealed class ManualWifiConnector(IWifiClient wifi, IConnectivityTester te
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 
     public async Task<ManualWifiConnectionResult> ConnectAsync(WifiProfile profile, MonitorPolicy policy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool forceReconnect = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ConnectionTimeout);
@@ -23,7 +23,7 @@ public sealed class ManualWifiConnector(IWifiClient wifi, IConnectivityTester te
         {
             var current = await wifi.GetCurrentSsidAsync(token);
             token.ThrowIfCancellationRequested();
-            if (current != profile.Ssid)
+            if (forceReconnect || current != profile.Ssid)
             {
                 var accepted = profile.ConnectionProfileName == profile.Ssid
                     ? await wifi.ConnectAsync(profile.Ssid, token)

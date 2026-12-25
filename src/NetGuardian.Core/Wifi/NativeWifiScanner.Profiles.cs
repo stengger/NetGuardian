@@ -99,7 +99,7 @@ public sealed partial class NativeWifiScanner : INativeWifiProfileReader
     private static SavedWifiProfile? ReadSavedProfile(IntPtr handle, Guid interfaceGuid, string name, out uint result)
     {
         var xml = ReadProfileXml(handle, interfaceGuid, name, out result, out _);
-        return xml is null ? null : ParseProfileXml(name, xml);
+        return xml is null ? null : ParseProfileXml(name, xml, interfaceGuid);
     }
 
     private static string? ReadProfileXml(IntPtr handle, Guid interfaceGuid, string name, out uint result, out uint flags)
@@ -118,7 +118,7 @@ public sealed partial class NativeWifiScanner : INativeWifiProfileReader
         }
     }
 
-    internal static SavedWifiProfile? ParseProfileXml(string profileName, string xml)
+    internal static SavedWifiProfile? ParseProfileXml(string profileName, string xml, Guid? interfaceGuid = null)
     {
         XElement? root;
         try
@@ -139,27 +139,56 @@ public sealed partial class NativeWifiScanner : INativeWifiProfileReader
         var ssid = DecodeProfileSsid(ssidHex) ?? ssidElement?.Element(ns + "name")?.Value;
         if (string.IsNullOrWhiteSpace(ssid)) return null;
 
-        var authentication = root.Element(ns + "MSM")?.Element(ns + "security")?
-            .Element(ns + "authEncryption")?.Element(ns + "authentication")?.Value.Trim() ?? "";
-        var displayAuthentication = authentication.ToUpperInvariant() switch
-        {
-            "OPEN" => "Open",
-            "WPAPSK" => "WPA-Personal",
-            "WPA2PSK" => "WPA2-Personal",
-            "WPA3SAE" => "WPA3-Personal",
-            "WPA" => "WPA-Enterprise",
-            "WPA2" => "WPA2-Enterprise",
-            "WPA3" or "WPA3ENT" => "WPA3-Enterprise",
-            "WPA3ENT192" => "WPA3-Enterprise 192-bit",
-            _ => authentication
-        };
+        var securityElement = root.Element(ns + "MSM")?.Element(ns + "security");
+        var authEncryption = securityElement?.Element(ns + "authEncryption");
+        var authentication = authEncryption?.Element(ns + "authentication")?.Value.Trim() ?? "";
+        var encryption = authEncryption?.Element(ns + "encryption")?.Value.Trim() ?? "";
+        var useOneX = string.Equals(authEncryption?.Element(ns + "useOneX")?.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)
+            || securityElement?.Elements().Any(e => string.Equals(e.Name.LocalName, "OneX", StringComparison.OrdinalIgnoreCase)) == true;
+
+        var displayAuthentication = ResolveProfileDisplayAuthentication(authentication, encryption, useOneX);
         bool? automatic = root.Element(ns + "connectionMode")?.Value.Trim() switch
         {
             "auto" => true,
             "manual" => false,
             _ => null
         };
-        return new(profileName, ssid, displayAuthentication, automatic);
+        return new(profileName, ssid, displayAuthentication, automatic, interfaceGuid);
+    }
+
+    internal static string ResolveProfileDisplayAuthentication(string authentication, string encryption, bool useOneX)
+    {
+        if (useOneX)
+        {
+            return authentication.ToUpperInvariant() switch
+            {
+                "WPA" => "WPA-Enterprise",
+                "WPA2" => "WPA2-Enterprise",
+                "WPA3" or "WPA3ENT" => "WPA3-Enterprise",
+                "WPA3ENT192" => "WPA3-Enterprise 192-bit",
+                _ => string.IsNullOrWhiteSpace(authentication) ? "802.1X" : $"{authentication}-802.1X"
+            };
+        }
+
+        if (authentication.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+        {
+            var hasEncryption = !string.IsNullOrWhiteSpace(encryption)
+                && !encryption.Equals("none", StringComparison.OrdinalIgnoreCase);
+            return hasEncryption ? $"Open-{encryption}" : "Open";
+        }
+
+        return authentication.ToUpperInvariant() switch
+        {
+            "WPAPSK" => "WPA-Personal",
+            "WPA2PSK" => "WPA2-Personal",
+            "WPA3SAE" => "WPA3-Personal",
+            "OWE" => "OWE",
+            "WPA" => "WPA-Enterprise",
+            "WPA2" => "WPA2-Enterprise",
+            "WPA3" or "WPA3ENT" => "WPA3-Enterprise",
+            "WPA3ENT192" => "WPA3-Enterprise 192-bit",
+            _ => authentication
+        };
     }
 
     private static string? DecodeProfileSsid(string? hex)

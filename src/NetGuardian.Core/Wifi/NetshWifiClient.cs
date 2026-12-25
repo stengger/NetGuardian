@@ -217,17 +217,71 @@ public sealed partial class NetshWifiClient : IWifiClient
             var ssid = result.ExitCode == 0 ? ParseProfileSsid(result.Output) : null;
             if (ssid is null)
                 return (null, $"无法读取无线配置“{name}”（退出码 {result.ExitCode}）。{result.Output}");
-            var authentication = SplitLines(result.Output)
-                .Select(line => line.Split(':', 2))
-                .Where(parts => parts.Length == 2 && (parts[0].Trim().Equals("Authentication", StringComparison.OrdinalIgnoreCase)
-                    || parts[0].Trim() == "身份验证"))
-                .Select(parts => parts[1].Trim()).FirstOrDefault() ?? "";
+            var authentication = ParseSavedProfileAuthentication(result.Output);
             return (new(name, ssid, authentication), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             return (null, $"无法读取无线配置“{name}”。{ex.Message}");
         }
+    }
+
+    /// <summary>解析 netsh wlan show profile 的完整安全组合（认证、加密/密码、802.1X 与安全密钥），无法确认明文开放时拒绝标为 Open。</summary>
+    internal static string ParseSavedProfileAuthentication(string output)
+    {
+        string? authentication = null;
+        string? cipher = null;
+        string? securityKey = null;
+        string? oneX = null;
+
+        foreach (var rawLine in SplitLines(output))
+        {
+            var parts = rawLine.Split(':', 2);
+            if (parts.Length != 2) continue;
+            var key = parts[0].Trim();
+            var value = parts[1].Trim();
+            if (authentication is null && (key.Equals("Authentication", StringComparison.OrdinalIgnoreCase) || key == "身份验证"))
+                authentication = value;
+            else if (cipher is null && (key.Equals("Cipher", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("Encryption", StringComparison.OrdinalIgnoreCase)
+                || key == "密码" || key == "加密"))
+                cipher = value;
+            else if (securityKey is null && (key.Equals("Security key", StringComparison.OrdinalIgnoreCase) || key == "安全密钥"))
+                securityKey = value;
+            else if (oneX is null && key.Contains("802.1X", StringComparison.OrdinalIgnoreCase))
+                oneX = value;
+        }
+
+        var auth = authentication ?? "";
+        var oneXEnabled = !string.IsNullOrWhiteSpace(oneX)
+            && (oneX.Equals("Enabled", StringComparison.OrdinalIgnoreCase)
+                || oneX.Equals("Yes", StringComparison.OrdinalIgnoreCase)
+                || oneX.Equals("True", StringComparison.OrdinalIgnoreCase)
+                || oneX.Contains("启用", StringComparison.OrdinalIgnoreCase)
+                || oneX == "是");
+        if (oneXEnabled)
+        {
+            return string.IsNullOrWhiteSpace(auth) ? "802.1X" : $"{auth}-802.1X";
+        }
+
+        if (WifiAuthenticationPolicy.Classify(auth) == WifiAuthKind.Open)
+        {
+            var hasExplicitNoneCipher = !string.IsNullOrWhiteSpace(cipher)
+                && (cipher.Equals("None", StringComparison.OrdinalIgnoreCase) || cipher == "无");
+            var hasPresentKey = !string.IsNullOrWhiteSpace(securityKey)
+                && (securityKey.Equals("Present", StringComparison.OrdinalIgnoreCase) || securityKey == "存在");
+            if (!hasExplicitNoneCipher)
+            {
+                return string.IsNullOrWhiteSpace(cipher) ? "Open-Unknown" : $"Open-{cipher}";
+            }
+            if (hasPresentKey)
+            {
+                return "Open-Keyed";
+            }
+            return "Open";
+        }
+
+        return auth;
     }
 
     public async Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default)
@@ -464,13 +518,18 @@ public sealed partial class NetshWifiClient : IWifiClient
         {
             if (!string.IsNullOrWhiteSpace(current.Ssid))
             {
+                var encryption = current.Encryption.Trim();
+                var hasEncryption = !string.IsNullOrEmpty(encryption)
+                    && !encryption.Equals("None", StringComparison.OrdinalIgnoreCase)
+                    && !encryption.Equals("无", StringComparison.OrdinalIgnoreCase);
+                var authLooksOpen = WifiAuthenticationPolicy.Classify(current.Authentication) == WifiAuthKind.Open;
+                var isSecure = hasEncryption || !authLooksOpen;
                 networks.Add(new WifiNetwork(
                     current.Ssid,
                     current.Signal,
                     current.Authentication,
                     current.Encryption,
-                    !current.Authentication.Contains("Open", StringComparison.OrdinalIgnoreCase)
-                        && !current.Authentication.Contains("开放", StringComparison.OrdinalIgnoreCase),
+                    isSecure,
                     true));
             }
         }
@@ -592,22 +651,32 @@ public sealed partial class NetshWifiClient : IWifiClient
     {
         var escapedProfileName = SecurityElement.Escape(profileName) ?? profileName;
         var escapedSsid = SecurityElement.Escape(ssid) ?? ssid;
-        var isOpen = string.IsNullOrWhiteSpace(password)
-            || authentication.Contains("Open", StringComparison.OrdinalIgnoreCase)
-            || authentication.Contains("开放", StringComparison.OrdinalIgnoreCase);
+        var kind = WifiAuthenticationPolicy.Classify(authentication);
+        if (kind == WifiAuthKind.Unsupported)
+        {
+            throw new NotSupportedException($"暂不支持直接写入“{authentication}”认证类型的无线配置，请先通过 Windows 系统连接。");
+        }
 
-        var security = isOpen
-            ? """
+        if (!WifiAuthenticationPolicy.IsPasswordValid(kind, password))
+        {
+            throw new ArgumentException(
+                kind == WifiAuthKind.Open ? "开放网络不需要密码。" : "加密网络必须提供有效密码（不可全为空格）。",
+                nameof(password));
+        }
+
+        var (xmlAuth, xmlEncryption) = WifiAuthenticationPolicy.GetXmlSecurity(kind);
+        var security = kind == WifiAuthKind.Open
+            ? $"""
                     <authEncryption>
-                        <authentication>open</authentication>
-                        <encryption>none</encryption>
+                        <authentication>{xmlAuth}</authentication>
+                        <encryption>{xmlEncryption}</encryption>
                         <useOneX>false</useOneX>
                     </authEncryption>
               """
             : $"""
                     <authEncryption>
-                        <authentication>WPA2PSK</authentication>
-                        <encryption>AES</encryption>
+                        <authentication>{xmlAuth}</authentication>
+                        <encryption>{xmlEncryption}</encryption>
                         <useOneX>false</useOneX>
                     </authEncryption>
                     <sharedKey>
