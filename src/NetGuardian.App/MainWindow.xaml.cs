@@ -89,6 +89,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private ScheduledStartupEffectiveState _scheduledStartupState = ScheduledStartupEffectiveState.Unknown;
     private bool _lastConfirmedScheduledStartupChecked;
     private string? _scheduledStartupStatusOverrideKey;
+    private long _scheduledStartupRevision;
     private bool _isSyncingHighRiskToggle;
     private bool _isFirstRun;
     private bool _isImmediateCheckRunning;
@@ -867,19 +868,41 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         await RunUiActionAsync(async () =>
         {
+            var revision = ++_scheduledStartupRevision;
             ScheduledStartupCheckBox.IsEnabled = false;
             try
             {
-                var outcome = enable
-                    ? await SetScheduledStartupAsync(register: true)
-                    : await SetScheduledStartupAsync(register: false);
+                (bool Success, bool TimedOut) outcome;
+                try
+                {
+                    outcome = enable
+                        ? await SetScheduledStartupAsync(register: true)
+                        : await SetScheduledStartupAsync(register: false);
+                }
+                catch
+                {
+                    // 进程启动失败等异常路径须立即恢复上次确认勾选值，避免界面保留用户误点的新状态。
+                    var failKey = enable ? "ScheduledStartupEnableFailed" : "ScheduledStartupDisableFailed";
+                    _scheduledStartupStatusOverrideKey = failKey;
+                    _isSyncingScheduledStartup = true;
+                    try
+                    {
+                        ScheduledStartupCheckBox.IsChecked = _lastConfirmedScheduledStartupChecked;
+                        ScheduledStartupStatusText.Text = _localizer.T(failKey);
+                    }
+                    finally
+                    {
+                        _isSyncingScheduledStartup = false;
+                    }
+                    throw;
+                }
 
                 var preserveKey = outcome.TimedOut
                     ? "ScheduledStartupTimeoutStatus"
                     : outcome.Success
                         ? null
                         : (enable ? "ScheduledStartupEnableFailed" : "ScheduledStartupDisableFailed");
-                await RefreshScheduledStartupSettingAsync(preserveStatusKey: preserveKey);
+                await RefreshScheduledStartupSettingAsync(preserveStatusKey: preserveKey, expectedRevision: revision);
                 if (!outcome.Success)
                 {
                     Log(_localizer.T(preserveKey!));
@@ -2702,12 +2725,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
     }
 
-    private Task RefreshScheduledStartupSettingAsync() => RefreshScheduledStartupSettingAsync(preserveStatusKey: null);
+    private Task RefreshScheduledStartupSettingAsync() => RefreshScheduledStartupSettingAsync(preserveStatusKey: null, expectedRevision: null);
 
-    private async Task RefreshScheduledStartupSettingAsync(string? preserveStatusKey)
+    private async Task RefreshScheduledStartupSettingAsync(string? preserveStatusKey, long? expectedRevision)
     {
+        var revision = expectedRevision ?? ++_scheduledStartupRevision;
         var mainState = await QueryScheduledTaskAsync(ScheduledStartupTaskName);
         var watchdogState = await QueryScheduledTaskAsync($"{ScheduledStartupTaskName}-Watchdog");
+        // 若期间发起了更新的用户操作或新的刷新请求，丢弃迟到的旧查询结果。
+        if (revision != _scheduledStartupRevision) return;
+
         var effectiveState = CombineScheduledStartupStates(mainState, watchdogState);
         _scheduledStartupState = effectiveState;
         _scheduledStartupStatusOverrideKey = preserveStatusKey;
