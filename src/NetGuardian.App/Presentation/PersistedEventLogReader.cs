@@ -220,60 +220,26 @@ internal sealed class PersistedEventLogReader
         return translated;
     }
 
-    /// <summary>按字节保存位置和未完成行，允许另一个进程写入，跨写入的 UTF-8 不提前解码。</summary>
+    /// <summary>复用公共增量完整行游标，保留多行详情聚合与重置状态。</summary>
     private sealed class FileCursor
     {
         public const int MaxLineBytes = 256 * 1024;
-        private long _offset;
-        private long _lineOffset;
-        private readonly List<byte> _pending = new();
-        private DateTime _created;
-        private DateTime _written;
-        public int Generation { get; private set; }
+        private readonly IncrementalLineFileCursor _cursor = new(MaxLineBytes, throwOnOversizedLine: true);
+        public int Generation => _cursor.Generation;
         public PersistedLogEntry? Current { get; set; }
         public bool Changed { get; set; }
 
         public void Read(string path, Action reset, Action<long, string> accept)
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var info = new FileInfo(path);
-            var length = stream.Length;
-            if (length < _offset || (_offset > 0 && (_created != info.CreationTimeUtc
-                || (length == _offset && _written != info.LastWriteTimeUtc))))
-            {
-                _offset = _lineOffset = 0;
-                _pending.Clear();
-                Current = null;
-                Changed = false;
-                Generation++;
-                reset();
-            }
-            _created = info.CreationTimeUtc;
-            _written = info.LastWriteTimeUtc;
-            stream.Position = _offset;
-            var buffer = new byte[16 * 1024];
-            while (_offset < length)
-            {
-                var count = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, length - _offset));
-                if (count == 0) break;
-                for (var i = 0; i < count; i++)
+            _cursor.Read(
+                path,
+                onReset: () =>
                 {
-                    _offset++;
-                    if (buffer[i] == (byte)'\n')
-                    {
-                        var line = Encoding.UTF8.GetString(_pending.ToArray()).TrimEnd('\r').TrimStart('\uFEFF');
-                        var offset = _lineOffset;
-                        _pending.Clear();
-                        _lineOffset = _offset;
-                        accept(offset, line);
-                    }
-                    else
-                    {
-                        if (_pending.Count >= MaxLineBytes) throw new IOException("日志行过长，未继续加载；完整内容可导出查看。");
-                        _pending.Add(buffer[i]);
-                    }
-                }
-            }
+                    Current = null;
+                    Changed = false;
+                    reset();
+                },
+                onLine: (_, offset, line) => accept(offset, line));
         }
     }
 }

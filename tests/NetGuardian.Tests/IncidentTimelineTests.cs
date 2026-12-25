@@ -191,6 +191,34 @@ public sealed class IncidentTimelineTests : IDisposable
         Assert.Contains("软件无线电仍关闭", result.Detail);
     }
 
+    [Fact]
+    public void 故障历史读取器能检测同长度原地替换并在目录消失后清空缓存()
+    {
+        var subDir = Path.Combine(_directory, "ephemeral");
+        Directory.CreateDirectory(subDir);
+        var path = Path.Combine(subDir, "events-202610.jsonl");
+        var reader = new IncidentHistoryReader([subDir]);
+
+        File.WriteAllLines(path, [
+            """{"ts":"2026-10-01T09:01:00Z","type":"check","state":"InternetIssue","ok":false}""",
+            """{"ts":"2026-10-01T09:02:00Z","type":"recovery","action":"connected","ssid":"NetA"}"""
+        ]);
+        var first = Assert.Single(reader.Read());
+        Assert.Equal("NetA", first.Steps[^1].Target);
+
+        // 同长度覆盖内容且写入时间戳可能不变时，仍需通过前缀指纹检测替换并刷新结果。
+        File.WriteAllLines(path, [
+            """{"ts":"2026-10-01T09:01:00Z","type":"check","state":"InternetIssue","ok":false}""",
+            """{"ts":"2026-10-01T09:02:00Z","type":"recovery","action":"connected","ssid":"NetB"}"""
+        ]);
+        var replaced = Assert.Single(reader.Read());
+        Assert.Equal("NetB", replaced.Steps[^1].Target);
+
+        // 目录被移除后不应残留旧故障记录。
+        Directory.Delete(subDir, recursive: true);
+        Assert.Empty(reader.Read());
+    }
+
     private sealed class Clock : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 11, 22, 1, 0, 0, TimeSpan.Zero);

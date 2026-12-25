@@ -8,107 +8,34 @@ namespace NetGuardian.Core.Logging;
 /// <summary>增量读取各目录的月日志。仅消费完整行，按事件标识去重，旧日志原地只读。</summary>
 public sealed class IncidentHistoryReader(IEnumerable<string> directories)
 {
-    private readonly string[] _directories = directories.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    private readonly Dictionary<string, Cursor> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly MonthlyJournalDirectoryReader<IncidentStep> _reader = new(directories, ParseStep);
     private IReadOnlyList<IncidentSummary> _history = [];
-    public IReadOnlyList<string> Errors { get; private set; } = [];
+    public IReadOnlyList<string> Errors => _reader.Errors;
 
     public IReadOnlyList<IncidentSummary> Read()
     {
-        var changed = false;
-        var errors = new List<string>();
-        foreach (var directory in _directories)
-        {
-            try
-            {
-                var paths = Directory.GetFiles(directory, "events-??????.jsonl");
-                foreach (var path in paths)
-                {
-                    if (!_files.TryGetValue(path, out var cursor)) _files[path] = cursor = new();
-                    try { changed |= cursor.Read(path); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errors.Add($"{path}：{ex.Message}"); }
-                    if (cursor.InvalidLines > 0) errors.Add($"{Path.GetFileName(path)} 有 {cursor.InvalidLines} 条记录格式异常");
-                }
-                foreach (var removed in _files.Keys.Where(p => string.Equals(Path.GetDirectoryName(p), directory,
-                    StringComparison.OrdinalIgnoreCase)).Except(paths, StringComparer.OrdinalIgnoreCase).ToArray()) changed |= _files.Remove(removed);
-            }
-            catch (DirectoryNotFoundException) { }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errors.Add($"{directory}：{ex.Message}"); }
-        }
-        Errors = errors;
-        if (changed) _history = Build(_files.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).SelectMany(kv => kv.Value.Steps));
+        if (_reader.TryReadUpdated(out var steps))
+            _history = Build(steps);
         return _history;
     }
 
-    private sealed class Cursor
+    private static IncidentStep? ParseStep(string path, long lineNumber, string line)
     {
-        private long _offset;
-        private DateTime _lastWrite;
-        private long _lineNumber;
-        public int InvalidLines { get; private set; }
-        public List<IncidentStep> Steps { get; } = [];
-
-        public bool Read(string path)
+        var r = JsonSerializer.Deserialize<JournalRecord>(line);
+        if (r?.Timestamp is null || r.Timestamp == default) return null;
+        if (r.Schema == 2 && r.Type == "incident" && r.Incident is { } step &&
+            !string.IsNullOrWhiteSpace(step.Id) && !string.IsNullOrWhiteSpace(step.Session) && step.At == r.Timestamp)
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var length = file.Length;
-            var write = File.GetLastWriteTimeUtc(path);
-            var reset = length < _offset || (length == _offset && write != _lastWrite);
-            if (reset) { _offset = _lineNumber = InvalidLines = 0; Steps.Clear(); }
-            _lastWrite = write;
-            if (length == _offset) return reset;
-            var startCount = Steps.Count;
-            file.Position = _offset;
-            using var line = new MemoryStream();
-            var buffer = new byte[16384];
-            var oversized = false;
-            while (file.Position < length)
-            {
-                var blockStart = file.Position;
-                var read = file.Read(buffer, 0, (int)Math.Min(buffer.Length, length - file.Position));
-                if (read == 0) break;
-                var start = 0;
-                while (start < read)
-                {
-                    var end = Array.IndexOf(buffer, (byte)'\n', start, read - start);
-                    var count = (end < 0 ? read : end) - start;
-                    if (line.Length + count > 1024 * 1024) oversized = true;
-                    if (!oversized) line.Write(buffer, start, count);
-                    if (end < 0) break;
-                    _lineNumber++;
-                    if (oversized) InvalidLines++;
-                    else Parse(path, Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length).Trim('\uFEFF', '\r'));
-                    _offset = blockStart + end + 1;
-                    line.SetLength(0);
-                    oversized = false;
-                    start = end + 1;
-                }
-            }
-            return reset || Steps.Count != startCount;
+            return step with { RawLog = line };
         }
-
-        private void Parse(string path, string line)
+        if (r.Schema is null && (r.Type == "check" && r.Ok.HasValue || r.Type == "recovery" && r.Action == "connected"))
         {
-            if (string.IsNullOrWhiteSpace(line)) return;
-            try
-            {
-                var r = JsonSerializer.Deserialize<JournalRecord>(line);
-                if (r?.Timestamp is null || r.Timestamp == default) return;
-                if (r.Schema == 2 && r.Type == "incident" && r.Incident is { } step &&
-                    !string.IsNullOrWhiteSpace(step.Id) && !string.IsNullOrWhiteSpace(step.Session) && step.At == r.Timestamp)
-                {
-                    Steps.Add(step with { RawLog = line });
-                }
-                else if (r.Schema is null && (r.Type == "check" && r.Ok.HasValue || r.Type == "recovery" && r.Action == "connected"))
-                {
-                    var key = $"{Path.GetFileName(path)}|{_lineNumber}|{line}";
-                    var id = "v1-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-                    Steps.Add(new(id, r.Timestamp, r.Ok == false ? IncidentStepKind.Failure : IncidentStepKind.LegacyRestored,
-                        "旧版日志", "v1", r.Ssid, r.State) { RawLog = line });
-                }
-            }
-            catch (JsonException) { InvalidLines++; }
+            var key = $"{Path.GetFileName(path)}|{lineNumber}|{line}";
+            var id = "v1-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+            return new(id, r.Timestamp, r.Ok == false ? IncidentStepKind.Failure : IncidentStepKind.LegacyRestored,
+                "旧版日志", "v1", r.Ssid, r.State) { RawLog = line };
         }
+        return null;
     }
 
     private static IReadOnlyList<IncidentSummary> Build(IEnumerable<IncidentStep> source)
