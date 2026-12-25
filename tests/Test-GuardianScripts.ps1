@@ -8,7 +8,7 @@ $statusDirectory = Join-Path $temporaryDirectory 'NetGuardian'
 New-Item -ItemType Directory -Path $statusDirectory -Force | Out-Null
 $guardianPath = 'C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe'
 $startedAt = [DateTimeOffset]::UtcNow.AddHours(-1)
-$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null; RemovedNames = @(); QueryHook = $null; StopHook = $null; InfoHook = $null }
+$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null; RemovedNames = @(); QueryHook = $null; StopHook = $null; InfoHook = $null; WatchdogStopped = $false }
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
@@ -21,6 +21,7 @@ function Get-ScheduledTask {
     }
     $state = $global:NetGuardianTestState.TaskState
     if ($global:NetGuardianTestState.Removing -and $TaskName -eq 'NetGuardian' -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'NetGuardian\stop.request'))) { $state = 'Ready' }
+    if ($global:NetGuardianTestState.Removing -and $TaskName -eq 'NetGuardian-Watchdog' -and $global:NetGuardianTestState.WatchdogStopped) { $state = 'Ready' }
     if ($TaskName -eq 'NetGuardian-Watchdog') {
         $watchdogActions = if ($null -ne $global:NetGuardianTestState.WatchdogActions) {
             $global:NetGuardianTestState.WatchdogActions
@@ -56,6 +57,7 @@ function Stop-ScheduledTask {
     if ($null -ne $global:NetGuardianTestState.StopHook) {
         & $global:NetGuardianTestState.StopHook $TaskName $TaskPath
     }
+    if ($TaskName -eq 'NetGuardian-Watchdog') { $global:NetGuardianTestState.WatchdogStopped = $true }
     $global:NetGuardianTestState.Stops++
 }
 function Get-ScheduledTaskInfo {
@@ -137,10 +139,10 @@ try {
         $unlockJob.Dispose()
         try { $lockHandle.Dispose() } catch { }
     }
-    # 核对注册脚本已限定根任务路径、使用系统绝对 powershell.exe 路径并检查归属后再覆盖。
+    # 核对注册脚本已限定根任务路径、使用系统绝对 powershell.exe 路径、分步核验归属、回滚回读及 -RunNow 启动前复核。
     $registerText = Get-Content -Raw -LiteralPath (Join-Path $root 'scripts\register-netguardian-task.ps1')
-    if ($registerText -notmatch "Register-ScheduledTask[^\r\n]*-TaskPath\s+'\\'" -or $registerText -notmatch "WindowsPowerShell\\v1\.0\\powershell\.exe" -or $registerText -notmatch "Assert-NetGuardianTaskOwnership") {
-        throw '注册脚本必须限定根任务路径、使用绝对 powershell.exe 路径并在覆盖前核验任务归属。'
+    if ($registerText -notmatch "Register-ScheduledTask[^\r\n]*-TaskPath\s+'\\'" -or $registerText -notmatch "WindowsPowerShell\\v1\.0\\powershell\.exe" -or $registerText -notmatch "Assert-NetGuardianTaskOwnership" -or $registerText -notmatch "启动前检测到主任务归属已变化" -or $registerText -notmatch "回滚时发现主任务归属已变化") {
+        throw '注册脚本必须限定根任务路径、使用绝对 powershell.exe 路径、完整校验回滚并在 -RunNow 前复核归属。'
     }
     $fixture = Join-Path $temporaryDirectory '启动入口'
     New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'), (Join-Path $fixture 'dist\NetGuardian') -Force | Out-Null
@@ -206,6 +208,16 @@ try {
         throw '非根路径任务不得通过归属校验。'
     }
 
+    # 0) 验证 Windows PowerShell 5.1 双条件空查询（CmdletizationQuery_NotFound 与英文 matching 消息）能被严格识别为“任务不存在”。
+    foreach ($dualNotFoundCase in @(
+        { param($n, $p) $err = [System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('没有匹配的 MSFT_ScheduledTask 对象。'), 'CmdletizationQuery_NotFound,Get-ScheduledTask', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $n); throw $err },
+        { param($n, $p) throw [InvalidOperationException]::new("No matching MSFT_ScheduledTask objects found by CIM query for instances of the ROOT/Microsoft/Windows/TaskScheduler/MSFT_ScheduledTask class on the CIM server: SELECT * FROM MSFT_ScheduledTask WHERE ((TaskName LIKE '$n')) AND ((TaskPath LIKE '\')).") }
+    )) {
+        $global:NetGuardianTestState.QueryHook = $dualNotFoundCase
+        $notFoundResult = Get-NetGuardianScheduledTaskStrict -TaskName 'NetGuardian'
+        if ($null -ne $notFoundResult) { throw '双条件空查询必须识别为任务不存在（返回 null）。' }
+    }
+
     # 1) 查询权限不足、模块缺失、命令缺失、Provider 缺失均必须明确报错拒绝，不得当作“任务不存在”静默放行。
     foreach ($nonTaskErrorCase in @(
         @{ Name = 'AccessDenied'; Action = { param($n, $p) throw [UnauthorizedAccessException]::new('拒绝访问计划任务服务。') } },
@@ -254,6 +266,71 @@ try {
     $global:NetGuardianTestState.Removed = 0
     $global:NetGuardianTestState.Stops = 0
     $global:NetGuardianTestState.RemovedNames = @()
+
+    # 1d) Watchdog 停止命令返回成功但回读持续处于 Running 状态时，必须拒绝注销并报错（用局部虚拟时钟加速验证 10 秒超时）。
+    & {
+        $global:NetGuardianVirtualNow = [datetime]'2026-12-25T12:00:00Z'
+        function Get-Date { $global:NetGuardianVirtualNow }
+        function Start-Sleep { param([int]$Milliseconds) $global:NetGuardianVirtualNow = $global:NetGuardianVirtualNow.AddMilliseconds($Milliseconds) }
+        try {
+            $global:NetGuardianTestState.QueryHook = {
+                param($name, $path)
+                if ($name -eq 'NetGuardian') { throw [InvalidOperationException]::new("No matching MSFT_ScheduledTask objects found for $name") }
+                return [pscustomobject]@{
+                    TaskName = $name; TaskPath = '\'; State = 'Running'
+                    Actions = @([pscustomobject]@{
+                        Execute = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+                        Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "NetGuardian" -GuardianPath "{1}"' -f 'C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1', $guardianPath)
+                    })
+                }
+            }
+            $stillRunningRejected = $false
+            try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+            catch { if ($_.Exception.Message -like '*仍处于运行状态*') { $stillRunningRejected = $true } else { throw } }
+            if (-not $stillRunningRejected -or $global:NetGuardianTestState.Removed -ne 0) {
+                throw '监督任务停止后回读仍在运行时不得继续注销。'
+            }
+        } finally {
+            Remove-Variable -Name NetGuardianVirtualNow -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    # 1e) 主任务两次进入优雅停止流程时必须共用同一 90 秒截止时间，累计等待不得超出 90 秒。
+    & {
+        $global:NetGuardianVirtualNow = [datetime]'2026-12-25T12:00:00Z'
+        $startVirtual = $global:NetGuardianVirtualNow
+        $global:NetGuardianSharedTimeoutPhase = 0
+        function Get-Date { $global:NetGuardianVirtualNow }
+        function Start-Sleep { param([int]$Milliseconds) $global:NetGuardianVirtualNow = $global:NetGuardianVirtualNow.AddMilliseconds($Milliseconds) }
+        try {
+            $global:NetGuardianTestState.QueryHook = {
+                param($name, $path)
+                if ($name -eq 'NetGuardian-Watchdog') { throw [InvalidOperationException]::new("No matching MSFT_ScheduledTask objects found for $name") }
+                $elapsedSec = ($global:NetGuardianVirtualNow - $startVirtual).TotalSeconds
+                # 第一次优雅停止在 65 秒变为 Ready，注销前复查时又重新 Running，第二次须在 90 秒总截止（再等 25 秒）即报错，而非再等 90 秒。
+                if ($global:NetGuardianSharedTimeoutPhase -eq 0 -and $elapsedSec -ge 65) {
+                    $global:NetGuardianSharedTimeoutPhase = 1
+                    return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Ready'; Actions = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }) }
+                }
+                return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Running'; Actions = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }) }
+            }
+            $sharedDeadlineHit = $false
+            try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+            catch { if ($_.Exception.Message -like '*90秒*') { $sharedDeadlineHit = $true } else { throw } }
+            $totalWaitedSec = ($global:NetGuardianVirtualNow - $startVirtual).TotalSeconds
+            if (-not $sharedDeadlineHit -or $totalWaitedSec -gt 91 -or $global:NetGuardianTestState.Removed -ne 0) {
+                throw ("两次进入优雅停止必须共用同一 90 秒截止时间，实际等待={0}秒。" -f $totalWaitedSec)
+            }
+            if (Test-Path -LiteralPath $stopRequestFile) { Remove-Item -LiteralPath $stopRequestFile -Force }
+        } finally {
+            Remove-Variable -Name NetGuardianVirtualNow, NetGuardianSharedTimeoutPhase -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+    $global:NetGuardianTestState.QueryHook = $null
+    $global:NetGuardianTestState.Removed = 0
+    $global:NetGuardianTestState.Stops = 0
+    $global:NetGuardianTestState.RemovedNames = @()
+    $global:NetGuardianTestState.WatchdogStopped = $false
 
     # 2) 二次查询 TOCTOU：预检时不存在，实际操作前突现外来同名任务，必须拒绝停止或移除。
     $script:ToctouCalls = 0

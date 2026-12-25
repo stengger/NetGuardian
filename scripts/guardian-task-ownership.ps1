@@ -65,8 +65,8 @@ function Test-NetGuardianTaskNotFoundError($ErrorRecord) {
     $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
     if ($fqid -match 'CommandNotFound|ModuleNotFound|ProviderNotFound|ItemNotFound|DriveNotFound') { return $false }
 
-    # 仅放行 ScheduledTasks 查询明确返回“目标任务不存在”的白名单错误标识。
-    if ($fqid -match '^(CmdletizationQuery_NotFound_TaskName|MSFT_ScheduledTask_RootElement_NotFound)(,Get-ScheduledTask)?$') {
+    # 仅放行 ScheduledTasks 查询明确返回“目标任务不存在”的白名单错误标识（含单条件与 -TaskName/-TaskPath 双条件）。
+    if ($fqid -match '^(CmdletizationQuery_NotFound|CmdletizationQuery_NotFound_TaskName|MSFT_ScheduledTask_RootElement_NotFound)(,Get-ScheduledTask)?$') {
         return $true
     }
     if ($null -ne $exception) {
@@ -76,7 +76,7 @@ function Test-NetGuardianTaskNotFoundError($ErrorRecord) {
             return $true
         }
         $message = [string]$exception.Message
-        if ($message -match 'No MSFT_ScheduledTask objects found') {
+        if ($message -match 'No (matching )?MSFT_ScheduledTask objects found') {
             return $true
         }
     }

@@ -69,6 +69,12 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $action = New-ScheduledTaskAction -Execute $guardian -Argument ('--settings "{0}"' -f $machineSettings) -WorkingDirectory (Split-Path -Parent $guardian)
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
+# 先构造监督任务定义，避免监督任务参数构造失败时已先写入主任务。
+$powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$watchAction = New-ScheduledTaskAction -Execute $powerShellExe -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "{1}" -GuardianPath "{2}"' -f $watchdog, $TaskName, $guardian)
+$watchTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
+$watchSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+
 # 写入主任务前再次核验主任务归属与运行状态。
 $latestMain = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
 if ($null -ne $latestMain) {
@@ -77,10 +83,6 @@ if ($null -ne $latestMain) {
 }
 $mainExistedBefore = ($null -ne $latestMain)
 Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description '无人登录时监测网络并执行分级恢复。' -Force | Out-Null
-$powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$watchAction = New-ScheduledTaskAction -Execute $powerShellExe -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "{1}" -GuardianPath "{2}"' -f $watchdog, $TaskName, $guardian)
-$watchTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
-$watchSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
 try {
     # 写入监督任务前单独再次复核监督任务归属与运行状态。
     $latestWatchdog = Get-NetGuardianScheduledTaskStrict -TaskName "$TaskName-Watchdog"
@@ -92,16 +94,43 @@ try {
 } catch {
     $watchError = $_.Exception.Message
     if (-not $mainExistedBefore) {
+        $rollbackNote = ''
         try {
             $writtenMain = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
-            if ($null -ne $writtenMain -and (Test-NetGuardianTaskOwned -Task $writtenMain -InstallDirectory $installDirectory -TaskName $TaskName)) {
+            if ($null -eq $writtenMain) {
+                $rollbackNote = '本次新建的主任务已不存在。'
+            } elseif (-not (Test-NetGuardianTaskOwned -Task $writtenMain -InstallDirectory $installDirectory -TaskName $TaskName)) {
+                $rollbackNote = '回滚时发现主任务归属已变化，未删除外来任务，请人工核查任务计划程序。'
+            } elseif ($writtenMain.State -eq 'Running') {
+                $rollbackNote = '回滚时本次新建的主任务已进入运行状态，未强制移除，请人工核查任务计划程序。'
+            } else {
                 Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+                $afterRollback = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
+                if ($null -eq $afterRollback) {
+                    $rollbackNote = '已回滚移除本次新建的主任务。'
+                } else {
+                    $rollbackNote = '尝试回滚移除本次新建的主任务后回读仍存在，请人工核查任务计划程序。'
+                }
             }
         } catch {
-            throw ("监督任务注册失败（{0}），且回滚本次新建的主任务失败（{1}）；请人工核查任务计划程序。" -f $watchError, $_.Exception.Message)
+            throw ("监督任务注册失败（{0}），且无法确认新建主任务回滚结果（{1}）；请人工核查任务计划程序。" -f $watchError, $_.Exception.Message)
         }
+        throw ("监督任务注册失败：{0}。{1}" -f $watchError, $rollbackNote)
     }
-    throw ("监督任务注册失败：{0}。{1}" -f $watchError, $(if ($mainExistedBefore) { '原主任务定义已更新，请检查任务计划程序并重新执行注册。' } else { '已回滚本次新建的主任务。' }))
+    throw ("监督任务注册失败：{0}。原主任务定义已更新，请检查任务计划程序并重新执行注册。" -f $watchError)
 }
-if ($RunNow) { Start-ScheduledTask -TaskName $TaskName -TaskPath '\' }
+
+# 注册完成后回读核实主任务与监督任务均存在且归属当前安装目录。
+foreach ($name in @($TaskName, "$TaskName-Watchdog")) {
+    $verified = Get-NetGuardianScheduledTaskStrict -TaskName $name
+    if ($null -eq $verified) { throw "任务 $name 注册后回读不存在，请检查任务计划程序状态。" }
+    Assert-NetGuardianTaskOwnership -Tasks @($verified) -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage "任务 $name 注册后回读归属不匹配，已中止后续操作。"
+}
+
+if ($RunNow) {
+    $runTarget = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
+    if ($null -eq $runTarget) { throw "未找到主任务 $TaskName，无法启动。" }
+    Assert-NetGuardianTaskOwnership -Tasks @($runTarget) -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '启动前检测到主任务归属已变化，已拒绝启动外来任务。'
+    Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+}
 Write-Output "已安装开机守护：$TaskName；程序：$installDirectory；配置：$machineSettings。请重新打开界面以使用共享配置。"
