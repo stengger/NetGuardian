@@ -13,7 +13,6 @@
     <SolidColorBrush x:Key="WifiDestructiveBrush" Color="#D98C9B" />
     <SolidColorBrush x:Key="SurfaceCardBrush" Color="#272C34" />
     <SolidColorBrush x:Key="StrokeInputBrush" Color="#7A8694" />
-    <SolidColorBrush x:Key="ChartAccentBrush" Color="#55E6D5" />
     <!-- 方向颜色独立于健康和警告状态。 -->
     <SolidColorBrush x:Key="SpeedDownloadBrush" Color="#66A6FF" />
     <SolidColorBrush x:Key="SpeedUploadBrush" Color="#55E6D5" />

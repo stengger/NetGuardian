@@ -11,10 +11,6 @@
             <Setter Property="Padding" Value="{DynamicResource SpacingHeroInset}" />
             <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
         </Style>
-        <Style x:Key="StatusMetricCardStyle" TargetType="Border" BasedOn="{StaticResource SectionBorderStyle}">
-            <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
-        </Style>
         <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{DynamicResource AppDisplayFontFamily}" />
             <Setter Property="FontSize" Value="{DynamicResource FontSection}" />
@@ -22,11 +18,4 @@
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
             <Setter Property="Margin" Value="{DynamicResource SpacingFieldGap}" />
         </Style>
-    <!-- 页级表面内用轻分隔表达分组，不再叠加同底色卡片。 -->
-    <Style x:Key="FormGroupStyle" TargetType="Border">
-        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource StrokeGroupDivider}" />
-        <Setter Property="Padding" Value="{DynamicResource SpacingGroupBody}" />
-        <Setter Property="Margin" Value="{DynamicResource SpacingFieldGap}" />
-    </Style>
 </ResourceDictionary>

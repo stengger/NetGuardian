@@ -2246,7 +2246,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         WifiPortalDetails.SetUiLanguage(ProfileGrid, _localizer.Language);
         ConnectButton.Content = _localizer.T("Connect");
         DragHintText.Text = _localizer.T("DoubleClickWifiHint");
-        Resources["WifiCurrentConnectionLabel"] = _localizer.T("WifiCurrentConnection");
         Resources["WifiConnectedLabel"] = _localizer.T("WifiCurrentConnected");
         NearbyNetworksTitle.Text = _localizer.T("NearbyNetworks");
         NearbySearchTextBox.ToolTip = _localizer.T("WifiSearch");

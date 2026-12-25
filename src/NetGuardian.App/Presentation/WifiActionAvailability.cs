@@ -74,7 +74,4 @@ internal sealed record WifiActionAvailability(
             !busy && (selected is not null || nearbySsid is not null),
             mode);
     }
-
-    internal static bool IsOpenSecurity(string? security) =>
-        WifiAuthenticationPolicy.Classify(security) == WifiAuthKind.Open;
 }

@@ -110,6 +110,6 @@ internal static class WorkspaceAutoLoadPolicy
     public static bool ShouldAutoPreviewQuality(QualityCheckPhase phase, bool hasMonitorReport) =>
         phase == QualityCheckPhase.Idle && hasMonitorReport;
 
-    public static bool ShouldAutoPreviewDiagnosticReport(bool hasFullReport, bool isBusy, bool hasMonitorReport) =>
-        !hasFullReport && !isBusy && hasMonitorReport;
+    public static bool ShouldAutoPreviewDiagnosticReport(bool hasFullReport, bool isBusy, DiagnosticPhase phase, bool hasMonitorReport) =>
+        !hasFullReport && !isBusy && phase == DiagnosticPhase.Idle && hasMonitorReport;
 }

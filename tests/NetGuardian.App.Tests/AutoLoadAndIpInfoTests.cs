@@ -39,8 +39,11 @@ public sealed class AutoLoadAndIpInfoTests
 
         Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoPreviewQuality(QualityCheckPhase.Idle, hasMonitorReport: true));
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewQuality(QualityCheckPhase.Running, hasMonitorReport: true));
-        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: false, hasMonitorReport: true));
-        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: true, isBusy: false, hasMonitorReport: true));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: false, DiagnosticPhase.Idle, hasMonitorReport: true));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: false, DiagnosticPhase.Cancelled, hasMonitorReport: true));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: false, DiagnosticPhase.Failed, hasMonitorReport: true));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: true, DiagnosticPhase.Idle, hasMonitorReport: true));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: true, isBusy: false, DiagnosticPhase.Idle, hasMonitorReport: true));
 
         Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(null, -1, 0, t0));
         Assert.False(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(10)));

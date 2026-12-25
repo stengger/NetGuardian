@@ -306,7 +306,11 @@ public partial class MainWindow
         _reportRows.Clear();
         ReportStatusText.Text = DiagnosticStatus(_diagnosticSession, _localizer);
         var fullReport = _diagnosticSession.Result;
-        var previewReport = fullReport is null && !_diagnosticSession.IsBusy && _diagnosticSession.Phase == DiagnosticPhase.Idle
+        var previewReport = WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(
+            fullReport is not null,
+            _diagnosticSession.IsBusy,
+            _diagnosticSession.Phase,
+            _reportSelection.Report is not null)
             ? _reportSelection.Report
             : null;
         var report = fullReport ?? previewReport;

@@ -59,8 +59,8 @@ public sealed class WifiActionAvailabilityTests
             Assert.False(blocked.CanConnect);
             Assert.Equal(WifiConnectMode.UnsupportedSecurity, blocked.ConnectMode);
         }
-        Assert.False(WifiActionAvailability.IsOpenSecurity("Enhanced Open"));
-        Assert.False(WifiActionAvailability.IsOpenSecurity("OWE"));
+        Assert.NotEqual(WifiAuthKind.Open, WifiAuthenticationPolicy.Classify("Enhanced Open"));
+        Assert.NotEqual(WifiAuthKind.Open, WifiAuthenticationPolicy.Classify("OWE"));
     }
 
     [Fact]
