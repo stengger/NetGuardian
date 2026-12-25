@@ -18,7 +18,21 @@ public sealed record WifiDirectConnectRequest(
     bool AddToRecoveryList,
     bool ExistingInRecoveryList,
     string? ExistingProfileName,
-    bool ExistingParticipatesInRecovery);
+    bool ExistingParticipatesInRecovery,
+    bool ReturnToPreviousNetwork = false,
+    bool ConfirmBeforeTouch = false,
+    string? ReplaceProfileSsid = null)
+{
+    // 预登记遇到已导入的同名网络时按编辑处理，只有直连对话框可以显式勾选启用已有网络。
+    public static WifiDirectConnectRequest ForValidation(string ssid, string authentication, bool isSecure,
+        string? password, WifiProfile? existing, string? replaceProfileSsid = null) =>
+        new(ssid, authentication, isSecure, password,
+            AddToRecoveryList: existing is null,
+            ExistingInRecoveryList: existing is not null,
+            ExistingProfileName: replaceProfileSsid is null ? existing?.ConnectionProfileName : null,
+            ExistingParticipatesInRecovery: existing?.ParticipatesInRecovery ?? false,
+            ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true, ReplaceProfileSsid: replaceProfileSsid);
+}
 
 public enum WifiDirectConnectFailureKind
 {
@@ -42,13 +56,14 @@ public sealed record WifiDirectConnectResult(
     bool? CommittedWindowsAutoConnect = null,
     AppSettings? SavedSettingsSnapshot = null,
     IReadOnlyList<string>? CleanupWarnings = null,
-    bool TouchedWindowsProfile = false);
+    bool TouchedWindowsProfile = false,
+    bool? RestoredPreviousNetwork = null);
 
 /// <summary>
-/// 事务化 Wi-Fi 直连服务：
+/// 事务化 Wi-Fi 直连与凭据验证服务：
 /// 1. 核实既有 Windows 无线配置清点，禁止枚举失败时盲写、覆盖不兼容认证类型或同名不同 SSID 配置；
 /// 2. 写入新凭据/新配置前一律通过唯一手动临时配置验证（同 SSID 须确认并实测断开成功后再复验）；
-/// 3. finally 内精确清理未提交的新建配置，或按备份还原被覆盖的既有系统配置，所有清理告警即时回调不因异常/取消丢失；
+/// 3. finally 内精确清理未提交的新建配置，或按备份还原被覆盖的既有系统配置，并在必要时尽力恢复验证前网络；
 /// 4. 持久化配置快照保留告警密文与其他条目的运行时模式；写盘失败时按原始系统状态执行模式补偿并上报真实最终模式。
 /// </summary>
 public sealed class WifiDirectConnectTransaction(
@@ -56,7 +71,8 @@ public sealed class WifiDirectConnectTransaction(
     IConnectivityTester connectivityTester,
     TimeSpan? connectionTimeout = null,
     TimeSpan? pollInterval = null,
-    TimeSpan? disconnectPollDelay = null)
+    TimeSpan? disconnectPollDelay = null,
+    TimeSpan? restoreTimeout = null)
 {
     private readonly ManualWifiConnector _connector = new(wifi, connectivityTester)
     {
@@ -64,6 +80,7 @@ public sealed class WifiDirectConnectTransaction(
         PollInterval = pollInterval ?? TimeSpan.FromMilliseconds(500)
     };
     private readonly TimeSpan _disconnectPollDelay = disconnectPollDelay ?? TimeSpan.FromMilliseconds(200);
+    private readonly TimeSpan _restoreTimeout = restoreTimeout ?? TimeSpan.FromSeconds(10);
 
     public async Task<WifiDirectConnectResult> ExecuteAsync(
         WifiDirectConnectRequest request,
@@ -85,8 +102,10 @@ public sealed class WifiDirectConnectTransaction(
         var authKind = WifiAuthenticationPolicy.Classify(request.Authentication, request.IsSecure);
         if (authKind == WifiAuthKind.Unsupported)
         {
-            return new(false, WifiDirectConnectFailureKind.UnsupportedSecurity,
-                Error: $"暂不支持直连“{request.Authentication}”认证类型，请先通过 Windows 系统 Wi-Fi 连接。");
+            var error = string.IsNullOrWhiteSpace(request.Authentication)
+                ? "请填写支持的无线认证类型（如 Open、WPA2-Personal、WPA3-Personal）。"
+                : $"暂不支持直连“{request.Authentication}”认证类型，请先通过 Windows 系统 Wi-Fi 连接。";
+            return new(false, WifiDirectConnectFailureKind.UnsupportedSecurity, Error: error);
         }
 
         if (!WifiAuthenticationPolicy.IsPasswordValid(authKind, request.Password))
@@ -112,51 +131,18 @@ public sealed class WifiDirectConnectTransaction(
             ?? inventory.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, targetSsid));
 
         var policySnapshot = currentSettings.CreateSnapshot().Policy;
-
-        // 开放热点且系统已有同 SSID 配置：仅当原配置也是开放网络时直接复用，绝不覆盖加密配置。
-        if (authKind == WifiAuthKind.Open && existingWinBySsid is not null)
-        {
-            var existingWinAuth = WifiAuthenticationPolicy.Classify(existingWinBySsid.Authentication);
-            if (existingWinAuth != WifiAuthKind.Open)
-            {
-                return new(false, WifiDirectConnectFailureKind.ExistingSecurityMismatch,
-                    Error: $"系统已存在同名加密配置“{existingWinBySsid.ProfileName}”（{existingWinBySsid.Authentication}），为防止覆盖原配置，请先在 Windows 中处理。");
-            }
-
-            var reuseProfile = new WifiProfile
-            {
-                Ssid = targetSsid,
-                WindowsProfileName = existingWinBySsid.ProfileName,
-                Security = "Open",
-                CredentialSaved = true
-            };
-            var reuseResult = await _connector.ConnectAsync(reuseProfile, policySnapshot, cancellationToken);
-            if (!reuseResult.Connected)
-            {
-                return new(false, WifiDirectConnectFailureKind.ConnectionFailed, reuseResult.Report, reuseResult.Error);
-            }
-
-            return PersistPostConnectSettings(
-                request,
-                currentSettings,
-                currentProfiles,
-                saveSettings,
-                existingWinBySsid.ProfileName,
-                existingWinBySsid.AutoConnect,
-                reuseResult.Report,
-                cleanupWarnings,
-                RecordWarning,
-                touchedWindowsProfile: false);
-        }
+        var finalAutomatic = request.AddToRecoveryList
+            || (request.ExistingInRecoveryList && request.ExistingParticipatesInRecovery);
+        var reuseOpen = authKind == WifiAuthKind.Open && existingWinBySsid is not null;
 
         // 若系统已有同 SSID 配置且即将覆盖其凭据，须先核实原配置认证类型允许被个人直连覆盖（禁止覆盖企业网/802.1X/OWE）。
         if (existingWinBySsid is not null)
         {
             var existingWinAuth = WifiAuthenticationPolicy.Classify(existingWinBySsid.Authentication);
-            if (existingWinAuth == WifiAuthKind.Unsupported)
+            if (existingWinAuth == WifiAuthKind.Unsupported || (reuseOpen && existingWinAuth != WifiAuthKind.Open))
             {
                 return new(false, WifiDirectConnectFailureKind.ExistingSecurityMismatch,
-                    Error: $"系统既有配置“{existingWinBySsid.ProfileName}”（{existingWinBySsid.Authentication}）不受直连管理，为防止破坏原配置，请通过 Windows 系统连接。");
+                    Error: $"系统既有配置“{existingWinBySsid.ProfileName}”（{existingWinBySsid.Authentication}）与当前操作不兼容，为防止破坏原配置，请通过 Windows 系统连接。");
             }
         }
 
@@ -182,9 +168,6 @@ public sealed class WifiDirectConnectTransaction(
             allowOverwrite = false;
         }
 
-        var finalAutomatic = request.AddToRecoveryList
-            || (request.ExistingInRecoveryList && request.ExistingParticipatesInRecovery);
-
         var currentConnInfo = await wifi.GetConnectionInfoAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (!currentConnInfo.ReadSucceeded)
@@ -195,10 +178,12 @@ public sealed class WifiDirectConnectTransaction(
                     : $"无法核实当前无线连接状态（{currentConnInfo.Error}），已中止直连验证以防误判。");
         }
         var previousSsid = currentConnInfo.Connected ? currentConnInfo.Ssid : null;
+        var previousProfileName = ResolvePreviousProfileName(previousSsid, inventory.Profiles, currentProfiles);
         var sameSsid = RecoveryPlanner.SsidEquals(previousSsid, targetSsid);
-        if (sameSsid)
+        if ((sameSsid && !reuseOpen) || request.ConfirmBeforeTouch)
         {
             var confirmed = await confirmSameSsidReconnectAsync(previousSsid, targetSsid);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!confirmed)
             {
                 return new(false, WifiDirectConnectFailureKind.CancelledByUser);
@@ -209,10 +194,102 @@ public sealed class WifiDirectConnectTransaction(
         WifiSavedProfileHandle? tempHandle = null;
         WifiSavedProfileHandle? finalHandle = null;
         var committedFinal = false;
-        var disconnectedPrevious = false;
+        var touchedConnection = false;
         var touchedWindows = false;
 
+        var shouldReturnToOtherPrevious = request.ReturnToPreviousNetwork && !sameSsid
+            && !string.IsNullOrWhiteSpace(previousSsid);
+        bool? restored = null;
+        WifiDirectConnectResult result;
         try
+        {
+            result = reuseOpen
+                ? await ReuseOpenAsync(existingWinBySsid!)
+                : await VerifyAndSaveAsync();
+        }
+        finally
+        {
+            if (tempHandle is not null)
+            {
+                await DeleteHandleBestEffortAsync(tempHandle, RecordWarning, TimeSpan.FromSeconds(5));
+            }
+            if (!committedFinal && finalHandle is not null)
+            {
+                if (finalHandle.CreatedNew)
+                {
+                    await DeleteHandleBestEffortAsync(finalHandle, RecordWarning, TimeSpan.FromSeconds(5));
+                }
+                else if (finalHandle.Backup is { } backup)
+                {
+                    await RestoreBackupBestEffortAsync(backup, RecordWarning, TimeSpan.FromSeconds(5));
+                }
+            }
+            if (touchedConnection && (!committedFinal || shouldReturnToOtherPrevious)
+                && !string.IsNullOrWhiteSpace(previousSsid))
+            {
+                restored = await RestorePreviousNetworkAsync(previousSsid, previousProfileName, RecordWarning, cancellationToken);
+            }
+        }
+
+        // 回切只证明已重新关联。复测出口，期间若又发生切换，不发布任何过期报告。
+        var report = result.Connected && restored is null ? result.Report : null;
+        if (restored == true && !cancellationToken.IsCancellationRequested)
+        {
+            using var check = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            check.CancelAfter(_restoreTimeout);
+            try
+            {
+                var adapter = await wifi.GetAdapterDiagnosticsAsync(check.Token);
+                var fresh = await connectivityTester.RunFullCheckAsync(policySnapshot, previousSsid, adapter, check.Token);
+                var current = await wifi.GetConnectionInfoAsync(check.Token);
+                check.Token.ThrowIfCancellationRequested();
+                if (!current.ReadSucceeded || !current.Connected || !RecoveryPlanner.SsidEquals(current.Ssid, previousSsid))
+                {
+                    restored = false;
+                    RecordWarning("回切后的无线连接状态已变化或无法确认，请检查当前连接。");
+                }
+                else if (RecoveryPlanner.SsidEquals(fresh.CurrentSsid, previousSsid)) report = fresh;
+            }
+            catch (OperationCanceledException) { RecordWarning("已重新关联原 Wi-Fi，联网复测超时或已取消。"); }
+            catch (Exception ex) { RecordWarning($"已重新关联原 Wi-Fi，联网复测失败：{ex.Message}"); }
+        }
+        return result with { RestoredPreviousNetwork = restored, Report = report };
+
+        async Task<WifiDirectConnectResult> ReuseOpenAsync(SavedWifiProfile existing)
+        {
+            touchedConnection = !sameSsid;
+            var connection = await _connector.ConnectAsync(new WifiProfile
+            {
+                Ssid = targetSsid, WindowsProfileName = existing.ProfileName, Security = "Open", CredentialSaved = true
+            }, policySnapshot, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!connection.Connected)
+                return new(false, WifiDirectConnectFailureKind.ConnectionFailed, Error: connection.Error, CleanupWarnings: cleanupWarnings);
+
+            var mode = existing.AutoConnect;
+            if ((request.AddToRecoveryList || request.ExistingInRecoveryList) && mode != finalAutomatic)
+            {
+                finalHandle = await wifi.SaveFinalProfileAsync(existing.ProfileName, targetSsid, null, "Open",
+                    finalAutomatic, true, existing.InterfaceGuid, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (finalHandle?.Backup is null)
+                    return new(false, WifiDirectConnectFailureKind.SaveProfileFailed,
+                        Error: wifi.LastProfileError ?? "无法安全更新既有开放网络的自动连接模式。", CleanupWarnings: cleanupWarnings);
+                mode = finalAutomatic;
+            }
+
+            var outcome = PersistPostConnectSettings(request, currentSettings, currentProfiles, saveSettings,
+                existing.ProfileName, mode, connection.Report, cleanupWarnings, RecordWarning, finalHandle is not null);
+            committedFinal = true;
+            if (outcome.FailureKind == WifiDirectConnectFailureKind.LocalSettingsSaveFailed && finalHandle?.Backup is { } backup)
+            {
+                var reverted = await RestoreBackupBestEffortAsync(backup, RecordWarning, TimeSpan.FromSeconds(5));
+                outcome = outcome with { CommittedWindowsAutoConnect = reverted ? backup.OriginalAutoConnect : null };
+            }
+            return outcome;
+        }
+
+        async Task<WifiDirectConnectResult> VerifyAndSaveAsync()
         {
             tempHandle = await wifi.SaveTemporaryProfileAsync(
                 tempProfileName, targetSsid, request.Password, request.Authentication,
@@ -227,8 +304,8 @@ public sealed class WifiDirectConnectTransaction(
 
             if (sameSsid)
             {
+                touchedConnection = true;
                 var disconnectRequested = await wifi.DisconnectAsync(cancellationToken);
-                if (disconnectRequested) disconnectedPrevious = true;
                 var confirmedDisconnected = disconnectRequested && await WaitUntilDisconnectedAsync(targetSsid, cancellationToken);
                 if (!confirmedDisconnected)
                 {
@@ -245,6 +322,7 @@ public sealed class WifiDirectConnectTransaction(
                 Security = request.Authentication,
                 CredentialSaved = true
             };
+            touchedConnection = true;
             var verifyResult = await _connector.ConnectAsync(
                 tempConnectProfile, policySnapshot, cancellationToken, forceReconnect: true);
             cancellationToken.ThrowIfCancellationRequested();
@@ -275,23 +353,32 @@ public sealed class WifiDirectConnectTransaction(
             await DeleteHandleBestEffortAsync(tempHandle, RecordWarning, TimeSpan.FromSeconds(5));
             tempHandle = null;
 
-            var finalConnectProfile = new WifiProfile
-            {
-                Ssid = targetSsid,
-                WindowsProfileName = finalHandle.ProfileName,
-                Security = request.Authentication,
-                CredentialSaved = true
-            };
-            var finalResult = await _connector.ConnectAsync(
-                finalConnectProfile, policySnapshot, cancellationToken, forceReconnect: true);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!finalResult.Connected)
+            ConnectivityReport? finalReport;
+            if (shouldReturnToOtherPrevious)
             {
-                return new(false, WifiDirectConnectFailureKind.ConnectionFailed,
-                    finalResult.Report, finalResult.Error, CleanupWarnings: cleanupWarnings, TouchedWindowsProfile: touchedWindows);
+                // 预登记备用网络并切回原网络：凭据已由临时配置实测通过且正式配置已写入同一接口，直接进入持久化与回切原网络。
+                finalReport = verifyResult.Report;
             }
-
-            committedFinal = true;
+            else
+            {
+                var finalConnectProfile = new WifiProfile
+                {
+                    Ssid = targetSsid,
+                    WindowsProfileName = finalHandle.ProfileName,
+                    Security = request.Authentication,
+                    CredentialSaved = true
+                };
+                var finalResult = await _connector.ConnectAsync(
+                    finalConnectProfile, policySnapshot, cancellationToken, forceReconnect: true);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!finalResult.Connected)
+                {
+                    return new(false, WifiDirectConnectFailureKind.ConnectionFailed,
+                        finalResult.Report, finalResult.Error, CleanupWarnings: cleanupWarnings, TouchedWindowsProfile: touchedWindows);
+                }
+                finalReport = finalResult.Report;
+            }
 
             var persistOutcome = PersistPostConnectSettings(
                 request,
@@ -300,11 +387,12 @@ public sealed class WifiDirectConnectTransaction(
                 saveSettings,
                 finalHandle.ProfileName,
                 finalAutomatic,
-                finalResult.Report,
+                finalReport,
                 cleanupWarnings,
                 RecordWarning,
                 touchedWindowsProfile: true);
 
+            committedFinal = true;
             if (persistOutcome.FailureKind == WifiDirectConnectFailureKind.LocalSettingsSaveFailed)
             {
                 var verifiedAutoConnect = finalAutomatic;
@@ -352,46 +440,10 @@ public sealed class WifiDirectConnectTransaction(
                     RecordWarning($"本地排除列表未能写入磁盘，网络“{targetSsid}”虽已连接，但下次扫描或后台恢复仍可能将其视为未排除网络。");
                 }
 
-                return persistOutcome with { CommittedWindowsAutoConnect = verifiedAutoConnect };
+                persistOutcome = persistOutcome with { CommittedWindowsAutoConnect = verifiedAutoConnect };
             }
 
             return persistOutcome;
-        }
-        finally
-        {
-            if (tempHandle is not null)
-            {
-                await DeleteHandleBestEffortAsync(tempHandle, RecordWarning, TimeSpan.FromSeconds(5));
-            }
-            if (!committedFinal && finalHandle is not null)
-            {
-                if (finalHandle.CreatedNew)
-                {
-                    await DeleteHandleBestEffortAsync(finalHandle, RecordWarning, TimeSpan.FromSeconds(5));
-                }
-                else if (finalHandle.Backup is { } backup)
-                {
-                    await RestoreBackupBestEffortAsync(backup, RecordWarning, TimeSpan.FromSeconds(5));
-                }
-            }
-            if (!committedFinal && disconnectedPrevious && !string.IsNullOrWhiteSpace(previousSsid))
-            {
-                try
-                {
-                    using var restoreCts = new CancellationTokenSource(TimeSpan.FromSeconds(cancellationToken.IsCancellationRequested ? 2 : 5));
-                    var restored = existingWinBySsid is not null
-                        ? await wifi.ConnectProfileAsync(existingWinBySsid.ProfileName, previousSsid, restoreCts.Token)
-                        : await wifi.ConnectAsync(previousSsid, restoreCts.Token);
-                    if (!restored)
-                    {
-                        RecordWarning($"凭据验证未通过或被取消后，尝试恢复原网络“{previousSsid}”未获系统接受（{wifi.LastConnectionFailure ?? "无详情"}）。");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    RecordWarning($"凭据验证未通过或被取消后，尝试恢复原网络“{previousSsid}”失败：{ex.Message}");
-                }
-            }
         }
     }
 
@@ -410,18 +462,30 @@ public sealed class WifiDirectConnectTransaction(
         // 复用保留非序列化告警密文与其他条目运行时模式的快照方法。
         var snapshot = currentSettings.CreateSnapshot(currentProfiles);
 
-        var existingInSnapshot = snapshot.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, request.Ssid));
+        var existingInSnapshot = snapshot.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, request.Ssid))
+            ?? (!string.IsNullOrWhiteSpace(request.ReplaceProfileSsid)
+                ? snapshot.Profiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, request.ReplaceProfileSsid))
+                : null);
         if (existingInSnapshot is not null)
         {
+            if (!RecoveryPlanner.SsidEquals(existingInSnapshot.Ssid, request.Ssid))
+            {
+                // 原 Windows 配置仍可手动使用，但不应被下一轮导入重新加入恢复列表。
+                if (!snapshot.ExcludedWifiSsids.Any(s => RecoveryPlanner.SsidEquals(s, existingInSnapshot.Ssid)))
+                    snapshot.ExcludedWifiSsids.Add(existingInSnapshot.Ssid);
+                // 门户验证只对原网络有效，保留设置供用户重新验证。
+                if (existingInSnapshot.PortalAuth is { } portal) portal.Ready = false;
+                existingInSnapshot.Ssid = request.Ssid;
+            }
             existingInSnapshot.CredentialSaved = true;
             existingInSnapshot.Security = request.Authentication;
             existingInSnapshot.WindowsProfileName = committedProfileName;
             existingInSnapshot.WindowsAutoConnect = committedAutomatic;
+            snapshot.ExcludedWifiSsids.RemoveAll(item => RecoveryPlanner.SsidEquals(item, request.Ssid));
             if (request.AddToRecoveryList)
             {
                 existingInSnapshot.Enabled = true;
                 existingInSnapshot.AutoConnect = true;
-                snapshot.ExcludedWifiSsids.RemoveAll(item => RecoveryPlanner.SsidEquals(item, request.Ssid));
             }
         }
         else if (request.AddToRecoveryList)
@@ -481,6 +545,67 @@ public sealed class WifiDirectConnectTransaction(
             TouchedWindowsProfile: touchedWindowsProfile);
     }
 
+    private static string? ResolvePreviousProfileName(
+        string? previousSsid,
+        IReadOnlyList<SavedWifiProfile> inventoryProfiles,
+        IReadOnlyList<WifiProfile> currentProfiles)
+    {
+        if (string.IsNullOrWhiteSpace(previousSsid)) return null;
+        var winMatch = inventoryProfiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, previousSsid));
+        if (winMatch is not null) return winMatch.ProfileName;
+        var localMatch = currentProfiles.FirstOrDefault(p => RecoveryPlanner.SsidEquals(p.Ssid, previousSsid));
+        return localMatch?.ConnectionProfileName ?? previousSsid;
+    }
+
+    private async Task<bool> RestorePreviousNetworkAsync(
+        string previousSsid,
+        string? previousProfileName,
+        Action<string> recordWarning,
+        CancellationToken outerToken)
+    {
+        var timeout = outerToken.IsCancellationRequested
+            ? TimeSpan.FromMilliseconds(Math.Min(2000, _restoreTimeout.TotalMilliseconds))
+            : _restoreTimeout;
+        try
+        {
+            using var restoreCts = new CancellationTokenSource(timeout);
+            var currentInfo = await wifi.GetConnectionInfoAsync(restoreCts.Token);
+            if (currentInfo.ReadSucceeded && currentInfo.Connected && RecoveryPlanner.SsidEquals(currentInfo.Ssid, previousSsid))
+            {
+                return true;
+            }
+
+            var accepted = !string.IsNullOrWhiteSpace(previousProfileName)
+                && !RecoveryPlanner.SsidEquals(previousProfileName, previousSsid)
+                ? await wifi.ConnectProfileAsync(previousProfileName, previousSsid, restoreCts.Token)
+                : await wifi.ConnectAsync(previousSsid, restoreCts.Token);
+            if (!accepted)
+            {
+                recordWarning($"未能恢复验证前的 Wi-Fi“{previousSsid}”（{wifi.LastConnectionFailure ?? "无详情"}）。");
+                return false;
+            }
+
+            while (true)
+            {
+                restoreCts.Token.ThrowIfCancellationRequested();
+                var info = await wifi.GetConnectionInfoAsync(restoreCts.Token);
+                if (info.ReadSucceeded && info.Connected && RecoveryPlanner.SsidEquals(info.Ssid, previousSsid))
+                    return true;
+                await Task.Delay(_disconnectPollDelay, restoreCts.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            recordWarning($"未能在超时内确认恢复到验证前的 Wi-Fi“{previousSsid}”。");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            recordWarning($"恢复验证前的 Wi-Fi“{previousSsid}”失败：{ex.Message}");
+            return false;
+        }
+    }
+
     private async Task<bool> WaitUntilDisconnectedAsync(string ssid, CancellationToken cancellationToken)
     {
         for (var i = 0; i < 10; i++)
@@ -511,21 +636,20 @@ public sealed class WifiDirectConnectTransaction(
         }
     }
 
-    private async Task RestoreBackupBestEffortAsync(WifiProfileBackup backup, Action<string> recordWarning, TimeSpan timeout)
+    private async Task<bool> RestoreBackupBestEffortAsync(WifiProfileBackup backup, Action<string> recordWarning, TimeSpan timeout)
     {
         try
         {
             using var cts = new CancellationTokenSource(timeout);
             var outcome = await wifi.RestoreProfileBackupAsync(backup, cts.Token);
-            if (!outcome.Deleted)
-            {
-                recordWarning($"未能还原覆盖前的原无线配置“{backup.ProfileName}”：{outcome.Error ?? "未知错误"}");
-            }
+            if (outcome.Deleted) return true;
+            recordWarning($"未能还原覆盖前的原无线配置“{backup.ProfileName}”：{outcome.Error ?? "未知错误"}");
         }
         catch (Exception ex)
         {
             recordWarning($"还原覆盖前的原无线配置“{backup.ProfileName}”时发生异常：{ex.Message}");
         }
+        return false;
     }
 
     private static string ChooseUniqueProfileName(string ssid, IReadOnlyList<SavedWifiProfile> existing)

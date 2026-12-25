@@ -79,7 +79,8 @@ public sealed class WifiWorkspacePolishTests
                 Assert.Same(primary, connect.Style);
                 DesktopFixture.Save(window, "workspace-connecting.png");
             }
-            foreach (var name in new[] { "ScanButton", "ConnectButton", "AddSelectedButton", "WifiMoreButton", "MoveUpButton", "MoveDownButton", "RemoveButton", "NearbyFilterButton" })
+            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
+            foreach (var name in new[] { "ScanButton", "ConnectButton", "WifiMoreButton", "MoveUpButton", "MoveDownButton", "RemoveButton", "NearbyFilterButton" })
                 Assert.Equal(32, ((FrameworkElement)window.FindName(name)).ActualHeight);
         });
     }

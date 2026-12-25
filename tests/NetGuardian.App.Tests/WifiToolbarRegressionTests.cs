@@ -12,23 +12,23 @@ public sealed class WifiToolbarRegressionTests
 {
     [Theory]
     [InlineData(false, false, "ScanButton")]
-    [InlineData(false, true, "AddSelectedButton")]
+    [InlineData(false, true, "ScanButton")]
     [InlineData(true, true, "ConnectButton")]
     public void 主按钮随选择场景切换且仅保留一个强调色(bool connectAvailable, bool addAvailable, string expected)
     {
         DesktopFixture.Run(window =>
         {
             WifiWorkspaceLayoutTests.Populate(window);
-            var nearby = (DataGrid)window.FindName("NearbyGrid");
-            nearby.SelectedIndex = addAvailable ? 0 : -1;
+            ((DataGrid)window.FindName("NearbyGrid")).SelectedIndex = addAvailable ? 0 : -1;
             ((Button)window.FindName("ConnectButton")).IsEnabled = connectAvailable;
             ((Button)window.FindName("AddSelectedButton")).IsEnabled = addAvailable;
             WifiWorkspacePresentation.ApplyActions(window, false);
             DesktopFixture.Layout(window, 1180, 758);
             var accent = (Brush)window.FindResource("WifiActionAccentBrush");
-            var primary = new[] { "ScanButton", "ConnectButton", "AddSelectedButton" }
+            var primary = new[] { "ScanButton", "ConnectButton" }
                 .Select(n => (Button)window.FindName(n)).Where(b => ReferenceEquals(b.Background, accent)).ToArray();
             Assert.Equal(expected, Assert.Single(primary).Name);
+            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
             foreach (var button in DesktopFixture.Descendants((DependencyObject)window.FindName("WifiPageActions")).OfType<Button>().Where(b => b.IsVisible))
                 Assert.Equal(32, button.ActualHeight);
             var remove = (Button)window.FindName("RemoveButton");
@@ -81,13 +81,13 @@ public sealed class WifiToolbarRegressionTests
         DesktopFixture.Run(window =>
         {
             WifiWorkspaceLayoutTests.Populate(window);
-            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "RemoveButton" })
+            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "SetPasswordButton", "RemoveButton" })
                 ((Button)window.FindName(name)).IsEnabled = false;
             var localizer = new Localizer();
             WifiWorkspacePresentation.ApplyDisabledReasons(window, localizer, busy, index, null);
             Assert.Equal(localizer.T(upKey), ((Button)window.FindName("MoveUpButton")).ToolTip);
             Assert.Equal(localizer.T(downKey), ((Button)window.FindName("MoveDownButton")).ToolTip);
-            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "RemoveButton" })
+            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "SetPasswordButton", "RemoveButton" })
             {
                 var button = (Button)window.FindName(name);
                 Assert.False(button.IsEnabled);

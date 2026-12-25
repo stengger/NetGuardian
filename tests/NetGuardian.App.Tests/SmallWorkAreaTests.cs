@@ -152,13 +152,10 @@ public sealed class SmallWorkAreaTests
     private static void ApplyWifiLabels(Window window, string language)
     {
         var localizer = new Localizer(); localizer.SetLanguage(language);
-        foreach (var name in new[] { "ScanButton", "AddSelectedButton", "SetPasswordButton", "ImportPasswordButton", "AddManualButton", "MoveUpButton", "MoveDownButton", "RemoveButton", "ConnectButton" })
-            ((Button)window.FindName(name)).Content = localizer.T(name switch
-            {
-                "ScanButton" => "Scan", "AddSelectedButton" => "AddSelected", "SetPasswordButton" => "SetPassword",
-                "ImportPasswordButton" => "ImportPassword", "AddManualButton" => "AddManual", "MoveUpButton" => "MoveUp",
-                "MoveDownButton" => "MoveDown", "RemoveButton" => "RemoveFromRecovery", _ => "Connect"
-            });
+        UiAuditCaptureTests.PopulateLabels(window, localizer);
+        ((CredentialStatusConverter)window.Resources["CredentialStatusConverter"]).Localizer = localizer;
+        ((TextBlock)window.FindName("WifiRecoverySummaryText")).Text = string.Format(localizer.T("WifiRecoverySummary"), 0, 1, "—");
+        Assert.Equal(localizer.T("WifiMore"), ((Button)window.FindName("WifiMoreButton")).Content);
         foreach (var (name, key) in new[] { ("PageTitleText", "Wifi"), ("NearbyNetworksTitle", "NearbyNetworks"),
             ("PriorityListTitle", "PriorityList"), ("CurrentWifiSelectionText", "SelectWifiFirst"),
             ("DragHintText", "DoubleClickWifiHint"), ("WifiScanStatusText", "NoNearbyWifiRows") })
@@ -168,8 +165,8 @@ public sealed class SmallWorkAreaTests
             ("ProfilePriorityColumn", "Priority"), ("ProfileCredentialColumn", "CredentialSaved"),
             ("ProfileEnabledColumn", "WifiRecoveryParticipation"), ("ProfileFailuresColumn", "Failures") })
             ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-        var current = CurrentWifiPresentation.Create(new WifiConnectionInfo(true, true, "Redmi_9F56_8B311 5g",
-            SignalPercent: 90, Authentication: "WPA2-Personal", Encryption: "CCMP", Ipv4: "192.168.31.89"), localizer);
+        var current = CurrentWifiPresentation.Create(new WifiConnectionInfo(true, true, "Test-WiFi-5G",
+            SignalPercent: 90, Authentication: "WPA2-Personal", Encryption: "CCMP", Ipv4: "192.0.2.89"), localizer);
         ((TextBlock)window.FindName("CurrentWifiTitle")).Text = localizer.T("WifiCurrentConnection");
         ((TextBlock)window.FindName("CurrentWifiNameText")).Text = current.Name;
         ((TextBlock)window.FindName("CurrentWifiDetailsText")).Text = current.Details;
@@ -190,7 +187,8 @@ public sealed class SmallWorkAreaTests
             Assert.Equal(0, actions.ScrollableWidth);
             var more = (Button)window.FindName("WifiMoreButton");
             Assert.True(more.IsVisible);
-            Assert.Equal(7, more.ContextMenu.Items.OfType<MenuItem>().Count());
+            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
+            Assert.Equal(8, more.ContextMenu.Items.OfType<MenuItem>().Count());
             Assert.True(more.ContextMenu.Items.OfType<MenuItem>().Last().IsCheckable);
             actions.ScrollToRightEnd(); window.UpdateLayout();
             var connect = (FrameworkElement)window.FindName("ConnectButton");

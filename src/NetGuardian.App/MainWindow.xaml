@@ -219,13 +219,13 @@
                             </StackPanel>
                             <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="{DynamicResource StrokeInlineDivider}" Padding="{DynamicResource SpacingActionDivider}">
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="AddSelectedButton" Click="AddSelected_Click" Style="{StaticResource ToolbarButtonStyle}" />
-                                    <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" Tag="{Binding ElementName=WifiMoreSources}">
+                                    <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}" Tag="{Binding ElementName=WifiMoreSources}">
                                         <Button.ContextMenu><ContextMenu>
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="SetPassword_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ImportPassword_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[2].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[2].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="AddManual_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[3].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[3].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ConfigurePortalAuth_Click" />
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTip="{Binding PlacementTarget.Tag.Children[0].ToolTip, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTipService.ShowOnDisabled="True" Click="AddSelected_Click" />
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTip="{Binding PlacementTarget.Tag.Children[1].ToolTip, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTipService.ShowOnDisabled="True" Click="SetPassword_Click" />
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[2].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[2].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ImportPassword_Click" />
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[3].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[3].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="AddManual_Click" />
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[4].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[4].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ConfigurePortalAuth_Click" />
                                             <Separator />
                                             <MenuItem x:Name="ForgetWifiMenuItem" IsEnabled="False" Click="ForgetWifi_Click" />
                                             <Separator />
@@ -243,6 +243,7 @@
                             <Button x:Name="RemoveButton" Click="Remove_Click" Style="{StaticResource WifiToolbarDangerButtonStyle}" Margin="{DynamicResource SpacingLeadingGroupGap}" />
                         </StackPanel>
                         <StackPanel x:Name="WifiMoreSources" Visibility="Collapsed">
+                            <Button x:Name="AddSelectedButton" Click="AddSelected_Click" />
                             <Button x:Name="SetPasswordButton" Click="SetPassword_Click" />
                             <Button x:Name="ImportPasswordButton" Click="ImportPassword_Click" />
                             <Button x:Name="AddManualButton" Click="AddManual_Click" />

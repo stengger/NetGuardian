@@ -771,19 +771,351 @@ public sealed class WifiDirectConnectTests
         Assert.Empty(fallbackWepWifi.ConnectedProfiles);
     }
 
+    [Fact]
+    public async Task 预登记备用网络验证成功后保存自动连接并按原配置名切回原网络()
+    {
+        var wifi = new FakeDirectWifiClient
+        {
+            CurrentSsid = "Office-5G",
+            InventoryResult = new SavedWifiProfileInventory(true,
+                [new SavedWifiProfile("Office-Profile-Custom", "Office-5G", "WPA2-Personal", true)])
+        };
+        wifi.ExistingWindowsProfiles["Office-Profile-Custom"] = ("Office-5G", "WPA2-Personal", true);
+        var settings = new AppSettings { ExcludedWifiSsids = ["Backup-5G"] };
+        AppSettings? savedSnapshot = null;
+        var confirmPairs = new List<(string? Current, string Target)>();
+
+        var result = await CreateTransaction(wifi).ExecuteAsync(
+            new WifiDirectConnectRequest(
+                Ssid: "Backup-5G",
+                Authentication: "WPA2-PSK",
+                IsSecure: true,
+                Password: "backup-password",
+                AddToRecoveryList: true,
+                ExistingInRecoveryList: false,
+                ExistingProfileName: null,
+                ExistingParticipatesInRecovery: false,
+                ReturnToPreviousNetwork: true,
+                ConfirmBeforeTouch: true),
+            settings, [], s => savedSnapshot = s,
+            (cur, target) => { confirmPairs.Add((cur, target)); return Task.FromResult(true); },
+            CancellationToken.None);
+
+        Assert.True(result.Connected);
+        Assert.Equal(WifiDirectConnectFailureKind.None, result.FailureKind);
+        Assert.True(result.RestoredPreviousNetwork);
+        Assert.True(result.CommittedWindowsAutoConnect);
+        Assert.Equal([("Office-5G", "Backup-5G")], confirmPairs);
+        // 仅连接临时配置验证一次，不冗余二次连接正式配置后再切回；切回时使用原网络的真实 Windows 配置名。
+        Assert.Equal(2, wifi.ConnectedProfiles.Count);
+        Assert.StartsWith("NetGuardian-Verify-", wifi.ConnectedProfiles[0]);
+        Assert.Equal("Office-Profile-Custom", wifi.ConnectedProfiles[1]);
+        Assert.Equal("Office-5G", wifi.CurrentSsid);
+        var finalCall = Assert.Single(wifi.SavedFinalCalls);
+        Assert.True(finalCall.Automatic);
+        Assert.Single(wifi.ExactDeletedHandles);
+        Assert.NotNull(savedSnapshot);
+        Assert.DoesNotContain("Backup-5G", savedSnapshot!.ExcludedWifiSsids);
+        var persisted = Assert.Single(savedSnapshot.Profiles, p => p.Ssid == "Backup-5G");
+        Assert.True(persisted.ParticipatesInRecovery);
+        Assert.True(persisted.WindowsAutoConnect);
+    }
+
+    [Fact]
+    public async Task 预登记已手动保存的开放热点加入恢复列表时升级自动模式并支持写盘失败回滚备份()
+    {
+        var adapterGuid = Guid.NewGuid();
+        var wifi = new FakeDirectWifiClient
+        {
+            InterfaceGuid = adapterGuid,
+            CurrentSsid = "Office-5G",
+            InventoryResult = new SavedWifiProfileInventory(true, [
+                new SavedWifiProfile("Office-5G", "Office-5G", "WPA2-Personal", true, adapterGuid),
+                new SavedWifiProfile("CampusFree", "CampusFree", "Open", false, adapterGuid)
+            ])
+        };
+        wifi.ExistingWindowsProfiles["Office-5G"] = ("Office-5G", "WPA2-Personal", true);
+        wifi.ExistingWindowsProfiles["CampusFree"] = ("CampusFree", "Open", false);
+        var settings = new AppSettings { ExcludedWifiSsids = ["CampusFree"] };
+        AppSettings? saved = null;
+
+        var res = await CreateTransaction(wifi).ExecuteAsync(
+            new WifiDirectConnectRequest(
+                Ssid: "CampusFree",
+                Authentication: "Open",
+                IsSecure: false,
+                Password: null,
+                AddToRecoveryList: true,
+                ExistingInRecoveryList: false,
+                ExistingProfileName: null,
+                ExistingParticipatesInRecovery: false,
+                ReturnToPreviousNetwork: true,
+                ConfirmBeforeTouch: true),
+            settings, [], s => saved = s, (_, _) => Task.FromResult(true), CancellationToken.None);
+
+        Assert.True(res.Connected);
+        Assert.Equal(WifiDirectConnectFailureKind.None, res.FailureKind);
+        Assert.True(res.TouchedWindowsProfile);
+        Assert.True(res.CommittedWindowsAutoConnect);
+        Assert.True(res.RestoredPreviousNetwork);
+        Assert.Equal("Office-5G", wifi.CurrentSsid);
+        var modeUpdate = Assert.Single(wifi.SavedFinalCalls);
+        Assert.True(modeUpdate.Automatic);
+        Assert.True(modeUpdate.AllowOverwrite);
+        Assert.DoesNotContain("CampusFree", saved!.ExcludedWifiSsids);
+        var profile = Assert.Single(saved.Profiles, p => p.Ssid == "CampusFree");
+        Assert.False(profile.HasModeConflict);
+        Assert.True(profile.ParticipatesInRecovery);
+
+        // 写盘失败时按备份还原既有开放配置为原 manual 模式，同时仍回切原网络。
+        var failWifi = new FakeDirectWifiClient
+        {
+            InterfaceGuid = adapterGuid,
+            CurrentSsid = "Office-5G",
+            InventoryResult = wifi.InventoryResult
+        };
+        failWifi.ExistingWindowsProfiles["Office-5G"] = ("Office-5G", "WPA2-Personal", true);
+        failWifi.ExistingWindowsProfiles["CampusFree"] = ("CampusFree", "Open", false);
+
+        var failRes = await CreateTransaction(failWifi).ExecuteAsync(
+            new WifiDirectConnectRequest("CampusFree", "Open", false, null, true, false, null, false,
+                ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true),
+            new AppSettings { ExcludedWifiSsids = ["CampusFree"] }, [],
+            _ => throw new IOException("模拟写盘失败"),
+            (_, _) => Task.FromResult(true), CancellationToken.None);
+
+        Assert.True(failRes.Connected);
+        Assert.Equal(WifiDirectConnectFailureKind.LocalSettingsSaveFailed, failRes.FailureKind);
+        Assert.False(failRes.CommittedWindowsAutoConnect);
+        Assert.True(failRes.RestoredPreviousNetwork);
+        Assert.Single(failWifi.RestoredBackups);
+        Assert.Equal("Office-5G", failWifi.CurrentSsid);
+    }
+
+    [Fact]
+    public async Task 编辑已有恢复条目支持重命名SSID保留策略且处理取消回切失败与空白认证()
+    {
+        // 1. 重命名既有禁用条目：保留 ParticipatesInRecovery=false（写成 manual），原位更新 SSID 与 Priority。
+        var renameWifi = new FakeDirectWifiClient
+        {
+            CurrentSsid = "Office-5G",
+            InventoryResult = new SavedWifiProfileInventory(true, [new SavedWifiProfile("Office-5G", "Office-5G", "WPA2-Personal", true)])
+        };
+        renameWifi.ExistingWindowsProfiles["Office-5G"] = ("Office-5G", "WPA2-Personal", true);
+        var existingDisabled = new WifiProfile
+        {
+            Ssid = "OldBackup",
+            PortalAuth = new PortalAuthConfig { Enabled = true, Ready = true },
+            Priority = 1,
+            Enabled = false,
+            AutoConnect = false,
+            CredentialSaved = false,
+            Security = "WPA2-Personal"
+        };
+        AppSettings? renamedSnapshot = null;
+
+        var renameRes = await CreateTransaction(renameWifi).ExecuteAsync(
+            new WifiDirectConnectRequest(
+                Ssid: "NewBackup",
+                Authentication: "WPA3-SAE",
+                IsSecure: true,
+                Password: "new-password",
+                AddToRecoveryList: false,
+                ExistingInRecoveryList: true,
+                ExistingProfileName: null,
+                ExistingParticipatesInRecovery: false,
+                ReturnToPreviousNetwork: true,
+                ConfirmBeforeTouch: true,
+                ReplaceProfileSsid: "OldBackup"),
+            new AppSettings(), [existingDisabled], s => renamedSnapshot = s, (_, _) => Task.FromResult(true), CancellationToken.None);
+
+        Assert.True(renameRes.Connected);
+        Assert.True(renameRes.RestoredPreviousNetwork);
+        Assert.False(renameRes.CommittedWindowsAutoConnect);
+        var updated = Assert.Single(renamedSnapshot!.Profiles);
+        Assert.Equal("NewBackup", updated.Ssid);
+        Assert.Contains("OldBackup", renamedSnapshot.ExcludedWifiSsids);
+        Assert.False(updated.PortalAuth!.Ready);
+        Assert.True(existingDisabled.PortalAuth!.Ready);
+        Assert.Equal(1, updated.Priority);
+        Assert.False(updated.ParticipatesInRecovery);
+        Assert.True(updated.CredentialSaved);
+        Assert.Equal("WPA3-SAE", updated.Security);
+
+        // 2. ConfirmBeforeTouch 拒绝确认：不触发任何系统写入或切换。
+        var declineWifi = new FakeDirectWifiClient { CurrentSsid = "Office-5G" };
+        var declineRes = await CreateTransaction(declineWifi).ExecuteAsync(
+            new WifiDirectConnectRequest("Backup-5G", "WPA2-PSK", true, "secret", true, false, null, false,
+                ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true),
+            new AppSettings(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(false), CancellationToken.None);
+        Assert.Equal(WifiDirectConnectFailureKind.CancelledByUser, declineRes.FailureKind);
+        Assert.Empty(declineWifi.SavedTempCalls);
+        Assert.Empty(declineWifi.ConnectedProfiles);
+
+        // 3. 验证通过并保存后，回切原网络失败：仍保留已保存快照，显式标记 RestoredPreviousNetwork=false 并输出警告。
+        var restoreFailWifi = new FakeDirectWifiClient
+        {
+            CurrentSsid = "Office-5G",
+            InventoryResult = new SavedWifiProfileInventory(true, [new SavedWifiProfile("Office-5G", "Office-5G", "WPA2-Personal", true)]),
+            FailConnectAttemptNumber = 2
+        };
+        restoreFailWifi.ExistingWindowsProfiles["Office-5G"] = ("Office-5G", "WPA2-Personal", true);
+        var restoreWarnings = new List<string>();
+        AppSettings? savedDespiteRestoreFail = null;
+
+        var restoreFailRes = await CreateTransaction(restoreFailWifi).ExecuteAsync(
+            new WifiDirectConnectRequest("Backup-5G", "WPA2-PSK", true, "good-pass", true, false, null, false,
+                ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true),
+            new AppSettings(), [], s => savedDespiteRestoreFail = s, (_, _) => Task.FromResult(true), CancellationToken.None,
+            onWarning: restoreWarnings.Add);
+
+        Assert.True(restoreFailRes.Connected);
+        Assert.Equal(WifiDirectConnectFailureKind.None, restoreFailRes.FailureKind);
+        Assert.False(restoreFailRes.RestoredPreviousNetwork);
+        Assert.NotNull(savedDespiteRestoreFail);
+        Assert.Contains(restoreWarnings, w => w.Contains("Office-5G"));
+
+        // 4. 临时验证失败时（当前已连其他网络且在连接期间断离原网）：finally 清理临时配置并尽力恢复原网络。
+        var abortWifi = new FakeDirectWifiClient
+        {
+            CurrentSsid = "Office-5G",
+            InventoryResult = new SavedWifiProfileInventory(true, [new SavedWifiProfile("Office-5G", "Office-5G", "WPA2-Personal", true)]),
+            RejectTempConnect = true
+        };
+        abortWifi.ExistingWindowsProfiles["Office-5G"] = ("Office-5G", "WPA2-Personal", true);
+        abortWifi.OnConnectProfile = (profileName, _) =>
+        {
+            if (profileName.StartsWith("NetGuardian-Verify-", StringComparison.Ordinal)) abortWifi.CurrentSsid = null;
+        };
+
+        var abortRes = await CreateTransaction(abortWifi).ExecuteAsync(
+            new WifiDirectConnectRequest("Backup-5G", "WPA2-PSK", true, "wrong-pass", true, false, null, false,
+                ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true),
+            new AppSettings(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(true), CancellationToken.None);
+
+        Assert.False(abortRes.Connected);
+        Assert.Empty(abortWifi.SavedFinalCalls);
+        Assert.Single(abortWifi.ExactDeletedHandles);
+        Assert.Equal("Office-5G", abortWifi.CurrentSsid);
+
+        // 5. 手动添加未填认证类型时拒绝静默猜测，返回明确提示。
+        var blankAuthWifi = new FakeDirectWifiClient();
+        var blankAuthRes = await CreateTransaction(blankAuthWifi).ExecuteAsync(
+            new WifiDirectConnectRequest("ManualNet", "", true, "secret", true, false, null, false,
+                ReturnToPreviousNetwork: true, ConfirmBeforeTouch: true),
+            new AppSettings(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(true), CancellationToken.None);
+        Assert.Equal(WifiDirectConnectFailureKind.UnsupportedSecurity, blankAuthRes.FailureKind);
+        Assert.Contains("WPA2-Personal", blankAuthRes.Error);
+    }
+
+    [Fact]
+    public async Task 回切后只返回重新检测的原网络报告且复测期间换网不误报()
+    {
+        foreach (var switched in new[] { false, true })
+        {
+            var wifi = new FakeDirectWifiClient { CurrentSsid = "Office" };
+            var checks = new List<string?>();
+            var tester = new FakeDirectConnectivityTester
+            {
+                OnCheck = ssid =>
+                {
+                    checks.Add(ssid);
+                    if (switched && ssid == "Office") wifi.CurrentSsid = "Other";
+                    return new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = ssid };
+                }
+            };
+            var result = await new WifiDirectConnectTransaction(wifi, tester).ExecuteAsync(
+                WifiDirectConnectRequest.ForValidation("Backup", "WPA2-PSK", true, "backup-pass", null),
+                new(), [], _ => { }, (_, _) => Task.FromResult(true), CancellationToken.None);
+            Assert.Equal(["Backup", "Office"], checks);
+            Assert.Equal(!switched, result.RestoredPreviousNetwork);
+            if (switched) Assert.Null(result.Report);
+            else Assert.Equal("Office", result.Report!.CurrentSsid);
+        }
+    }
+
+    [Fact]
+    public async Task 手动重复添加或确认前导入不得重新启用已有停用条目()
+    {
+        var wifi = new FakeDirectWifiClient();
+        var existing = new WifiProfile { Ssid = "Backup", Enabled = false, AutoConnect = true };
+        var result = await CreateTransaction(wifi).ExecuteAsync(
+            WifiDirectConnectRequest.ForValidation("Backup", "WPA2-PSK", true, "backup-pass", existing),
+            new(), [existing], _ => { }, (_, _) => Task.FromResult(true), CancellationToken.None);
+
+        Assert.False(Assert.Single(wifi.SavedFinalCalls).Automatic);
+        var saved = Assert.Single(result.SavedSettingsSnapshot!.Profiles);
+        Assert.False(saved.Enabled);
+        Assert.True(saved.AutoConnect);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 确认或临时清理期间取消不得提交配置(bool duringConfirmation)
+    {
+        using var cts = new CancellationTokenSource();
+        var wifi = new FakeDirectWifiClient { CurrentSsid = "Office" };
+        if (!duringConfirmation) wifi.OnDelete = cts.Cancel;
+        var saved = false;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateTransaction(wifi).ExecuteAsync(
+            new("Backup", "WPA2-PSK", true, "backup-pass", true, false, null, false, true, true),
+            new(), [], _ => saved = true, (_, _) =>
+            {
+                if (duringConfirmation) cts.Cancel();
+                return Task.FromResult(true);
+            }, cts.Token));
+        Assert.False(saved);
+        Assert.Empty(wifi.ExistingWindowsProfiles);
+        Assert.Equal("Office", wifi.CurrentSsid);
+        if (duringConfirmation) Assert.Empty(wifi.SavedTempCalls);
+        else Assert.Equal(2, wifi.ExactDeletedHandles.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 保存失败后回切以实际关联为准并丢弃临时报告(bool associated)
+    {
+        var wifi = new FakeDirectWifiClient { CurrentSsid = "Office", IgnoreOfficeAssociation = !associated };
+        wifi.OnConnectProfile = (_, _) => wifi.ExistingWindowsProfiles["Backup"] = ("Backup", "Open", false);
+        var result = await CreateTransaction(wifi).ExecuteAsync(
+            new("Backup", "WPA2-PSK", true, "backup-pass", true, false, null, false, true, true),
+            new(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(true), CancellationToken.None);
+        Assert.Equal(WifiDirectConnectFailureKind.SaveProfileFailed, result.FailureKind);
+        Assert.Equal(associated, result.RestoredPreviousNetwork);
+        Assert.Null(result.Report);
+        if (!associated) Assert.Contains(result.CleanupWarnings!, w => w.Contains("超时") && !w.Contains("已保存"));
+    }
+
+    [Fact]
+    public void 开放网络修改模式保留隐藏标记并拒绝认证归属或策略变化()
+    {
+        var xml = NetshWifiClient.BuildWlanProfileXml("Cafe", "Cafe", null, "Open", false)
+            .Replace("</SSIDConfig>", "<nonBroadcast>true</nonBroadcast></SSIDConfig>");
+        var updated = NativeWifiScanner.UpdateOpenConnectionMode("Cafe", "Cafe", xml, 2, true);
+        Assert.Contains("<nonBroadcast>true</nonBroadcast>", updated);
+        Assert.True(NativeWifiScanner.ParseProfileXml("Cafe", updated)!.AutoConnect);
+        var changed = NetshWifiClient.BuildWlanProfileXml("Cafe", "Cafe", "test-password", "WPA2-PSK", false);
+        foreach (var (ssid, original, flags) in new[] { ("Cafe", changed, 0u), ("Other", xml, 0u), ("Cafe", xml, 1u) })
+            Assert.Throws<InvalidOperationException>(() => NativeWifiScanner.UpdateOpenConnectionMode("Cafe", ssid, original, flags, true));
+    }
+
     private static WifiDirectConnectTransaction CreateTransaction(FakeDirectWifiClient wifi)
         => new(
             wifi,
             new FakeDirectConnectivityTester(),
             connectionTimeout: TimeSpan.FromSeconds(2),
             pollInterval: TimeSpan.FromMilliseconds(10),
-            disconnectPollDelay: TimeSpan.FromMilliseconds(10));
+            disconnectPollDelay: TimeSpan.FromMilliseconds(10),
+            restoreTimeout: TimeSpan.FromMilliseconds(200));
 
     private sealed class FakeDirectConnectivityTester : IConnectivityTester
     {
+        public Func<string?, ConnectivityReport>? OnCheck { get; init; }
         public ConnectivityReport NextReport { get; set; } = new() { State = NetworkState.Healthy };
         public Task<ConnectivityReport> RunFullCheckAsync(MonitorPolicy policy, string? currentSsid, WifiAdapterDiagnostics? diagnostics, CancellationToken cancellationToken = default)
-            => Task.FromResult(NextReport);
+            => Task.FromResult(OnCheck?.Invoke(currentSsid) ?? NextReport);
         public Task<ConnectivityReport> CheckAsync(MonitorPolicy policy, string? currentSsid, CancellationToken cancellationToken = default)
             => Task.FromResult(NextReport);
         public Task<ConnectivityReport> RunQuickCheckAsync(MonitorPolicy policy, string? currentSsid, WifiAdapterDiagnostics? diagnostics, CancellationToken cancellationToken = default)
@@ -810,6 +1142,8 @@ public sealed class WifiDirectConnectTests
         public bool RejectTempConnect { get; set; }
         public int? FailConnectAttemptNumber { get; set; }
         public bool DeleteExactShouldFail { get; set; }
+        public Action? OnDelete { get; set; }
+        public bool IgnoreOfficeAssociation { get; set; }
         public Action<string, string>? OnConnectProfile { get; set; }
         private int _connectAttempts;
         public string? LastConnectionFailure { get; private set; }
@@ -870,7 +1204,7 @@ public sealed class WifiDirectConnectTests
                 LastConnectionFailure = "密码错误或连接被拒绝";
                 return Task.FromResult(false);
             }
-            CurrentSsid = ssid;
+            if (!IgnoreOfficeAssociation || ssid != "Office") CurrentSsid = ssid;
             return Task.FromResult(true);
         }
 
@@ -884,6 +1218,7 @@ public sealed class WifiDirectConnectTests
         public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default)
         {
             ExactDeletedHandles.Add(handle);
+            OnDelete?.Invoke();
             if (DeleteExactShouldFail) return Task.FromResult(new WifiProfileDeleteResult(false, "模拟删除失败"));
             ExistingWindowsProfiles.Remove(handle.ProfileName);
             return Task.FromResult(new WifiProfileDeleteResult(true));

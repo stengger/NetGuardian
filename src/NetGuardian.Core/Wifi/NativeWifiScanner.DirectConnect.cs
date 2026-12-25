@@ -99,6 +99,14 @@ public sealed partial class NativeWifiScanner
         }
     }
 
+    internal static string UpdateOpenConnectionMode(string name, string ssid, string xml, uint flags, bool automatic)
+    {
+        ValidateTarget(name, ssid, xml, flags);
+        if (WifiAuthenticationPolicy.Classify(ParseProfileXml(name, xml)?.Authentication) != WifiAuthKind.Open)
+            throw new InvalidOperationException("系统无线配置已不是开放网络，已中止修改，请重新扫描。");
+        return WithConnectionMode(xml, automatic);
+    }
+
     public WifiSavedProfileHandle? SaveProfileExact(
         string profileName,
         string ssid,
@@ -110,6 +118,7 @@ public sealed partial class NativeWifiScanner
     {
         LastNativeError = null;
         LastProfileError = null;
+        var editOpenMode = allowOverwrite && WifiAuthenticationPolicy.Classify(authentication) == WifiAuthKind.Open;
         string xml;
         try
         {
@@ -186,6 +195,11 @@ public sealed partial class NativeWifiScanner
             }
 
             var existedBefore = existingNames.Any(n => string.Equals(n, profileName, StringComparison.OrdinalIgnoreCase));
+            if (editOpenMode && !existedBefore)
+            {
+                LastProfileError = "既有开放网络配置已不存在，已中止修改，请重新扫描。";
+                return null;
+            }
             if (existedBefore && !allowOverwrite)
             {
                 LastNativeError = ErrorAlreadyExists;
@@ -208,7 +222,15 @@ public sealed partial class NativeWifiScanner
                 try
                 {
                     // 复用原生编辑器的目标校验：拒绝覆盖组策略、临时配置或多 SSID 配置。
-                    originalAutoConnect = ValidateTarget(profileName, ssid, existingXml, existingFlags);
+                    if (editOpenMode)
+                    {
+                        xml = UpdateOpenConnectionMode(profileName, ssid, existingXml, existingFlags, automatic);
+                        originalAutoConnect = parsed.AutoConnect!.Value;
+                    }
+                    else
+                    {
+                        originalAutoConnect = ValidateTarget(profileName, ssid, existingXml, existingFlags);
+                    }
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -244,6 +266,24 @@ public sealed partial class NativeWifiScanner
                 return null;
             }
 
+            if (editOpenMode && backup is not null)
+            {
+                var readBack = ReadProfileXml(handle, interfaceGuid, profileName, out _, out var flags);
+                if (readBack is null || ParseProfileXml(profileName, readBack) is not { } actual
+                    || flags != targetFlags || actual.Ssid != ssid
+                    || WifiAuthenticationPolicy.Classify(actual.Authentication) != WifiAuthKind.Open)
+                {
+                    LastProfileError = "无法确认开放网络配置归属，已停止后续写入，请检查 Windows Wi-Fi 设置。";
+                    return null;
+                }
+                if (actual.AutoConnect != automatic)
+                {
+                    var rollback = RestoreProfileBackup(backup);
+                    LastProfileError = rollback.Deleted ? "开放网络模式回读不一致，已恢复原配置。"
+                        : $"开放网络模式回读不一致，还原失败：{rollback.Error}";
+                    return null;
+                }
+            }
             return new WifiSavedProfileHandle(interfaceGuid, profileName, ssid, CreatedNew: !existedBefore, Backup: backup);
         }
         finally

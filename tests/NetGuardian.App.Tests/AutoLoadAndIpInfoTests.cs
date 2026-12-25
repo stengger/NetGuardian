@@ -355,6 +355,7 @@ public sealed class AutoLoadAndIpInfoTests
     [Theory]
     [InlineData(ApplicationTheme.Light, "zh-CN")]
     [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
     [InlineData(ApplicationTheme.Dark, "en-US")]
     public void WiFi失败保留缓存与双端采样提示和更多菜单开关在明暗主题下完整可见(ApplicationTheme theme, string language)
     {
@@ -391,38 +392,50 @@ public sealed class AutoLoadAndIpInfoTests
             Assert.Contains(failDetail, caption.ToolTip?.ToString() ?? "");
             DesktopFixture.Save(window, $"wifi-scan-failed-cached-{theme}-{language}.png");
 
-            // 1b. 展开「更多」菜单并验证“进入页面自动扫描”菜单项可见且可独立渲染截图
+            // 1b. 展开「更多」菜单并验证收口后的“验证并加入恢复列表”与“进入页面自动扫描”均完整可见且主栏无“添加选中”按钮
+            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
             var moreButton = (Button)window.FindName("WifiMoreButton");
             var moreMenu = moreButton.ContextMenu!;
             moreMenu.PlacementTarget = moreButton;
-            moreMenu.IsOpen = true;
-            UiTransitionWait.Settle(window);
-            Assert.True(autoScanItem.IsVisible);
-            Assert.Equal(labels.T("AutoScanWifiOnOpen"), autoScanItem.Header);
-            var previewDir = Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR");
-            if (!string.IsNullOrWhiteSpace(previewDir) && moreMenu.ActualWidth > 0 && moreMenu.ActualHeight > 0)
+            moreMenu.StaysOpen = true;
+            try
             {
-                var bounds = System.Windows.Media.VisualTreeHelper.GetDescendantBounds(moreMenu);
-                var width = Math.Max(1, (int)Math.Ceiling(bounds.Width + 16));
-                var height = Math.Max(1, (int)Math.Ceiling(bounds.Height + 16));
-                var dv = new System.Windows.Media.DrawingVisual();
-                using (var dc = dv.RenderOpen())
+                moreMenu.IsOpen = true;
+                UiTransitionWait.Settle(window);
+                var addItem = (MenuItem)moreMenu.Items[0];
+                Assert.True(addItem.IsVisible);
+                Assert.Equal(labels.T("AddSelected"), addItem.Header);
+                Assert.True(autoScanItem.IsVisible);
+                Assert.Equal(labels.T("AutoScanWifiOnOpen"), autoScanItem.Header);
+                var previewDir = Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR");
+                if (!string.IsNullOrWhiteSpace(previewDir) && moreMenu.ActualWidth > 0 && moreMenu.ActualHeight > 0)
                 {
-                    var bg = (System.Windows.Media.Brush)window.FindResource("ApplicationBackgroundBrush");
-                    dc.DrawRectangle(bg, null, new Rect(0, 0, width, height));
-                    var brush = new System.Windows.Media.VisualBrush(moreMenu) { Stretch = System.Windows.Media.Stretch.None };
-                    dc.DrawRectangle(brush, null, new Rect(8, 8, bounds.Width, bounds.Height));
+                    var bounds = System.Windows.Media.VisualTreeHelper.GetDescendantBounds(moreMenu);
+                    var width = Math.Max(1, (int)Math.Ceiling(bounds.Width + 16));
+                    var height = Math.Max(1, (int)Math.Ceiling(bounds.Height + 16));
+                    var dv = new System.Windows.Media.DrawingVisual();
+                    using (var dc = dv.RenderOpen())
+                    {
+                        var bg = (System.Windows.Media.Brush)window.FindResource("ApplicationBackgroundBrush");
+                        dc.DrawRectangle(bg, null, new Rect(0, 0, width, height));
+                        var brush = new System.Windows.Media.VisualBrush(moreMenu) { Stretch = System.Windows.Media.Stretch.None };
+                        dc.DrawRectangle(brush, null, new Rect(8, 8, bounds.Width, bounds.Height));
+                    }
+                    var menuBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                        width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    menuBitmap.Render(dv);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(menuBitmap));
+                    System.IO.Directory.CreateDirectory(previewDir);
+                    using var stream = System.IO.File.Create(System.IO.Path.Combine(previewDir, $"wifi-more-menu-{theme}-{language}.png"));
+                    encoder.Save(stream);
                 }
-                var menuBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                    width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                menuBitmap.Render(dv);
-                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(menuBitmap));
-                System.IO.Directory.CreateDirectory(previewDir);
-                using var stream = System.IO.File.Create(System.IO.Path.Combine(previewDir, $"wifi-more-menu-{theme}-{language}.png"));
-                encoder.Save(stream);
             }
-            moreMenu.IsOpen = false;
+            finally
+            {
+                moreMenu.IsOpen = false;
+                moreMenu.StaysOpen = false;
+            }
 
             // 2. 双端诊断采样期间停留在只读缓存提示
             var peerSummary = string.Format(labels.T("WifiCachedPeerActiveSummary"), 1);

@@ -86,12 +86,4 @@ public partial class MainWindow
         UpdateFirstRunGuide();
         if (result.AddedCount > 0) Log(string.Format(_localizer.T("SavedWifiImported"), result.AddedCount));
     }
-
-    private Task<bool> ConnectSavedWifiAsync(string ssid)
-    {
-        var profile = _profiles.FirstOrDefault(item => SsidEquals(item.Ssid, ssid));
-        return profile is not null && profile.ConnectionProfileName != ssid
-            ? _wifi.ConnectProfileAsync(profile.ConnectionProfileName, ssid)
-            : _wifi.ConnectAsync(ssid);
-    }
 }

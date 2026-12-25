@@ -11,14 +11,10 @@ internal static class WifiWorkspacePresentation
     {
         var connect = (Button)root.FindName("ConnectButton");
         var scan = (Button)root.FindName("ScanButton");
-        var add = (Button)root.FindName("AddSelectedButton");
         var scanning = ((Button)root.FindName("WifiScanCancelButton")).Visibility == Visibility.Visible;
         var connectPrimary = !scanning && (connect.IsEnabled || isNetworkActionRunning);
-        var addPrimary = !scanning && !connectPrimary && add.IsEnabled
-            && ((DataGrid)root.FindName("NearbyGrid")).SelectedItem is not null;
-        scan.Style = (Style)root.FindResource(connectPrimary || addPrimary ? "ToolbarFixedButtonStyle" : "WifiToolbarPrimaryButtonStyle");
+        scan.Style = (Style)root.FindResource(connectPrimary ? "ToolbarFixedButtonStyle" : "WifiToolbarPrimaryButtonStyle");
         connect.Style = (Style)root.FindResource(connectPrimary ? "WifiToolbarPrimaryButtonStyle" : "ToolbarFixedButtonStyle");
-        add.Style = (Style)root.FindResource(addPrimary ? "WifiToolbarAccentButtonStyle" : "ToolbarButtonStyle");
     }
 
     internal static void ApplyDisabledReasons(FrameworkElement root, Localizer localizer, bool busy, int profileIndex, string? nearbySsid)
@@ -28,6 +24,8 @@ internal static class WifiWorkspacePresentation
         Set("AddSelectedButton", busy ? "ManualNetworkRunning" : add.IsEnabled ? "AddSelectedTip" : "SelectNearbyWifiFirst");
         if (!busy && !add.IsEnabled && nearbySsid is not null)
             add.ToolTip = string.Format(localizer.T("WifiProfileExists"), nearbySsid);
+        var setPassword = (Button)root.FindName("SetPasswordButton");
+        Set("SetPasswordButton", busy ? "ManualNetworkRunning" : setPassword.IsEnabled ? "SetPasswordTip" : "SelectProfileFirst");
         Set("RemoveButton", busy ? "ManualNetworkRunning" : profileIndex < 0 ? "SelectProfileFirst" : "RemoveWifiTip");
         Set("MoveUpButton", busy ? "ManualNetworkRunning" : profileIndex < 0 ? "SelectProfileFirst" : profileIndex == 0 ? "AlreadyFirstProfile" : "MoveUpTip");
         Set("MoveDownButton", busy ? "ManualNetworkRunning" : profileIndex < 0 ? "SelectProfileFirst"
