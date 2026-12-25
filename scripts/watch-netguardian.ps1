@@ -1,5 +1,6 @@
 ﻿param([string]$TaskName = 'NetGuardian', [Parameter(Mandatory)][string]$GuardianPath)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'guardian-task-ownership.ps1')
 
 function Read-NetGuardianStatusFile([string]$Path, [int]$MaxAttempts = 4, [int]$RetryDelayMilliseconds = 150) {
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
@@ -19,11 +20,18 @@ function Read-NetGuardianStatusFile([string]$Path, [int]$MaxAttempts = 4, [int]$
     }
 }
 
-$task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+$task = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
 if ($null -eq $task) { return }
-# 只监督单动作且目标可执行文件精确匹配的任务，不根据磁盘旧 PID 终止任何进程。
-$actions = @($task.Actions)
-if ($actions.Count -ne 1 -or -not $actions[0].Execute -or [IO.Path]::GetFullPath($actions[0].Execute) -ine [IO.Path]::GetFullPath($GuardianPath)) { return }
+# 复用公共单动作任务归属校验，不根据磁盘旧 PID 终止任何进程。
+$resolvedGuardian = [IO.Path]::GetFullPath($GuardianPath)
+$guardianParent = Split-Path -Parent $resolvedGuardian
+$installRoot = Split-Path -Parent $guardianParent
+if ([IO.Path]::GetFileName($guardianParent) -ine 'guardian' -or [IO.Path]::GetFileName($resolvedGuardian) -ine 'NetGuardian.Guardian.exe') {
+    $actions = @($task.Actions)
+    if ($actions.Count -ne 1 -or -not $actions[0].Execute -or [IO.Path]::GetFullPath($actions[0].Execute) -ine $resolvedGuardian) { return }
+} elseif (-not (Test-NetGuardianTaskOwned -Task $task -InstallDirectory $installRoot -TaskName $TaskName)) {
+    return
+}
 if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $TaskName -TaskPath '\'; return }
 $statusPath = Join-Path $env:ProgramData 'NetGuardian\guardian-status.json'
 try { $status = Read-NetGuardianStatusFile -Path $statusPath }

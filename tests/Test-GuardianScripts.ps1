@@ -8,11 +8,17 @@ $statusDirectory = Join-Path $temporaryDirectory 'NetGuardian'
 New-Item -ItemType Directory -Path $statusDirectory -Force | Out-Null
 $guardianPath = 'C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe'
 $startedAt = [DateTimeOffset]::UtcNow.AddHours(-1)
-$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null }
+$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null; RemovedNames = @(); QueryHook = $null }
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
     if ($TaskPath -ne '\') { throw '任务查询必须限定根任务文件夹，不能命中其他文件夹的同名任务。' }
+    if ($null -ne $global:NetGuardianTestState.QueryHook) {
+        return (& $global:NetGuardianTestState.QueryHook $TaskName $TaskPath)
+    }
+    if ($global:NetGuardianTestState.RemovedNames -contains $TaskName) {
+        throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found with property 'TaskName' equal to '$TaskName'.")
+    }
     $state = $global:NetGuardianTestState.TaskState
     if ($global:NetGuardianTestState.Removing -and $TaskName -eq 'NetGuardian' -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'NetGuardian\stop.request'))) { $state = 'Ready' }
     if ($TaskName -eq 'NetGuardian-Watchdog') {
@@ -37,6 +43,7 @@ function Unregister-ScheduledTask {
     [CmdletBinding(SupportsShouldProcess)]param($TaskName, $TaskPath)
     if ($TaskPath -ne '\') { throw '禁止注销其他任务文件夹中的同名任务。' }
     $global:NetGuardianTestState.Removed++
+    $global:NetGuardianTestState.RemovedNames += $TaskName
 }
 function Start-ScheduledTask {
     param($TaskName, $TaskPath)
@@ -164,6 +171,64 @@ try {
     if (Test-NetGuardianTaskOwned -Task $wrongPathTask -InstallDirectory $customDir -TaskName 'CustomGuard') {
         throw '非根路径任务不得通过归属校验。'
     }
+
+    # 1) 查询权限不足时必须明确报错拒绝，不得当作“任务不存在”静默放行。
+    $global:NetGuardianTestState.QueryHook = { param($name, $path) throw [UnauthorizedAccessException]::new('拒绝访问计划任务服务。') }
+    $deniedRejected = $false
+    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+    catch { if ($_.Exception.Message -like '*拒绝访问*') { $deniedRejected = $true } else { throw } }
+    if (-not $deniedRejected -or $global:NetGuardianTestState.Removed -ne 0 -or $global:NetGuardianTestState.Stops -ne 0) {
+        throw '任务查询权限不足时必须拒绝注销并报错。'
+    }
+
+    # 2) 二次查询 TOCTOU：预检时不存在，实际操作前突现外来同名任务，必须拒绝停止或移除。
+    $script:ToctouCalls = 0
+    $global:NetGuardianTestState.QueryHook = {
+        param($name, $path)
+        $script:ToctouCalls++
+        if ($script:ToctouCalls -le 2) { throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found for $name") }
+        return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'C:\外来\other.exe'; Arguments = '' }) }
+    }
+    $toctouRejected = $false
+    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+    catch { if ($_.Exception.Message -like '*外来*' -or $_.Exception.Message -like '*其他目录*') { $toctouRejected = $true } else { throw } }
+    if (-not $toctouRejected -or $global:NetGuardianTestState.Removed -ne 0 -or $global:NetGuardianTestState.Stops -ne 0) {
+        throw '二次查询出现外来任务时必须拒绝停止与移除。'
+    }
+
+    # 3) 等待主任务优雅退出期间若任务被替换为外来任务，必须中止且不得继续注销。
+    $script:WaitSwapCalls = 0
+    $global:NetGuardianTestState.QueryHook = {
+        param($name, $path)
+        if ($name -eq 'NetGuardian-Watchdog') { throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found for $name") }
+        $script:WaitSwapCalls++
+        if ($script:WaitSwapCalls -le 2) {
+            return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Running'; Actions = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }) }
+        }
+        return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'C:\外来\evil.exe'; Arguments = '' }) }
+    }
+    $swapRejected = $false
+    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+    catch { if ($_.Exception.Message -like '*外来*' -or $_.Exception.Message -like '*其他目录*') { $swapRejected = $true } else { throw } }
+    if (-not $swapRejected -or $global:NetGuardianTestState.Removed -ne 0) {
+        throw '等待退出期间任务被替换时不得执行注销。'
+    }
+    if (Test-Path -LiteralPath $stopRequestFile) { Remove-Item -LiteralPath $stopRequestFile -Force }
+
+    # 4) 注销后回读仍存在同名任务时必须明确失败。
+    $global:NetGuardianTestState.QueryHook = {
+        param($name, $path)
+        if ($name -eq 'NetGuardian-Watchdog') { throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found for $name") }
+        return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = 'Ready'; Actions = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }) }
+    }
+    $readbackFailed = $false
+    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+    catch { if ($_.Exception.Message -like '*回读仍存在*') { $readbackFailed = $true } else { throw } }
+    if (-not $readbackFailed) { throw '任务移除后回读仍存在时必须报错。' }
+    $global:NetGuardianTestState.QueryHook = $null
+    $global:NetGuardianTestState.Removed = 0
+    $global:NetGuardianTestState.Stops = 0
+    $global:NetGuardianTestState.RemovedNames = @()
 
     $global:NetGuardianTestState.Removing = $true
     & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian'

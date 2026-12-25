@@ -58,6 +58,29 @@ function Test-NetGuardianTaskOwned {
     return $false
 }
 
+function Test-NetGuardianTaskNotFoundError($ErrorRecord) {
+    if ($null -eq $ErrorRecord) { return $false }
+    $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
+    if ($fqid -match 'NotFound|ObjectNotFound') { return $true }
+    $exception = $ErrorRecord.Exception
+    if ($null -ne $exception) {
+        if ($exception.PSObject.Properties['NativeErrorCode'] -and [string]$exception.NativeErrorCode -eq 'NotFound') { return $true }
+        $message = [string]$exception.Message
+        if ($message -match 'No MSFT_ScheduledTask|cannot find|not found|未找到|找不到') { return $true }
+    }
+    return $false
+}
+
+function Get-NetGuardianScheduledTaskStrict {
+    param([Parameter(Mandatory)][string]$TaskName)
+    try {
+        return Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    } catch {
+        if (Test-NetGuardianTaskNotFoundError $_) { return $null }
+        throw ("无法核对计划任务 {0}：{1}" -f $TaskName, $_.Exception.Message)
+    }
+}
+
 function Assert-NetGuardianTaskOwnership {
     param(
         $Tasks,

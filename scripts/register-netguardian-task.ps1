@@ -29,7 +29,7 @@ $installDirectory = if (Test-Path -LiteralPath (Join-Path $root 'guardian\NetGua
 Assert-NetGuardianMachineInstallPath -InstallDirectory $installDirectory
 $existingTasks = @()
 foreach ($name in @($TaskName, "$TaskName-Watchdog")) {
-    $task = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+    $task = Get-NetGuardianScheduledTaskStrict -TaskName $name
     if ($null -ne $task) { $existingTasks += $task }
 }
 Assert-NetGuardianTaskOwnership -Tasks $existingTasks -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
@@ -69,6 +69,14 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $action = New-ScheduledTaskAction -Execute $guardian -Argument ('--settings "{0}"' -f $machineSettings) -WorkingDirectory (Split-Path -Parent $guardian)
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
+# 写入任务定义前再次核验归属与运行状态，防止预检后出现同名外来任务或运行中实例。
+$latestTasks = @()
+foreach ($name in @($TaskName, "$TaskName-Watchdog")) {
+    $task = Get-NetGuardianScheduledTaskStrict -TaskName $name
+    if ($null -ne $task) { $latestTasks += $task }
+}
+Assert-NetGuardianTaskOwnership -Tasks $latestTasks -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
+if (@($latestTasks | Where-Object { $_.State -eq 'Running' }).Count) { throw '后台正在运行，请在维护窗口停止旧后台后再升级。' }
 Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description '无人登录时监测网络并执行分级恢复。' -Force | Out-Null
 $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $watchAction = New-ScheduledTaskAction -Execute $powerShellExe -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "{1}" -GuardianPath "{2}"' -f $watchdog, $TaskName, $guardian)
