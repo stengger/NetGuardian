@@ -20,26 +20,38 @@ function Read-NetGuardianStatusFile([string]$Path, [int]$MaxAttempts = 4, [int]$
     }
 }
 
-$task = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
-if ($null -eq $task) { return }
-# 复用公共单动作任务归属校验，不根据磁盘旧 PID 终止任何进程。
 $resolvedGuardian = [IO.Path]::GetFullPath($GuardianPath)
 $guardianParent = Split-Path -Parent $resolvedGuardian
 $installRoot = Split-Path -Parent $guardianParent
-if ([IO.Path]::GetFileName($guardianParent) -ine 'guardian' -or [IO.Path]::GetFileName($resolvedGuardian) -ine 'NetGuardian.Guardian.exe') {
-    $actions = @($task.Actions)
-    if ($actions.Count -ne 1 -or -not $actions[0].Execute -or [IO.Path]::GetFullPath($actions[0].Execute) -ine $resolvedGuardian) { return }
-} elseif (-not (Test-NetGuardianTaskOwned -Task $task -InstallDirectory $installRoot -TaskName $TaskName)) {
+# 仅监督符合受控目录结构的单动作任务，统一走公共归属校验。
+if ([IO.Path]::GetFileName($guardianParent) -ine 'guardian' -or [IO.Path]::GetFileName($resolvedGuardian) -ine 'NetGuardian.Guardian.exe') { return }
+
+function Get-OwnedWatchdogTargetTask {
+    $current = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
+    if ($null -eq $current) { return $null }
+    if (-not (Test-NetGuardianTaskOwned -Task $current -InstallDirectory $installRoot -TaskName $TaskName)) { return $null }
+    return $current
+}
+
+function Invoke-OwnedStopAndStart {
+    if ($null -eq (Get-OwnedWatchdogTargetTask)) { return }
+    Stop-ScheduledTask -TaskName $TaskName -TaskPath '\'
+    if ($null -eq (Get-OwnedWatchdogTargetTask)) { return }
+    Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+}
+
+$task = Get-OwnedWatchdogTargetTask
+if ($null -eq $task) { return }
+if ($task.State -ne 'Running') {
+    if ($null -ne (Get-OwnedWatchdogTargetTask)) { Start-ScheduledTask -TaskName $TaskName -TaskPath '\' }
     return
 }
-if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $TaskName -TaskPath '\'; return }
 $statusPath = Join-Path $env:ProgramData 'NetGuardian\guardian-status.json'
 try { $status = Read-NetGuardianStatusFile -Path $statusPath }
 catch {
     $info = Get-ScheduledTaskInfo -TaskName $TaskName -TaskPath '\'
     if (((Get-Date) - $info.LastRunTime).TotalMinutes -gt 3) {
-        Stop-ScheduledTask -TaskName $TaskName -TaskPath '\'
-        Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+        Invoke-OwnedStopAndStart
     }
     return
 }
@@ -67,5 +79,4 @@ $heartbeatAgeMinutes = ([DateTimeOffset]::UtcNow - [DateTimeOffset]$status.Heart
 $statusIsRunning = [string]$status.State -ne 'Stopped'
 if ($processMatchesStatus -and $statusIsRunning -and $heartbeatAgeMinutes -ge -2 -and $heartbeatAgeMinutes -lt 3) { return }
 
-Stop-ScheduledTask -TaskName $TaskName -TaskPath '\'
-Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+Invoke-OwnedStopAndStart

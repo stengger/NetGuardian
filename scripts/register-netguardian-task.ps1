@@ -69,19 +69,39 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $action = New-ScheduledTaskAction -Execute $guardian -Argument ('--settings "{0}"' -f $machineSettings) -WorkingDirectory (Split-Path -Parent $guardian)
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
-# 写入任务定义前再次核验归属与运行状态，防止预检后出现同名外来任务或运行中实例。
-$latestTasks = @()
-foreach ($name in @($TaskName, "$TaskName-Watchdog")) {
-    $task = Get-NetGuardianScheduledTaskStrict -TaskName $name
-    if ($null -ne $task) { $latestTasks += $task }
+# 写入主任务前再次核验主任务归属与运行状态。
+$latestMain = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
+if ($null -ne $latestMain) {
+    Assert-NetGuardianTaskOwnership -Tasks @($latestMain) -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
+    if ($latestMain.State -eq 'Running') { throw '后台正在运行，请在维护窗口停止旧后台后再升级。' }
 }
-Assert-NetGuardianTaskOwnership -Tasks $latestTasks -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
-if (@($latestTasks | Where-Object { $_.State -eq 'Running' }).Count) { throw '后台正在运行，请在维护窗口停止旧后台后再升级。' }
+$mainExistedBefore = ($null -ne $latestMain)
 Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description '无人登录时监测网络并执行分级恢复。' -Force | Out-Null
 $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $watchAction = New-ScheduledTaskAction -Execute $powerShellExe -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "{1}" -GuardianPath "{2}"' -f $watchdog, $TaskName, $guardian)
 $watchTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
 $watchSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName "$TaskName-Watchdog" -TaskPath '\' -Action $watchAction -Trigger $watchTriggers -Principal $principal -Settings $watchSettings -Description '心跳超时或进程退出后重新启动网络守护。' -Force | Out-Null
+try {
+    # 写入监督任务前单独再次复核监督任务归属与运行状态。
+    $latestWatchdog = Get-NetGuardianScheduledTaskStrict -TaskName "$TaskName-Watchdog"
+    if ($null -ne $latestWatchdog) {
+        Assert-NetGuardianTaskOwnership -Tasks @($latestWatchdog) -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
+        if ($latestWatchdog.State -eq 'Running') { throw '监督任务正在运行，请在维护窗口停止后再升级。' }
+    }
+    Register-ScheduledTask -TaskName "$TaskName-Watchdog" -TaskPath '\' -Action $watchAction -Trigger $watchTriggers -Principal $principal -Settings $watchSettings -Description '心跳超时或进程退出后重新启动网络守护。' -Force | Out-Null
+} catch {
+    $watchError = $_.Exception.Message
+    if (-not $mainExistedBefore) {
+        try {
+            $writtenMain = Get-NetGuardianScheduledTaskStrict -TaskName $TaskName
+            if ($null -ne $writtenMain -and (Test-NetGuardianTaskOwned -Task $writtenMain -InstallDirectory $installDirectory -TaskName $TaskName)) {
+                Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+            }
+        } catch {
+            throw ("监督任务注册失败（{0}），且回滚本次新建的主任务失败（{1}）；请人工核查任务计划程序。" -f $watchError, $_.Exception.Message)
+        }
+    }
+    throw ("监督任务注册失败：{0}。{1}" -f $watchError, $(if ($mainExistedBefore) { '原主任务定义已更新，请检查任务计划程序并重新执行注册。' } else { '已回滚本次新建的主任务。' }))
+}
 if ($RunNow) { Start-ScheduledTask -TaskName $TaskName -TaskPath '\' }
 Write-Output "已安装开机守护：$TaskName；程序：$installDirectory；配置：$machineSettings。请重新打开界面以使用共享配置。"

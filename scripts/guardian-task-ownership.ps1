@@ -60,13 +60,25 @@ function Test-NetGuardianTaskOwned {
 
 function Test-NetGuardianTaskNotFoundError($ErrorRecord) {
     if ($null -eq $ErrorRecord) { return $false }
-    $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
-    if ($fqid -match 'NotFound|ObjectNotFound') { return $true }
     $exception = $ErrorRecord.Exception
+    if ($exception -is [System.Management.Automation.CommandNotFoundException]) { return $false }
+    $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
+    if ($fqid -match 'CommandNotFound|ModuleNotFound|ProviderNotFound|ItemNotFound|DriveNotFound') { return $false }
+
+    # 仅放行 ScheduledTasks 查询明确返回“目标任务不存在”的白名单错误标识。
+    if ($fqid -match '^(CmdletizationQuery_NotFound_TaskName|MSFT_ScheduledTask_RootElement_NotFound)(,Get-ScheduledTask)?$') {
+        return $true
+    }
     if ($null -ne $exception) {
-        if ($exception.PSObject.Properties['NativeErrorCode'] -and [string]$exception.NativeErrorCode -eq 'NotFound') { return $true }
+        $typeName = $exception.GetType().FullName
+        if ($typeName -eq 'Microsoft.Management.Infrastructure.CimException' -and
+            $exception.PSObject.Properties['NativeErrorCode'] -and [string]$exception.NativeErrorCode -eq 'NotFound') {
+            return $true
+        }
         $message = [string]$exception.Message
-        if ($message -match 'No MSFT_ScheduledTask|cannot find|not found|未找到|找不到') { return $true }
+        if ($message -match 'No MSFT_ScheduledTask objects found') {
+            return $true
+        }
     }
     return $false
 }

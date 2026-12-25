@@ -8,7 +8,7 @@ $statusDirectory = Join-Path $temporaryDirectory 'NetGuardian'
 New-Item -ItemType Directory -Path $statusDirectory -Force | Out-Null
 $guardianPath = 'C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe'
 $startedAt = [DateTimeOffset]::UtcNow.AddHours(-1)
-$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null; RemovedNames = @(); QueryHook = $null }
+$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null; RemovedNames = @(); QueryHook = $null; StopHook = $null; InfoHook = $null }
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
@@ -51,13 +51,19 @@ function Start-ScheduledTask {
     $global:NetGuardianTestState.Starts++
 }
 function Stop-ScheduledTask {
-    param($TaskName, $TaskPath)
+    [CmdletBinding()]param($TaskName, $TaskPath)
     if ($TaskPath -ne '\') { throw '禁止停止其他任务文件夹中的同名任务。' }
+    if ($null -ne $global:NetGuardianTestState.StopHook) {
+        & $global:NetGuardianTestState.StopHook $TaskName $TaskPath
+    }
     $global:NetGuardianTestState.Stops++
 }
 function Get-ScheduledTaskInfo {
     param($TaskName, $TaskPath)
     if ($TaskPath -ne '\') { throw '任务运行信息查询必须限定根任务文件夹。' }
+    if ($null -ne $global:NetGuardianTestState.InfoHook) {
+        & $global:NetGuardianTestState.InfoHook $TaskName $TaskPath
+    }
     [pscustomobject]@{ LastRunTime = (Get-Date).AddMinutes(-10) }
 }
 function Get-Process { [CmdletBinding()]param($Id) [pscustomobject]@{ Id = $global:NetGuardianTestState.ActualProcessId; Path = $global:NetGuardianTestState.ProcessPath; StartTime = $startedAt.LocalDateTime; HasExited = $false } }
@@ -99,6 +105,20 @@ try {
     )
     Invoke-Watchdog; Assert-Counts 0 0
     $global:NetGuardianTestState.MainActions = $null
+
+    # 监督脚本在 Get-ScheduledTaskInfo 期间若任务被替换为外来任务，不得停止或重启该外来任务；且拒绝非标准 Guardian 路径。
+    Write-Heartbeat ([DateTimeOffset]::UtcNow.AddMinutes(-5))
+    $global:NetGuardianTestState.InfoHook = {
+        param($name, $path)
+        $global:NetGuardianTestState.ProcessPath = 'C:\外来目录\evil.exe'
+    }
+    Invoke-Watchdog; Assert-Counts 0 0
+    $global:NetGuardianTestState.InfoHook = $null
+    $global:NetGuardianTestState.ProcessPath = $guardianPath
+    $global:NetGuardianTestState.TaskState = 'Ready'
+    & (Join-Path $root 'scripts\watch-netguardian.ps1') -GuardianPath 'C:\Temp\other.exe'
+    Assert-Counts 0 0
+    $global:NetGuardianTestState.TaskState = 'Running'
     Set-Content -LiteralPath (Join-Path $statusDirectory 'guardian-status.json') -Value '{损坏'
     Invoke-Watchdog; Assert-Counts 1 1
     # 瞬态独占读锁冲突在有限重试内恢复后，不能误杀健康守护进程。
@@ -153,6 +173,20 @@ try {
         }
     }
     $global:NetGuardianTestState.MainActions = $null
+
+    # 监督脚本在 Get-ScheduledTaskInfo 期间若任务被替换为外来任务，不得停止或重启该外来任务；且拒绝非标准 Guardian 路径。
+    Write-Heartbeat ([DateTimeOffset]::UtcNow.AddMinutes(-5))
+    $global:NetGuardianTestState.InfoHook = {
+        param($name, $path)
+        $global:NetGuardianTestState.ProcessPath = 'C:\外来目录\evil.exe'
+    }
+    Invoke-Watchdog; Assert-Counts 0 0
+    $global:NetGuardianTestState.InfoHook = $null
+    $global:NetGuardianTestState.ProcessPath = $guardianPath
+    $global:NetGuardianTestState.TaskState = 'Ready'
+    & (Join-Path $root 'scripts\watch-netguardian.ps1') -GuardianPath 'C:\Temp\other.exe'
+    Assert-Counts 0 0
+    $global:NetGuardianTestState.TaskState = 'Running'
     $global:NetGuardianTestState.WatchdogActions = $null
 
     # 验证统一归属校验对自定义任务名、非根任务路径、多动作及路径规范化的边界处理。
@@ -172,14 +206,54 @@ try {
         throw '非根路径任务不得通过归属校验。'
     }
 
-    # 1) 查询权限不足时必须明确报错拒绝，不得当作“任务不存在”静默放行。
-    $global:NetGuardianTestState.QueryHook = { param($name, $path) throw [UnauthorizedAccessException]::new('拒绝访问计划任务服务。') }
-    $deniedRejected = $false
-    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
-    catch { if ($_.Exception.Message -like '*拒绝访问*') { $deniedRejected = $true } else { throw } }
-    if (-not $deniedRejected -or $global:NetGuardianTestState.Removed -ne 0 -or $global:NetGuardianTestState.Stops -ne 0) {
-        throw '任务查询权限不足时必须拒绝注销并报错。'
+    # 1) 查询权限不足、模块缺失、命令缺失、Provider 缺失均必须明确报错拒绝，不得当作“任务不存在”静默放行。
+    foreach ($nonTaskErrorCase in @(
+        @{ Name = 'AccessDenied'; Action = { param($n, $p) throw [UnauthorizedAccessException]::new('拒绝访问计划任务服务。') } },
+        @{ Name = 'CommandNotFound'; Action = { param($n, $p) throw [System.Management.Automation.CommandNotFoundException]::new('The term Get-ScheduledTask is not recognized.') } },
+        @{ Name = 'ModuleNotFound'; Action = { param($n, $p) $err = [System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('The module ScheduledTasks was not found.'), 'ModuleNotFound,Get-ScheduledTask', [System.Management.Automation.ErrorCategory]::ResourceUnavailable, $n); throw $err } },
+        @{ Name = 'ProviderNotFound'; Action = { param($n, $p) $err = [System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('Cannot find provider.'), 'ProviderNotFound,Get-ScheduledTask', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $n); throw $err } }
+    )) {
+        $global:NetGuardianTestState.QueryHook = $nonTaskErrorCase.Action
+        $errRejected = $false
+        try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+        catch { $errRejected = $true }
+        if (-not $errRejected -or $global:NetGuardianTestState.Removed -ne 0 -or $global:NetGuardianTestState.Stops -ne 0) {
+            throw "非任务不存在错误 $($nonTaskErrorCase.Name) 必须拒绝注销并报错。"
+        }
     }
+
+    # 1b) Watchdog Stop-ScheduledTask 返回权限错误时必须失败阻断，不得静默继续注销。
+    $global:NetGuardianTestState.QueryHook = $null
+    $global:NetGuardianTestState.StopHook = { param($n, $p) throw [UnauthorizedAccessException]::new('停止监督任务被拒绝。') }
+    $stopDenied = $false
+    try { & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian' }
+    catch { if ($_.Exception.Message -like '*停止计划任务*' -or $_.Exception.Message -like '*拒绝*') { $stopDenied = $true } else { throw } }
+    if (-not $stopDenied -or $global:NetGuardianTestState.Removed -ne 0) {
+        throw '停止监督任务失败时不得继续执行注销。'
+    }
+    $global:NetGuardianTestState.StopHook = $null
+
+    # 1c) 主任务首次检查为 Ready，注销前突然转为 Running 时必须进入安全写 stop.request 优雅停止流程，不得直接注销。
+    $script:ReRunCalls = 0
+    if (Test-Path -LiteralPath $stopRequestFile) { Remove-Item -LiteralPath $stopRequestFile -Force }
+    $global:NetGuardianTestState.QueryHook = {
+        param($name, $path)
+        if ($name -eq 'NetGuardian-Watchdog') { throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found for $name") }
+        if ($global:NetGuardianTestState.RemovedNames -contains $name) {
+            throw [InvalidOperationException]::new("No MSFT_ScheduledTask objects found for $name")
+        }
+        $script:ReRunCalls++
+        $st = if ($script:ReRunCalls -le 2) { 'Ready' } elseif (-not (Test-Path -LiteralPath $stopRequestFile)) { 'Running' } else { 'Ready' }
+        return [pscustomobject]@{ TaskName = $name; TaskPath = '\'; State = $st; Actions = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }) }
+    }
+    & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian'
+    if (-not (Test-Path -LiteralPath $stopRequestFile) -or $global:NetGuardianTestState.Removed -ne 1) {
+        throw '主任务注销前重新运行时必须先发 stop.request 优雅停止后再移除。'
+    }
+    Remove-Item -LiteralPath $stopRequestFile -Force
+    $global:NetGuardianTestState.Removed = 0
+    $global:NetGuardianTestState.Stops = 0
+    $global:NetGuardianTestState.RemovedNames = @()
 
     # 2) 二次查询 TOCTOU：预检时不存在，实际操作前突现外来同名任务，必须拒绝停止或移除。
     $script:ToctouCalls = 0
