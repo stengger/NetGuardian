@@ -3,7 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\installer-maintenance.ps1')
 . (Join-Path $root 'scripts\package-support.ps1')
 $registerScriptText = Get-Content -LiteralPath (Join-Path $root 'scripts\register-netguardian-task.ps1') -Raw
-if ($registerScriptText -notmatch "'update-netguardian\.ps1'") { throw '后台注册脚本必须复制应用内更新脚本。' }
+if ($registerScriptText -notmatch "'update-netguardian\.ps1'" -or $registerScriptText -notmatch "'guardian-task-ownership\.ps1'") { throw '后台注册脚本必须复制应用内更新脚本与任务归属校验脚本。' }
 
 function Assert-Throws([scriptblock]$Action, [string]$Expected) {
     try { & $Action } catch {
@@ -47,6 +47,9 @@ foreach ($flag in 'nowait', 'postinstall', 'skipifsilent') {
     if ($launchFlags -notcontains $flag) { throw "安装脚本的启动项缺少 $flag 标志。" }
 }
 if ($launchFlags -contains 'unchecked') { throw '安装完成页的运行选项应默认勾选。' }
+if ($installerScript -notmatch "ExtractTemporaryFile\('guardian-task-ownership\.ps1'\)") {
+    throw '安装前检查必须同步提取 guardian-task-ownership.ps1。'
+}
 
 $fixture = Join-Path $root ('.dotnet-home\installer-test-' + [guid]::NewGuid().ToString('N'))
 $install = Join-Path $fixture '中文 安装目录'
@@ -80,7 +83,25 @@ try {
     $global:InstallerTestTasks[0].Actions[0].Execute = 'C:\其他目录\guardian\NetGuardian.Guardian.exe'
     Assert-Throws { Invoke-NetGuardianUninstallPreparation -InstallDirectory $install } '其他目录'
     if ($global:InstallerUnregisterCalls -ne 0) { throw '不能删除其他安装目录的后台任务。' }
-    $global:InstallerTestTasks[0].Actions[0].Execute = Join-Path $install 'guardian\NetGuardian.Guardian.exe'
+    # 多动作主任务或参数不精确的监督任务同样不得通过归属校验。
+    $global:InstallerTestTasks = @([pscustomobject]@{
+        TaskName = 'NetGuardian'; TaskPath = '\'; State = 'Ready'
+        Actions = @(
+            [pscustomobject]@{ Execute = (Join-Path $install 'guardian\NetGuardian.Guardian.exe'); Arguments = '' },
+            [pscustomobject]@{ Execute = 'C:\Windows\System32\cmd.exe'; Arguments = '/c whoami' }
+        )
+    })
+    Assert-Throws { Invoke-NetGuardianUninstallPreparation -InstallDirectory $install } '其他目录'
+    $global:InstallerTestTasks = @([pscustomobject]@{
+        TaskName = 'NetGuardian-Watchdog'; TaskPath = '\'; State = 'Ready'
+        Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = ('-File "{0}" -Extra bad' -f (Join-Path $install 'scripts\watch-netguardian.ps1')) })
+    })
+    Assert-Throws { Invoke-NetGuardianUninstallPreparation -InstallDirectory $install } '其他目录'
+    if ($global:InstallerUnregisterCalls -ne 0) { throw '严苛归属校验失败时不得调用卸载脚本。' }
+    $global:InstallerTestTasks = @([pscustomobject]@{
+        TaskName = 'NetGuardian'; TaskPath = '\'; State = 'Ready'
+        Actions = @([pscustomobject]@{ Execute = (Join-Path $install 'guardian\NetGuardian.Guardian.exe'); Arguments = '' })
+    })
     $global:InstallerTestTasks += @(
         [pscustomobject]@{ TaskName = 'NetGuardian-Logon-current'; TaskPath = '\'; Actions = @([pscustomobject]@{ Execute = (Join-Path $install 'NetGuardian.exe') }) },
         [pscustomobject]@{ TaskName = 'NetGuardian-Logon-other'; TaskPath = '\'; Actions = @([pscustomobject]@{ Execute = 'C:\其他目录\NetGuardian.exe' }) }
@@ -94,7 +115,7 @@ try {
     Assert-Throws { Invoke-NetGuardianUninstallPreparation -InstallDirectory $install } '后台未能安全停止'
 
     Copy-NetGuardianPackageSupport -SourceRoot $root -OutputDirectory $install
-    foreach ($relative in @('README.md', 'Start-NetGuardian.vbs', 'scripts\start-netguardian.ps1', 'scripts\watch-netguardian.ps1',
+    foreach ($relative in @('README.md', 'Start-NetGuardian.vbs', 'scripts\guardian-task-ownership.ps1', 'scripts\start-netguardian.ps1', 'scripts\watch-netguardian.ps1',
         'scripts\register-netguardian-task.ps1', 'scripts\unregister-netguardian-task.ps1', 'scripts\installer-maintenance.ps1', 'scripts\update-netguardian.ps1')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative))) { throw "缺少发布入口：$relative" }
     }

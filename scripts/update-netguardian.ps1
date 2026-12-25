@@ -1,5 +1,6 @@
 ﻿param([string]$RequestFile)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'guardian-task-ownership.ps1')
 
 function Assert-NetGuardianUpdateChildPath([string]$Path, [string]$Root) {
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -135,20 +136,7 @@ function Get-NetGuardianUpdateTasks {
     @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -in @('NetGuardian', 'NetGuardian-Watchdog') })
 }
 function Assert-NetGuardianUpdateTaskOwnership($Tasks, [string]$Directory) {
-    foreach ($task in @($Tasks)) {
-        $actions = @($task.Actions)
-        $owned = $false
-        if ($actions.Count -eq 1) {
-            if ($task.TaskName -eq 'NetGuardian') {
-                $owned = $actions[0].Execute -ieq (Join-Path $Directory 'guardian\NetGuardian.Guardian.exe')
-            } elseif ($task.TaskName -eq 'NetGuardian-Watchdog') {
-                $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-                $expected = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "NetGuardian" -GuardianPath "{1}"' -f (Join-Path $Directory 'scripts\watch-netguardian.ps1'), (Join-Path $Directory 'guardian\NetGuardian.Guardian.exe')
-                $owned = $actions[0].Execute -in @($shell, 'powershell.exe') -and $actions[0].Arguments -ieq $expected
-            }
-        }
-        if (-not $owned) { throw '已有外来或无法确认归属的 NetGuardian 同名任务，已拒绝更新。' }
-    }
+    Assert-NetGuardianTaskOwnership -Tasks $Tasks -InstallDirectory $Directory -ErrorMessage '已有外来或无法确认归属的 NetGuardian 同名任务，已拒绝更新。'
 }
 function Export-NetGuardianUpdateTask($Task) { Export-ScheduledTask -TaskName $Task.TaskName -TaskPath '\' }
 function Get-NetGuardianUpdateTaskDefinition([string]$Xml) {
@@ -358,13 +346,29 @@ function Test-NetGuardianUpdateUninstall([string]$Source) {
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 function Stop-NetGuardianUpdateBackground {
-    param([string]$Directory, [string]$StopScriptPath, [Parameter(Mandatory)][string]$ExpectedSha256, [string]$ProgramFilesDirectory = $env:ProgramFiles, [string]$ScriptProtectionRoot = $env:ProgramFiles)
+    param(
+        [string]$Directory,
+        [string]$StopScriptPath,
+        [Parameter(Mandatory)][string]$ExpectedSha256,
+        [string]$ProgramFilesDirectory = $env:ProgramFiles,
+        [string]$ScriptProtectionRoot = $env:ProgramFiles,
+        [string]$OwnershipScriptPath,
+        [string]$ExpectedOwnershipSha256
+    )
     $null = Assert-NetGuardianUpdateChildPath $Directory $ProgramFilesDirectory
     Assert-NetGuardianUpdateProtectionChain $Directory $ProgramFilesDirectory
     Assert-NetGuardianUpdateProtectionChain $StopScriptPath $ScriptProtectionRoot
     if ((Get-FileHash -LiteralPath $StopScriptPath -Algorithm SHA256).Hash -ine $ExpectedSha256) { throw '安全停止脚本哈希已变化，未执行脚本或修改任务。' }
+    if (-not [string]::IsNullOrWhiteSpace($OwnershipScriptPath)) {
+        Assert-NetGuardianUpdateProtectionChain $OwnershipScriptPath $ScriptProtectionRoot
+        if ((Get-FileHash -LiteralPath $OwnershipScriptPath -Algorithm SHA256).Hash -ine $ExpectedOwnershipSha256) { throw '任务归属校验脚本哈希已变化，未执行脚本或修改任务。' }
+    }
     Assert-NetGuardianUpdateTaskOwnership @(Get-NetGuardianUpdateTasks) $Directory
-    & $StopScriptPath | Out-Null
+    if (-not [string]::IsNullOrWhiteSpace($OwnershipScriptPath)) {
+        & $StopScriptPath -InstallDirectory $Directory -OwnershipScriptPath $OwnershipScriptPath | Out-Null
+    } else {
+        & $StopScriptPath -InstallDirectory $Directory | Out-Null
+    }
     if (@(Get-NetGuardianUpdateProcesses $Directory).Count -or @(Get-NetGuardianUpdateTasks).Count) { throw '后台停止后仍有所属进程或任务，拒绝安装。' }
 }
 function Invoke-NetGuardianUpdateInstaller($Request) {
@@ -633,7 +637,7 @@ function Restore-NetGuardianUpdate($Recovery, [switch]$RestoreFiles) {
     $directory = $Recovery.Request.InstallDirectory
     if ($RestoreFiles) {
         # 再次安全停止后台，避免恢复时覆盖正在使用的程序。
-        Stop-NetGuardianUpdateBackground -Directory $directory -StopScriptPath $Recovery.StopSnapshot -ExpectedSha256 $Recovery.StopScriptSha256 -ProgramFilesDirectory $Recovery.ProgramFilesDirectory -ScriptProtectionRoot $Recovery.DataDirectory
+        Stop-NetGuardianUpdateBackground -Directory $directory -StopScriptPath $Recovery.StopSnapshot -ExpectedSha256 $Recovery.StopScriptSha256 -ProgramFilesDirectory $Recovery.ProgramFilesDirectory -ScriptProtectionRoot $Recovery.DataDirectory -OwnershipScriptPath $Recovery.OwnershipSnapshot -ExpectedOwnershipSha256 $Recovery.OwnershipScriptSha256
         Remove-NetGuardianPendingFileRenames $directory
         # 备份清单已覆盖所有安装临时文件，统一按清单恢复，避免误删同名历史文件。
         Restore-NetGuardianUpdateFiles $directory $Recovery.Backup $Recovery.Manifest -OriginalDirectories $Recovery.OriginalDirectories
@@ -675,6 +679,10 @@ function Invoke-NetGuardianUpdateTransactionCore {
         Assert-NetGuardianUpdateProtectionChain $stopScript $ProgramFilesDirectory
         if (-not (Test-Path -LiteralPath $stopScript -PathType Leaf)) { throw '缺少安装目录所属的安全停止脚本。' }
         $stopScriptSha256 = (Get-FileHash -LiteralPath $stopScript -Algorithm SHA256).Hash
+        $ownershipScript = Join-Path $request.InstallDirectory 'scripts\guardian-task-ownership.ps1'
+        Assert-NetGuardianUpdateProtectionChain $ownershipScript $ProgramFilesDirectory
+        if (-not (Test-Path -LiteralPath $ownershipScript -PathType Leaf)) { throw '缺少安装目录所属的任务归属校验脚本。' }
+        $ownershipScriptSha256 = (Get-FileHash -LiteralPath $ownershipScript -Algorithm SHA256).Hash
         if (-not (Test-Path -LiteralPath $request.InstallDirectory -PathType Container)) { throw '安装目录不存在。' }
         $utcStart = if ($request.ParentStartedAt -is [datetime]) { $request.ParentStartedAt.Kind -eq [DateTimeKind]::Utc } else { $request.ParentStartedAt -match '(Z|\+00:00)$' }
         if ($request.Version -notmatch '^\d+\.\d+\.\d+$' -or $request.Sha256 -notmatch '^[a-fA-F0-9]{64}$' -or [int]$request.ParentProcessId -le 0 -or -not $utcStart) { throw '更新版本、SHA256 或界面身份格式无效。' }
@@ -695,11 +703,15 @@ function Invoke-NetGuardianUpdateTransactionCore {
         }
         $bytes = [long](($files | Measure-Object Length -Sum).Sum) + [long](Get-Item -LiteralPath $request.InstallerPath).Length
         foreach ($directory in @($job, $request.InstallDirectory)) { if ((Get-NetGuardianUpdateFreeBytes $directory) -lt ($bytes * 3 + 268435456)) { throw '磁盘可用空间不足，无法保证备份和恢复。' } }
-        # 原停止脚本没有相对脚本依赖；保留已核验快照，供安装失败后安全停止使用。
+        # 保留已核验停止脚本及归属校验脚本快照，供安装失败后安全停止使用。
         $stopSnapshot = Join-Path $job 'trusted-unregister-netguardian-task.ps1'
         Copy-Item -LiteralPath $stopScript -Destination $stopSnapshot
         Assert-NetGuardianUpdateProtectionChain $stopSnapshot (Split-Path -Parent $UpdatesDirectory)
         if ((Get-FileHash -LiteralPath $stopSnapshot -Algorithm SHA256).Hash -ine $stopScriptSha256) { throw '安全停止脚本快照哈希不一致。' }
+        $ownershipSnapshot = Join-Path $job 'trusted-guardian-task-ownership.ps1'
+        Copy-Item -LiteralPath $ownershipScript -Destination $ownershipSnapshot
+        Assert-NetGuardianUpdateProtectionChain $ownershipSnapshot (Split-Path -Parent $UpdatesDirectory)
+        if ((Get-FileHash -LiteralPath $ownershipSnapshot -Algorithm SHA256).Hash -ine $ownershipScriptSha256) { throw '任务归属校验脚本快照哈希不一致。' }
         foreach ($task in $currentTasks) { $tasks += [pscustomobject]@{ TaskName = $task.TaskName; Xml = (Export-NetGuardianUpdateTask $task); Enabled = [bool]$task.Settings.Enabled; Running = ($task.State -eq 'Running') } }
         Write-NetGuardianUpdateJson (Join-Path $job 'tasks.json') @($tasks)
         Export-NetGuardianUpdateUninstall $registry
@@ -708,6 +720,7 @@ function Invoke-NetGuardianUpdateTransactionCore {
         $RestartContext.Recovery = [pscustomobject]@{
             Request = $request; ProgramFilesDirectory = $ProgramFilesDirectory; DataDirectory = Split-Path -Parent $UpdatesDirectory
             StopSnapshot = $stopSnapshot; StopScriptSha256 = $stopScriptSha256
+            OwnershipSnapshot = $ownershipSnapshot; OwnershipScriptSha256 = $ownershipScriptSha256
             Backup = $backup; Manifest = $manifest; Registry = $registry; Tasks = $tasks
             OriginalDirectories = @($items | Where-Object PSIsContainer | ForEach-Object FullName)
         }
@@ -721,7 +734,7 @@ function Invoke-NetGuardianUpdateTransactionCore {
         $guardianPrefix = (Join-Path $request.InstallDirectory 'guardian') + '\'
         Assert-NetGuardianUpdateFilesWritable @($files | Where-Object { -not $_.FullName.StartsWith($guardianPrefix, [StringComparison]::OrdinalIgnoreCase) }) $FileRetryTimeoutMilliseconds $FileRetryIntervalMilliseconds
         $result.Stage = 'StoppingBackground'; $tasksChanged = $true
-        Stop-NetGuardianUpdateBackground -Directory $request.InstallDirectory -StopScriptPath $stopScript -ExpectedSha256 $stopScriptSha256 -ProgramFilesDirectory $ProgramFilesDirectory -ScriptProtectionRoot $ProgramFilesDirectory
+        Stop-NetGuardianUpdateBackground -Directory $request.InstallDirectory -StopScriptPath $stopScript -ExpectedSha256 $stopScriptSha256 -ProgramFilesDirectory $ProgramFilesDirectory -ScriptProtectionRoot $ProgramFilesDirectory -OwnershipScriptPath $ownershipScript -ExpectedOwnershipSha256 $ownershipScriptSha256
         Assert-NetGuardianUpdateFilesWritable $files $FileRetryTimeoutMilliseconds $FileRetryIntervalMilliseconds
         # 等待界面退出后再次核对安装包与目录，避免准备期间发生文件替换。
         Assert-NetGuardianUpdateSafePath $request.InstallDirectory; Assert-NetGuardianUpdateSafePath $request.InstallerPath

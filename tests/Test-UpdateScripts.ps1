@@ -229,6 +229,7 @@ function New-TestUpdateRequest([string]$Mode, [string]$TargetVersion = '1.1.0') 
     }
     New-Item -ItemType Directory -Path (Join-Path $script:TestInstall 'scripts') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $script:TestInstall 'scripts\unregister-netguardian-task.ps1'), '# 隔离测试占位，不调用系统任务。')
+    Copy-Item -LiteralPath (Join-Path $root 'scripts\guardian-task-ownership.ps1') -Destination (Join-Path $script:TestInstall 'scripts\guardian-task-ownership.ps1') -Force
     $script:TestTasks = @([pscustomobject]@{ TaskName = 'NetGuardian'; TaskPath = '\'; State = 'Running'; Settings = [pscustomobject]@{ Enabled = $true }; Actions = @([pscustomobject]@{ Execute = (Join-Path $script:TestInstall 'guardian\NetGuardian.Guardian.exe'); Arguments = '' }) })
     $job = Join-Path $script:TestUpdates ('jobs\' + [guid]::NewGuid().ToString('D'))
     New-Item -ItemType Directory -Path $job -Force | Out-Null
@@ -419,11 +420,20 @@ try {
     [IO.File]::AppendAllText($stopScript, '# 已发生变化')
     Assert-UpdateThrows { & $script:StopBackgroundImplementation -Directory $script:TestInstall -StopScriptPath $stopScript -ExpectedSha256 $stopHash -ProgramFilesDirectory $script:TestProgramFiles -ScriptProtectionRoot $script:TestProgramFiles } '哈希'
 
+    $path = New-TestUpdateRequest 'ChangedOwnershipScript'
+    $stopScript = Join-Path $script:TestInstall 'scripts\unregister-netguardian-task.ps1'
+    $stopHash = (Get-FileHash -LiteralPath $stopScript -Algorithm SHA256).Hash
+    $ownershipScript = Join-Path $script:TestInstall 'scripts\guardian-task-ownership.ps1'
+    $ownershipHash = (Get-FileHash -LiteralPath $ownershipScript -Algorithm SHA256).Hash
+    [IO.File]::AppendAllText($ownershipScript, '# 已发生变化')
+    Assert-UpdateThrows { & $script:StopBackgroundImplementation -Directory $script:TestInstall -StopScriptPath $stopScript -ExpectedSha256 $stopHash -ProgramFilesDirectory $script:TestProgramFiles -ScriptProtectionRoot $script:TestProgramFiles -OwnershipScriptPath $ownershipScript -ExpectedOwnershipSha256 $ownershipHash } '哈希'
+
     $path = New-TestUpdateRequest 'StopScriptReparse'
     $scriptsDirectory = Join-Path $script:TestInstall 'scripts'
     $stopTarget = Join-Path $fixture 'stop-script-target'
     New-Item -ItemType Directory -Path $stopTarget -Force | Out-Null
     Remove-Item -LiteralPath (Join-Path $scriptsDirectory 'unregister-netguardian-task.ps1') -Force
+    Remove-Item -LiteralPath (Join-Path $scriptsDirectory 'guardian-task-ownership.ps1') -Force
     [IO.Directory]::Delete($scriptsDirectory)
     New-Item -ItemType Junction -Path $scriptsDirectory -Target $stopTarget | Out-Null
     try {

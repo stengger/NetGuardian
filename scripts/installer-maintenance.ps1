@@ -4,6 +4,7 @@
     [string]$ErrorFile
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'guardian-task-ownership.ps1')
 
 function Assert-NetGuardianMachineInstallPath {
     param([Parameter(Mandatory)][string]$InstallDirectory, [string]$ProgramFilesDirectory = $env:ProgramFiles)
@@ -26,16 +27,7 @@ function Get-NetGuardianInstallerTasks([string]$Directory) {
     $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object {
         $_.TaskPath -eq '\' -and $_.TaskName -in @('NetGuardian', 'NetGuardian-Watchdog')
     })
-    $guardian = Join-Path $Directory 'guardian\NetGuardian.Guardian.exe'
-    $watchdog = '"' + (Join-Path $Directory 'scripts\watch-netguardian.ps1') + '"'
-    foreach ($task in $tasks) {
-        $owned = if ($task.TaskName -eq 'NetGuardian') {
-            @($task.Actions | Where-Object { $_.Execute -and [IO.Path]::GetFullPath($_.Execute) -eq $guardian }).Count -gt 0
-        } else {
-            @($task.Actions | Where-Object { $_.Arguments -and $_.Arguments.IndexOf($watchdog, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
-        }
-        if (-not $owned) { throw '已有 NetGuardian 任务指向其他目录；请先通过原安装目录移除后台任务。' }
-    }
+    Assert-NetGuardianTaskOwnership -Tasks $tasks -InstallDirectory $Directory -ErrorMessage '已有 NetGuardian 任务指向其他目录；请先通过原安装目录移除后台任务。'
     $tasks
 }
 
@@ -60,7 +52,7 @@ function Invoke-NetGuardianUninstallPreparation([Parameter(Mandatory)][string]$I
         @($_.Actions).Count -eq 1 -and $_.Actions[0].Execute -and
         [IO.Path]::GetFullPath($_.Actions[0].Execute) -eq $desktop
     })
-    & (Join-Path $directory 'scripts\unregister-netguardian-task.ps1')
+    & (Join-Path $directory 'scripts\unregister-netguardian-task.ps1') -InstallDirectory $directory
     if (@(Get-NetGuardianInstallerProcesses $directory).Count) { throw '后台仍在运行，已中止卸载；请停止后台后重试。' }
     foreach ($task in $logonTasks) {
         Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false -ErrorAction Stop

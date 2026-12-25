@@ -8,14 +8,30 @@ $statusDirectory = Join-Path $temporaryDirectory 'NetGuardian'
 New-Item -ItemType Directory -Path $statusDirectory -Force | Out-Null
 $guardianPath = 'C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe'
 $startedAt = [DateTimeOffset]::UtcNow.AddHours(-1)
-$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0 }
+$global:NetGuardianTestState = [pscustomobject]@{ TaskState = 'Running'; ProcessPath = $guardianPath; ActualProcessId = 123; Starts = 0; Stops = 0; Launches = 0; Removing = $false; Removed = 0; MainActions = $null; WatchdogActions = $null }
 function Start-Process { [CmdletBinding()]param($FilePath, $ArgumentList, $WindowStyle, $Verb) $global:NetGuardianTestState.Launches++ }
 function Get-ScheduledTask {
     [CmdletBinding()]param($TaskName, $TaskPath)
     if ($TaskPath -ne '\') { throw '任务查询必须限定根任务文件夹，不能命中其他文件夹的同名任务。' }
     $state = $global:NetGuardianTestState.TaskState
     if ($global:NetGuardianTestState.Removing -and $TaskName -eq 'NetGuardian' -and (Test-Path -LiteralPath (Join-Path $env:ProgramData 'NetGuardian\stop.request'))) { $state = 'Ready' }
-    [pscustomobject]@{ State = $state; Actions = @([pscustomobject]@{ Execute = $global:NetGuardianTestState.ProcessPath }) }
+    if ($TaskName -eq 'NetGuardian-Watchdog') {
+        $watchdogActions = if ($null -ne $global:NetGuardianTestState.WatchdogActions) {
+            $global:NetGuardianTestState.WatchdogActions
+        } else {
+            @([pscustomobject]@{
+                Execute = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+                Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "NetGuardian" -GuardianPath "{1}"' -f 'C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1', $guardianPath)
+            })
+        }
+        return [pscustomobject]@{ TaskName = $TaskName; TaskPath = '\'; State = $state; Actions = $watchdogActions }
+    }
+    $mainActions = if ($null -ne $global:NetGuardianTestState.MainActions) {
+        $global:NetGuardianTestState.MainActions
+    } else {
+        @([pscustomobject]@{ Execute = $global:NetGuardianTestState.ProcessPath; Arguments = '' })
+    }
+    [pscustomobject]@{ TaskName = $TaskName; TaskPath = '\'; State = $state; Actions = $mainActions }
 }
 function Unregister-ScheduledTask {
     [CmdletBinding(SupportsShouldProcess)]param($TaskName, $TaskPath)
@@ -70,6 +86,12 @@ try {
     Invoke-Watchdog; Assert-Counts 1 1
     $global:NetGuardianTestState.ProcessPath = 'C:\Windows\System32\other.exe'; Invoke-Watchdog; Assert-Counts 0 0
     $global:NetGuardianTestState.ProcessPath = $guardianPath
+    $global:NetGuardianTestState.MainActions = @(
+        [pscustomobject]@{ Execute = $guardianPath; Arguments = '' },
+        [pscustomobject]@{ Execute = 'C:\Windows\System32\cmd.exe'; Arguments = '/c echo extra' }
+    )
+    Invoke-Watchdog; Assert-Counts 0 0
+    $global:NetGuardianTestState.MainActions = $null
     Set-Content -LiteralPath (Join-Path $statusDirectory 'guardian-status.json') -Value '{损坏'
     Invoke-Watchdog; Assert-Counts 1 1
     # 瞬态独占读锁冲突在有限重试内恢复后，不能误杀健康守护进程。
@@ -88,10 +110,10 @@ try {
         $unlockJob.Dispose()
         try { $lockHandle.Dispose() } catch { }
     }
-    # 核对注册脚本已限定根任务路径并使用系统绝对 powershell.exe 路径。
+    # 核对注册脚本已限定根任务路径、使用系统绝对 powershell.exe 路径并检查归属后再覆盖。
     $registerText = Get-Content -Raw -LiteralPath (Join-Path $root 'scripts\register-netguardian-task.ps1')
-    if ($registerText -notmatch "Register-ScheduledTask[^\r\n]*-TaskPath\s+'\\'" -or $registerText -notmatch "WindowsPowerShell\\v1\.0\\powershell\.exe") {
-        throw '注册脚本必须限定根任务路径并使用绝对 powershell.exe 路径。'
+    if ($registerText -notmatch "Register-ScheduledTask[^\r\n]*-TaskPath\s+'\\'" -or $registerText -notmatch "WindowsPowerShell\\v1\.0\\powershell\.exe" -or $registerText -notmatch "Assert-NetGuardianTaskOwnership") {
+        throw '注册脚本必须限定根任务路径、使用绝对 powershell.exe 路径并在覆盖前核验任务归属。'
     }
     $fixture = Join-Path $temporaryDirectory '启动入口'
     New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'), (Join-Path $fixture 'dist\NetGuardian') -Force | Out-Null
@@ -100,11 +122,54 @@ try {
     $env:NETGUARDIAN_DOTNET = 'C:\不存在的SDK\dotnet.exe'
     & (Join-Path $fixture 'scripts\start-netguardian.ps1')
     if ($global:NetGuardianTestState.Launches -ne 1) { throw '正式版启动不应依赖 SDK。' }
+
+    # 外来或指向其他目录的主任务/监督任务/多动作任务必须被安全卸载脚本整体拒绝。
+    $stopRequestFile = Join-Path $env:ProgramData 'NetGuardian\stop.request'
+    if (Test-Path -LiteralPath $stopRequestFile) { Remove-Item -LiteralPath $stopRequestFile -Force }
+    foreach ($foreignCase in @(
+        @{ Name = 'foreign-main'; Main = @([pscustomobject]@{ Execute = 'C:\其他安装\guardian\NetGuardian.Guardian.exe'; Arguments = '' }); Watchdog = $null },
+        @{ Name = 'multi-action-main'; Main = @([pscustomobject]@{ Execute = $guardianPath; Arguments = '' }, [pscustomobject]@{ Execute = 'C:\Windows\System32\cmd.exe'; Arguments = '' }); Watchdog = $null },
+        @{ Name = 'foreign-watchdog-args'; Main = $null; Watchdog = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1" -TaskName "NetGuardian" -GuardianPath "C:\其他\NetGuardian.Guardian.exe"' }) },
+        @{ Name = 'foreign-watchdog-exe'; Main = $null; Watchdog = @([pscustomobject]@{ Execute = 'C:\Tools\pwsh.exe'; Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TaskName "NetGuardian" -GuardianPath "{1}"' -f 'C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1', $guardianPath) }) }
+    )) {
+        $global:NetGuardianTestState.MainActions = $foreignCase.Main
+        $global:NetGuardianTestState.WatchdogActions = $foreignCase.Watchdog
+        $rejected = $false
+        try {
+            & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian'
+        } catch {
+            if ($_.Exception.Message -like '*外来*' -or $_.Exception.Message -like '*其他目录*') { $rejected = $true } else { throw }
+        }
+        if (-not $rejected) { throw "未拒绝外来任务场景：$($foreignCase.Name)" }
+        if ($global:NetGuardianTestState.Removed -ne 0 -or $global:NetGuardianTestState.Stops -ne 0 -or (Test-Path -LiteralPath $stopRequestFile)) {
+            throw "拒绝外来任务场景 $($foreignCase.Name) 时不得停止或移除任务。"
+        }
+    }
+    $global:NetGuardianTestState.MainActions = $null
+    $global:NetGuardianTestState.WatchdogActions = $null
+
+    # 验证统一归属校验对自定义任务名、非根任务路径、多动作及路径规范化的边界处理。
+    . (Join-Path $root 'scripts\guardian-task-ownership.ps1')
+    $customDir = 'C:\Program Files\NetGuardian\'
+    $customMain = [pscustomobject]@{ TaskName = 'CustomGuard'; TaskPath = '\'; Actions = @([pscustomobject]@{ Execute = 'c:\program files\netguardian\guardian\NetGuardian.Guardian.exe'; Arguments = '' }) }
+    $customWatch = [pscustomobject]@{
+        TaskName = 'CustomGuard-Watchdog'; TaskPath = '\'
+        Actions = @([pscustomobject]@{
+            Execute = 'powershell.exe'
+            Arguments = '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1" -TaskName "CustomGuard" -GuardianPath "C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe"'
+        })
+    }
+    Assert-NetGuardianTaskOwnership -Tasks @($customMain, $customWatch) -InstallDirectory $customDir -TaskName 'CustomGuard'
+    $wrongPathTask = [pscustomobject]@{ TaskName = 'CustomGuard'; TaskPath = '\Other\'; Actions = $customMain.Actions }
+    if (Test-NetGuardianTaskOwned -Task $wrongPathTask -InstallDirectory $customDir -TaskName 'CustomGuard') {
+        throw '非根路径任务不得通过归属校验。'
+    }
+
     $global:NetGuardianTestState.Removing = $true
-    & (Join-Path $root 'scripts\unregister-netguardian-task.ps1')
+    & (Join-Path $root 'scripts\unregister-netguardian-task.ps1') -InstallDirectory 'C:\Program Files\NetGuardian'
     Assert-Counts 0 1
     if ($global:NetGuardianTestState.Removed -ne 2) { throw '卸载必须同时移除主任务和监督任务。' }
-    Write-Output '脚本语法、五个监督场景、无 SDK 启动入口及安全卸载全部通过；任务和进程调用均为替身。'
+    Write-Output '脚本语法、监督场景、任务归属校验、无 SDK 启动入口及安全卸载全部通过；任务和进程调用均为替身。'
 }
 finally {
     $env:ProgramData = $originalProgramData

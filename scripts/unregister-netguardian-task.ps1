@@ -1,5 +1,18 @@
-﻿param([string]$TaskName = 'NetGuardian')
+﻿param(
+    [string]$TaskName = 'NetGuardian',
+    [string]$InstallDirectory,
+    [string]$OwnershipScriptPath
+)
 $ErrorActionPreference = 'Stop'
+$ownershipHelper = if ([string]::IsNullOrWhiteSpace($OwnershipScriptPath)) { Join-Path $PSScriptRoot 'guardian-task-ownership.ps1' } else { $OwnershipScriptPath }
+. $ownershipHelper
+$targetDirectory = Resolve-NetGuardianInstallDirectory -ScriptDirectory $PSScriptRoot -InstallDirectory $InstallDirectory
+$existingTasks = @()
+foreach ($name in @("$TaskName-Watchdog", $TaskName)) {
+    $task = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($null -ne $task) { $existingTasks += $task }
+}
+Assert-NetGuardianTaskOwnership -Tasks $existingTasks -InstallDirectory $targetDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝停止或移除。'
 foreach ($name in @("$TaskName-Watchdog", $TaskName)) {
     $task = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
     if ($null -ne $task) {

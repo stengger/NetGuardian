@@ -33,6 +33,11 @@ internal sealed class UpdateInstallLauncher(UpdateStorage storage)
         var script = Path.Combine(job, "update-netguardian.ps1");
         File.Copy(source, script);
         UpdateStorage.ProtectFile(script);
+        var ownershipSource = Path.Combine(directory, "scripts", "guardian-task-ownership.ps1");
+        UpdateStorage.AssertProtected(new FileInfo(ownershipSource));
+        var ownershipScript = Path.Combine(job, "guardian-task-ownership.ps1");
+        File.Copy(ownershipSource, ownershipScript);
+        UpdateStorage.ProtectFile(ownershipScript);
         using var parent = Process.GetCurrentProcess();
         var request = new
         {

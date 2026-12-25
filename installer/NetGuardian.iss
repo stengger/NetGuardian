@@ -42,6 +42,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
 Source: "{#PackageDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb"
+Source: "{#PackageDirectory}\scripts\guardian-task-ownership.ps1"; Flags: dontcopy
 Source: "{#PackageDirectory}\scripts\installer-maintenance.ps1"; Flags: dontcopy
 
 [Icons]
@@ -76,6 +77,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  ExtractTemporaryFile('guardian-task-ownership.ps1');
   ExtractTemporaryFile('installer-maintenance.ps1');
   Result := RunMaintenance('CheckInstall', ExpandConstant('{tmp}\installer-maintenance.ps1'), WizardDirValue);
 end;

@@ -20,14 +20,20 @@ if (-not (Test-Path -LiteralPath $SettingsPath)) { throw "未找到配置：$Set
 & $guardian --validate --settings $SettingsPath
 if ($LASTEXITCODE -ne 0) { throw '配置校验失败，未安装后台。' }
 if (-not $PSCmdlet.ShouldProcess($machineDirectory, '安装开机后台守护和心跳监督任务')) { return }
-$existing = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
-if ($existing -and $existing.State -eq 'Running') { throw '后台正在运行，请在维护窗口停止旧后台后再升级。' }
 $installDirectory = if (Test-Path -LiteralPath (Join-Path $root 'guardian\NetGuardian.Guardian.exe')) {
     # 从安装包内运行时，后台沿用用户选择的安装目录。
     $root
 } else { Join-Path $env:ProgramFiles 'NetGuardian' }
+. (Join-Path $PSScriptRoot 'guardian-task-ownership.ps1')
 . (Join-Path $PSScriptRoot 'installer-maintenance.ps1') -InstallDirectory $installDirectory
 Assert-NetGuardianMachineInstallPath -InstallDirectory $installDirectory
+$existingTasks = @()
+foreach ($name in @($TaskName, "$TaskName-Watchdog")) {
+    $task = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($null -ne $task) { $existingTasks += $task }
+}
+Assert-NetGuardianTaskOwnership -Tasks $existingTasks -InstallDirectory $installDirectory -TaskName $TaskName -ErrorMessage '已有外来或指向其他目录的 NetGuardian 同名任务，已拒绝覆盖。'
+if (@($existingTasks | Where-Object { $_.State -eq 'Running' }).Count) { throw '后台正在运行，请在维护窗口停止旧后台后再升级。' }
 New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
 if ([IO.Path]::GetFullPath($packageRoot) -ne [IO.Path]::GetFullPath($installDirectory)) {
     Copy-Item -LiteralPath (Join-Path $packageRoot 'guardian') -Destination $installDirectory -Recurse -Force
@@ -35,7 +41,7 @@ if ([IO.Path]::GetFullPath($packageRoot) -ne [IO.Path]::GetFullPath($installDire
 }
 $installedScripts = Join-Path $installDirectory 'scripts'
 New-Item -ItemType Directory -Path $installedScripts -Force | Out-Null
-foreach ($scriptName in @('watch-netguardian.ps1','register-netguardian-task.ps1','unregister-netguardian-task.ps1','start-netguardian.ps1','installer-maintenance.ps1','update-netguardian.ps1')) {
+foreach ($scriptName in @('guardian-task-ownership.ps1','watch-netguardian.ps1','register-netguardian-task.ps1','unregister-netguardian-task.ps1','start-netguardian.ps1','installer-maintenance.ps1','update-netguardian.ps1')) {
     $sourceScript = Join-Path $PSScriptRoot $scriptName
     $targetScript = Join-Path $installedScripts $scriptName
     if ([IO.Path]::GetFullPath($sourceScript) -ne [IO.Path]::GetFullPath($targetScript)) { Copy-Item -LiteralPath $sourceScript -Destination $targetScript -Force }

@@ -21,8 +21,9 @@ function Read-NetGuardianStatusFile([string]$Path, [int]$MaxAttempts = 4, [int]$
 
 $task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
 if ($null -eq $task) { return }
-# 只监督目标可执行文件对应的任务，不根据磁盘旧 PID 终止任何进程。
-if (-not ($task.Actions | Where-Object { $_.Execute -and [IO.Path]::GetFullPath($_.Execute) -eq [IO.Path]::GetFullPath($GuardianPath) })) { return }
+# 只监督单动作且目标可执行文件精确匹配的任务，不根据磁盘旧 PID 终止任何进程。
+$actions = @($task.Actions)
+if ($actions.Count -ne 1 -or -not $actions[0].Execute -or [IO.Path]::GetFullPath($actions[0].Execute) -ine [IO.Path]::GetFullPath($GuardianPath)) { return }
 if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $TaskName -TaskPath '\'; return }
 $statusPath = Join-Path $env:ProgramData 'NetGuardian\guardian-status.json'
 try { $status = Read-NetGuardianStatusFile -Path $statusPath }

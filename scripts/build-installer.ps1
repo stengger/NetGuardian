@@ -31,7 +31,7 @@ try {
     & (Join-Path $PSScriptRoot 'publish.ps1') -OutputDirectory $package -Runtime win-x64 -SelfContained
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     foreach ($relative in @('NetGuardian.exe', 'coreclr.dll', 'PresentationFramework.dll', 'guardian\NetGuardian.Guardian.exe',
-        'guardian\coreclr.dll', 'scripts\installer-maintenance.ps1', 'scripts\update-netguardian.ps1')) {
+        'guardian\coreclr.dll', 'scripts\guardian-task-ownership.ps1', 'scripts\installer-maintenance.ps1', 'scripts\update-netguardian.ps1')) {
         if (-not (Test-Path -LiteralPath (Join-Path $package $relative) -PathType Leaf)) { throw "自包含发布缺少文件：$relative" }
     }
     $appVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $package 'NetGuardian.dll')).ProductVersion -split '\+')[0]
