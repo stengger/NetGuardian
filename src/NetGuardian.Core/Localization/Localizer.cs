@@ -1374,7 +1374,12 @@ public sealed class Localizer
             ["IpInfoLogSuccess"] = "IP 信息：公网查询成功（{0}，耗时 {1} ms）。",
             ["IpInfoLogFailed"] = "IP 信息：公网查询失败。",
             ["IpInfoLogCancelled"] = "IP 信息：公网查询已取消。",
-            ["ReportPreviewNotice"] = "当前展示最近一次监测结果（{0}）；点击「生成诊断报告」可执行含 HOSTS 与代理的完整诊断。"
+            ["ReportPreviewNotice"] = "当前展示最近一次监测结果（{0}）；点击「生成诊断报告」可执行含 HOSTS 与代理的完整诊断。",
+            ["WifiCachedAt"] = "系统缓存：{0}",
+            ["WifiCachedSummary"] = "已显示系统缓存的 {0} 个附近网络（未触发射频扫描，点击「扫描」实时刷新）",
+            ["WifiCachedEmpty"] = "系统暂无缓存的附近 Wi-Fi，点击「扫描」可实时刷新。",
+            ["MultiTargetAutoRunLabel"] = "进入页面自动检测（快速模式）",
+            ["MultiTargetAutoRunTip"] = "开启后，进入「多目标」页时按轻量快速模式自动检测（60 秒缓存，离开页面自动取消）。"
         },
         ["en-US"] = new()
         {
@@ -2746,7 +2751,12 @@ public sealed class Localizer
             ["IpInfoLogSuccess"] = "IP info: public lookup succeeded ({0}, {1} ms).",
             ["IpInfoLogFailed"] = "IP info: public lookup failed.",
             ["IpInfoLogCancelled"] = "IP info: public lookup canceled.",
-            ["ReportPreviewNotice"] = "Showing latest monitoring summary ({0}). Click Generate diagnostic report to run a full check including HOSTS and proxy."
+            ["ReportPreviewNotice"] = "Showing latest monitoring summary ({0}). Click Generate diagnostic report to run a full check including HOSTS and proxy.",
+            ["WifiCachedAt"] = "Cached: {0}",
+            ["WifiCachedSummary"] = "Showing {0} cached nearby networks (no RF scan; click Scan to refresh live)",
+            ["WifiCachedEmpty"] = "No cached nearby Wi-Fi networks yet. Click Scan to refresh live.",
+            ["MultiTargetAutoRunLabel"] = "Auto-run on open (quick)",
+            ["MultiTargetAutoRunTip"] = "Automatically runs a lightweight quick check when opening Multi-Target (60s cache, canceled on tab leave)."
         }
     };
 

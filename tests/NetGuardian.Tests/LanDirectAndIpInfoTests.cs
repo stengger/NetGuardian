@@ -151,6 +151,45 @@ public sealed class LanDirectAndIpInfoTests : IDisposable
         Assert.Equal("198.51.100.3", svc.PeekCached()?.Ip);
     }
 
+    [Fact]
+    public async Task WiFi缓存列表归一化与只读回退及多目标自动检测默认配置正确()
+    {
+        var raw = new[]
+        {
+            new NetGuardian.Core.Models.WifiNetwork("", 99, "Open", "None", false, true),
+            new NetGuardian.Core.Models.WifiNetwork("Lab-5G", 55, "WPA2-PSK", "AES/CCMP", true, false),
+            new NetGuardian.Core.Models.WifiNetwork("Lab-5G", 40, "WPA2-PSK", "AES/CCMP", true, true),
+            new NetGuardian.Core.Models.WifiNetwork("Lab-5G", 82, "WPA2-PSK", "AES/CCMP", true, true),
+            new NetGuardian.Core.Models.WifiNetwork("Alpha", 82, "WPA2-PSK", "AES/CCMP", true, true),
+            new NetGuardian.Core.Models.WifiNetwork("Guest", 30, "Open", "None", false, true)
+        };
+        var normalized = NetGuardian.Core.Wifi.NativeWifiScanner.NormalizeNetworks(raw);
+        Assert.Equal(3, normalized.Count);
+        Assert.Equal("Alpha", normalized[0].Ssid);
+        Assert.Equal("Lab-5G", normalized[1].Ssid);
+        Assert.Equal(82, normalized[1].SignalPercent);
+        Assert.True(normalized[1].IsConnectable);
+        Assert.Equal("Guest", normalized[2].Ssid);
+
+        // netsh 只读缓存回退在命令失败时安全返回空列表，不抛未处理异常
+        var failingClient = new NetGuardian.Core.Wifi.NetshWifiClient(new FailingCommandRunner());
+        var cached = await failingClient.GetCachedNetworksAsync();
+        Assert.Empty(cached);
+
+        // AppSettings 多目标自动检测默认开启且支持快照往返
+        var settings = new NetGuardian.Core.Settings.AppSettings();
+        Assert.True(settings.AutoRunMultiTargetOnOpen);
+        settings.AutoRunMultiTargetOnOpen = false;
+        var snap = settings.CreateSnapshot();
+        Assert.False(snap.AutoRunMultiTargetOnOpen);
+    }
+
+    private sealed class FailingCommandRunner : NetGuardian.Core.SystemCommands.ISystemCommandRunner
+    {
+        public Task<NetGuardian.Core.SystemCommands.SystemCommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
+            => Task.FromResult(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "WLAN service stopped"));
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

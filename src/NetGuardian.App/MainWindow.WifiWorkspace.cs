@@ -31,7 +31,10 @@ public partial class MainWindow
     private void RefreshWifiWorkspaceSummary()
     {
         var enabled = _profiles.Count(profile => profile.ParticipatesInRecovery);
-        var nearby = _wifiScan.Phase == WifiScanPhase.Complete && _wifiScan.Networks is { } networks
+        var currentNearby = !_wifiScan.IsBusy && _showingCachedWifiNetworks
+            ? _cachedWifiNetworks
+            : _wifiScan.Phase == WifiScanPhase.Complete ? _wifiScan.Networks : null;
+        var nearby = currentNearby is { } networks
             ? RecoveryPlanner.OrderSwitchCandidates(_profiles, _reportSelection.KnownSsid,
                 networks.Where(network => network.IsConnectable).Select(network => network.Ssid).ToHashSet(StringComparer.Ordinal)).Count.ToString()
             : "—";
@@ -41,9 +44,12 @@ public partial class MainWindow
         ShowAllWifiProfilesMenuItem.Header = _localizer.T("ShowAllWifiProfiles");
         ProfileEmptyText.Text = _localizer.T(_nearbySavedWifi.ShowsAll ? "NoConfiguredWifiRows" : "NoPriorityWifiRows");
         WifiMoreButton.Content = _localizer.T("WifiMore");
+        var scanCaption = !_wifiScan.IsBusy && _showingCachedWifiNetworks
+            ? string.Format(_localizer.T("WifiCachedAt"), _lastWifiSnapshotAt?.ToString("HH:mm:ss") ?? "—")
+            : string.Format(_localizer.T("WifiLastScan"), _lastSuccessfulWifiScan?.ToString("HH:mm:ss") ?? "—");
         WifiWorkspacePresentation.ApplyScanStatus(this,
-            string.Format(_localizer.T("WifiLastScan"), _lastSuccessfulWifiScan?.ToString("HH:mm:ss") ?? "—"),
-            WifiScanStatusText.Text, _wifiScan.Phase == WifiScanPhase.Failed);
+            scanCaption,
+            WifiScanStatusText.Text, !_showingCachedWifiNetworks && _wifiScan.Phase == WifiScanPhase.Failed);
         WifiWorkspacePresentation.ApplyActions(this, _isNetworkActionRunning);
         ScanButton.ToolTip = _localizer.T(ScanButton.IsEnabled ? "ScanTip" : "Scanning");
         System.Windows.Automation.AutomationProperties.SetHelpText(ScanButton, ScanButton.ToolTip.ToString());

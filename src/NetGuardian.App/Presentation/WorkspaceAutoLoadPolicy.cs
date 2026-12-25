@@ -5,8 +5,10 @@ namespace NetGuardian.App.Presentation;
 internal enum WorkspacePageKind
 {
     Other,
+    Wifi,
     Quality,
     IpInfo,
+    MultiTarget,
     UnattendedHealth,
     AdapterConfig,
     DnsConfig,
@@ -15,11 +17,13 @@ internal enum WorkspacePageKind
     DiagnosticReport
 }
 
-/// <summary>统一判定各只读子页在切页或换网时是否应自动加载，确保防抖、缓存有效、不无限重试且不误触主动测试。</summary>
+/// <summary>统一判定各子页在切页或换网时是否应自动加载，确保防抖、缓存有效、不无限重试且不误触高开销操作。</summary>
 internal static class WorkspaceAutoLoadPolicy
 {
     public static readonly TimeSpan LocalSnapshotCache = TimeSpan.FromSeconds(4);
     public static readonly TimeSpan ConfigSnapshotCache = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan WifiCacheRefreshInterval = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan MultiTargetAutoCache = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan UnattendedHealthCache = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan AutoFailureCooldown = TimeSpan.FromSeconds(30);
 
@@ -28,6 +32,26 @@ internal static class WorkspaceAutoLoadPolicy
 
     public static bool ShouldRefreshConfigSnapshot(DateTimeOffset? capturedAt, long capturedGen, long currentGen, DateTimeOffset now) =>
         capturedAt is null || capturedGen != currentGen || now - capturedAt.Value >= ConfigSnapshotCache;
+
+    public static bool ShouldLoadCachedWifi(DateTimeOffset? loadedAt, long loadedGen, long currentGen, DateTimeOffset now) =>
+        loadedAt is null || loadedGen != currentGen || now - loadedAt.Value >= WifiCacheRefreshInterval;
+
+    public static bool ShouldAutoRunMultiTarget(
+        bool autoEnabled,
+        DateTimeOffset? completedAt,
+        long completedGen,
+        DateTimeOffset? failedAt,
+        long failedGen,
+        long currentGen,
+        DateTimeOffset now)
+    {
+        if (!autoEnabled) return false;
+        if (completedAt is { } completed && completedGen == currentGen && now - completed < MultiTargetAutoCache)
+            return false;
+        if (failedAt is { } failed && failedGen == currentGen && now - failed < AutoFailureCooldown)
+            return false;
+        return true;
+    }
 
     public static bool ShouldAutoRunUnattendedHealth(DateTimeOffset? completedAt, DateTimeOffset? failedAt, DateTimeOffset now)
     {

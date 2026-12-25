@@ -73,15 +73,18 @@
                         <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
                         <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
-                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <ComboBox x:Name="SamplePresetComboBox" MinWidth="124" SelectedIndex="0" Margin="{DynamicResource SpacingInlineGap}">
-                            <ComboBoxItem x:Name="PresetQuickItem" Tag="quick" />
-                            <ComboBoxItem x:Name="PresetStandardItem" Tag="standard" />
-                        </ComboBox>
-                        <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
-                    </WrapPanel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <WrapPanel HorizontalAlignment="Right">
+                            <ComboBox x:Name="SamplePresetComboBox" MinWidth="124" SelectedIndex="0" Margin="{DynamicResource SpacingInlineGap}">
+                                <ComboBoxItem x:Name="PresetQuickItem" Tag="quick" />
+                                <ComboBoxItem x:Name="PresetStandardItem" Tag="standard" />
+                            </ComboBox>
+                            <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                            <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
+                            <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
+                        </WrapPanel>
+                        <CheckBox x:Name="AutoRunCheckBox" Margin="0,6,0,0" HorizontalAlignment="Right" Click="AutoRun_Click" />
+                    </StackPanel>
                 </Grid>
 
                 <Grid Margin="{DynamicResource SpacingBlockStart}">

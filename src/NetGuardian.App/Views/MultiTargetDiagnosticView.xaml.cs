@@ -32,6 +32,9 @@ public partial class MultiTargetDiagnosticView : UserControl
     public event EventHandler? CopyRequested;
     public event EventHandler<string>? AddCustomTargetRequested;
     public event EventHandler<string>? RemoveCustomTargetRequested;
+    public event EventHandler<bool>? AutoRunChanged;
+
+    public static BurstPingOptions QuickOptions => new(Count: 10, IntervalMs: 200, TimeoutMs: 1000);
 
     private readonly ObservableCollection<MultiTargetDisplayRow> _rows = new();
     private readonly ObservableCollection<string> _customTargets = new();
@@ -39,6 +42,7 @@ public partial class MultiTargetDiagnosticView : UserControl
     private MultiTargetDiagnosticReport? _report;
     private bool _isBusy;
     private bool _isCancelling;
+    private bool _syncingAutoRun;
 
     public string RedactedSummary { get; private set; } = "";
 
@@ -59,6 +63,8 @@ public partial class MultiTargetDiagnosticView : UserControl
         CopyButton.Content = localizer.T("CopyRedactedSummary");
         CancelButton.Content = localizer.T(_isCancelling ? "DiagnosticCancelling" : "Cancel");
         RunButton.Content = localizer.T("MultiTargetRun");
+        AutoRunCheckBox.Content = localizer.T("MultiTargetAutoRunLabel");
+        AutoRunCheckBox.ToolTip = localizer.T("MultiTargetAutoRunTip");
         AddTargetButton.Content = localizer.T("MultiTargetAddTarget");
         CustomTargetTextBox.PlaceholderText = localizer.T("MultiTargetInputPlaceholder");
         AutomationProperties.SetName(CustomTargetTextBox, localizer.T("MultiTargetInputPlaceholder"));
@@ -79,6 +85,13 @@ public partial class MultiTargetDiagnosticView : UserControl
         _customTargets.Clear();
         foreach (var item in targets) _customTargets.Add(item);
         CustomTargetsList.Visibility = _customTargets.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void SetAutoRun(bool enabled)
+    {
+        _syncingAutoRun = true;
+        AutoRunCheckBox.IsChecked = enabled;
+        _syncingAutoRun = false;
     }
 
     public void ShowValidationMessage(string? message)
@@ -255,6 +268,11 @@ public partial class MultiTargetDiagnosticView : UserControl
     private void Run_Click(object sender, RoutedEventArgs e) => RunRequested?.Invoke(this, SelectedOptions());
     private void Cancel_Click(object sender, RoutedEventArgs e) => CancelRequested?.Invoke(this, EventArgs.Empty);
     private void Copy_Click(object sender, RoutedEventArgs e) => CopyRequested?.Invoke(this, EventArgs.Empty);
+    private void AutoRun_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingAutoRun) return;
+        AutoRunChanged?.Invoke(this, AutoRunCheckBox.IsChecked == true);
+    }
 
     private void AddTarget_Click(object sender, RoutedEventArgs e)
     {

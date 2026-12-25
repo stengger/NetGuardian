@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using NetGuardian.App.Presentation;
+using NetGuardian.App.Views;
 using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Optimization;
 
@@ -12,11 +14,18 @@ public partial class MainWindow
 {
     private readonly MultiTargetDiagnosticService _multiTargetService = new();
     private readonly DiagnosticSession<MultiTargetDiagnosticReport> _multiTargetSession = new();
+    private bool _autoMultiTargetInFlight;
+    private DateTimeOffset? _multiTargetCompletedAt;
+    private long _multiTargetCompletedGeneration = -1;
+    private DateTimeOffset? _multiTargetFailedAt;
+    private long _multiTargetFailedGeneration = -1;
 
     private void InitializeMultiTargetDiagnostic()
     {
         MultiTargetView.SetCustomTargets(_settings.CustomDiagnosticTargets);
-        MultiTargetView.RunRequested += async (_, options) => await RunMultiTargetDiagnosticAsync(options);
+        MultiTargetView.SetAutoRun(_settings.AutoRunMultiTargetOnOpen);
+        MultiTargetView.RunRequested += async (_, options) => await RunMultiTargetDiagnosticAsync(options, isAuto: false);
+        MultiTargetView.AutoRunChanged += (_, enabled) => OnMultiTargetAutoRunChanged(enabled);
         MultiTargetView.CancelRequested += (_, _) =>
         {
             _multiTargetSession.Cancel();
@@ -27,15 +36,58 @@ public partial class MainWindow
         MultiTargetView.RemoveCustomTargetRequested += (_, target) => RemoveCustomDiagnosticTarget(target);
     }
 
-    private async Task RunMultiTargetDiagnosticAsync(BurstPingOptions options)
+    private void OnMultiTargetAutoRunChanged(bool enabled)
+    {
+        if (_resourcesCleaned) return;
+        var previous = _settings.AutoRunMultiTargetOnOpen;
+        _settings.AutoRunMultiTargetOnOpen = enabled;
+        if (!TrySaveSettingsWithFeedback())
+        {
+            _settings.AutoRunMultiTargetOnOpen = previous;
+            MultiTargetView.SetAutoRun(previous);
+            return;
+        }
+        if (enabled && ResolveActiveWorkspacePage() == WorkspacePageKind.MultiTarget && !_multiTargetSession.IsBusy)
+        {
+            var gen = Volatile.Read(ref _networkGeneration);
+            if (WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(
+                true, _multiTargetCompletedAt, _multiTargetCompletedGeneration,
+                _multiTargetFailedAt, _multiTargetFailedGeneration, gen, DateTimeOffset.Now))
+            {
+                _ = RunMultiTargetDiagnosticAsync(MultiTargetDiagnosticView.QuickOptions, isAuto: true);
+            }
+        }
+    }
+
+    private async Task RunMultiTargetDiagnosticAsync(BurstPingOptions options, bool isAuto = false)
     {
         if (_resourcesCleaned || _multiTargetSession.IsBusy) return;
         MultiTargetView.ShowValidationMessage(null);
         var settingsSnapshot = _settings.CreateSnapshot();
-        await _multiTargetSession.RunAsync(
-            token => _multiTargetService.RunAsync(settingsSnapshot, options, progress: null, token),
-            RefreshMultiTargetUi);
+        var gen = Volatile.Read(ref _networkGeneration);
+        _autoMultiTargetInFlight = isAuto;
+        try
+        {
+            await _multiTargetSession.RunAsync(
+                token => _multiTargetService.RunAsync(settingsSnapshot, options, progress: null, token),
+                RefreshMultiTargetUi);
+        }
+        finally
+        {
+            _autoMultiTargetInFlight = false;
+        }
         if (_resourcesCleaned) return;
+        if (_multiTargetSession.Phase == DiagnosticPhase.Complete)
+        {
+            _multiTargetCompletedAt = DateTimeOffset.Now;
+            _multiTargetCompletedGeneration = gen;
+            _multiTargetFailedAt = null;
+        }
+        else if (_multiTargetSession.Phase == DiagnosticPhase.Failed)
+        {
+            _multiTargetFailedAt = DateTimeOffset.Now;
+            _multiTargetFailedGeneration = gen;
+        }
         DiagnosticLog(
             _multiTargetSession.Result is { } r
                 ? $"{_localizer.T("MultiTargetTab")}: {r.Conclusion} ({r.Outcomes.Count})"
@@ -82,6 +134,7 @@ public partial class MainWindow
         _settings.CustomDiagnosticTargets.Add(spec.RawTarget);
         if (TrySaveSettingsWithFeedback())
         {
+            _multiTargetCompletedAt = null;
             MultiTargetView.ShowValidationMessage(null);
             MultiTargetView.ClearCustomInput();
             MultiTargetView.SetCustomTargets(_settings.CustomDiagnosticTargets);
@@ -99,6 +152,7 @@ public partial class MainWindow
         {
             if (TrySaveSettingsWithFeedback())
             {
+                _multiTargetCompletedAt = null;
                 MultiTargetView.SetCustomTargets(_settings.CustomDiagnosticTargets);
                 MultiTargetView.ShowValidationMessage(null);
             }

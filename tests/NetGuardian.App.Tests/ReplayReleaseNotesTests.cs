@@ -50,6 +50,12 @@ public sealed class ReplayReleaseNotesTests
     public void IP信息分层局域网直连诊断与自动加载版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 11, 2), new(1, 12, 0), ["IP 信息页分层重构", "同局域网直连地址自动刷新与阶段诊断", "只读子页统一安全自动加载"], "2026-12-24-release-1.12.0.md");
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void WiFi缓存与多目标自动加载版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 12, 0), new(1, 12, 1), ["Wi-Fi 页自动展示系统缓存附近网络", "多目标诊断页轻量自动检测与就地开关"], "2026-12-25-release-1.12.1.md");
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

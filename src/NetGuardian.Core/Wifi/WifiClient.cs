@@ -39,6 +39,24 @@ public sealed class WifiClient : IWifiClient
         return await _netsh.ScanAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<WifiNetwork>> GetCachedNetworksAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var networks = await _nativeScanner.GetCachedNetworksAsync(cancellationToken);
+            if (networks.Count > 0 || _nativeScanner.LastNativeError is null)
+            {
+                return networks;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            // 原生 WLAN 句柄读取失败时回退到只读缓存查询。
+        }
+
+        return await _netsh.GetCachedNetworksAsync(cancellationToken);
+    }
+
     public Task<WifiRecoveryScan> ScanForRecoveryAsync(CancellationToken cancellationToken = default) =>
         _nativeScanner.ScanForRecoveryAsync(cancellationToken);
 

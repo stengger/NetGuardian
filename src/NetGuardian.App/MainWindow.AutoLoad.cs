@@ -25,12 +25,16 @@ public partial class MainWindow
 
     private WorkspacePageKind ResolveActiveWorkspacePage()
     {
+        if (WifiPanel.IsVisible)
+            return WorkspacePageKind.Wifi;
+
         if (ToolsPanel.IsVisible)
         {
             return ToolsTabControl.SelectedItem switch
             {
                 var tab when ReferenceEquals(tab, QualityToolsTab) => WorkspacePageKind.Quality,
                 var tab when ReferenceEquals(tab, IpInfoToolsTab) => WorkspacePageKind.IpInfo,
+                var tab when ReferenceEquals(tab, MultiTargetToolsTab) => WorkspacePageKind.MultiTarget,
                 var tab when ReferenceEquals(tab, UnattendedHealthToolsTab) => WorkspacePageKind.UnattendedHealth,
                 _ => WorkspacePageKind.Other
             };
@@ -62,10 +66,19 @@ public partial class MainWindow
         _activeWorkspacePage = next;
 
         // 离开当前子页时仅取消自动触发的后台查询，不影响用户手动启动的诊断任务。
+        if (previous == WorkspacePageKind.Wifi && next != WorkspacePageKind.Wifi)
+        {
+            CancelWifiCacheLoad();
+        }
         if (previous == WorkspacePageKind.IpInfo && next != WorkspacePageKind.IpInfo
             && _autoPublicIpInFlight && _ipSession.IsBusy)
         {
             _ipSession.Cancel();
+        }
+        if (previous == WorkspacePageKind.MultiTarget && next != WorkspacePageKind.MultiTarget
+            && _autoMultiTargetInFlight && _multiTargetSession.IsBusy)
+        {
+            _multiTargetSession.Cancel();
         }
         if (previous == WorkspacePageKind.UnattendedHealth && next != WorkspacePageKind.UnattendedHealth
             && _autoUnattendedHealthInFlight && _unattendedHealthSession.IsBusy)
@@ -91,8 +104,9 @@ public partial class MainWindow
                 break;
         }
 
-        if (next is WorkspacePageKind.IpInfo or WorkspacePageKind.UnattendedHealth
-            or WorkspacePageKind.AdapterConfig or WorkspacePageKind.DnsConfig or WorkspacePageKind.HostsConfig)
+        if (next is WorkspacePageKind.Wifi or WorkspacePageKind.IpInfo or WorkspacePageKind.MultiTarget
+            or WorkspacePageKind.UnattendedHealth or WorkspacePageKind.AdapterConfig
+            or WorkspacePageKind.DnsConfig or WorkspacePageKind.HostsConfig)
         {
             _tabActivateDebounce.Stop();
             _tabActivateDebounce.Start();
@@ -111,6 +125,14 @@ public partial class MainWindow
 
         switch (page)
         {
+            case WorkspacePageKind.Wifi:
+                if (!_wifiScan.IsBusy && !_wifiCacheLoading
+                    && WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(_lastWifiSnapshotAt, _lastWifiSnapshotGeneration, gen, now))
+                {
+                    _ = LoadCachedWifiNetworksAsync();
+                }
+                break;
+
             case WorkspacePageKind.IpInfo:
                 if (WorkspaceAutoLoadPolicy.ShouldRefreshLocalSnapshot(_localNetworkSnapshotAt, _localNetworkSnapshotGeneration, gen, now))
                 {
@@ -122,6 +144,15 @@ public partial class MainWindow
                     _settings.AutoQueryPublicIpOnOpen, hasValidPublicCache, _publicIpLastFailedAt, _publicIpFailedGeneration, gen, now))
                 {
                     _ = RefreshPublicIpInfoAsync(forceRefresh: false, isAuto: true);
+                }
+                break;
+
+            case WorkspacePageKind.MultiTarget:
+                if (!_multiTargetSession.IsBusy && WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(
+                    _settings.AutoRunMultiTargetOnOpen, _multiTargetCompletedAt, _multiTargetCompletedGeneration,
+                    _multiTargetFailedAt, _multiTargetFailedGeneration, gen, now))
+                {
+                    _ = RunMultiTargetDiagnosticAsync(Views.MultiTargetDiagnosticView.QuickOptions, isAuto: true);
                 }
                 break;
 
@@ -166,9 +197,12 @@ public partial class MainWindow
         _latestIpv6Status = null;
         _localNetworkSnapshotAt = null;
         _configurationCapturedAt = null;
+        _lastWifiSnapshotAt = null;
+        _multiTargetCompletedAt = null;
 
         var active = ResolveActiveWorkspacePage();
-        if (active is WorkspacePageKind.IpInfo or WorkspacePageKind.AdapterConfig or WorkspacePageKind.DnsConfig)
+        if (active is WorkspacePageKind.Wifi or WorkspacePageKind.IpInfo
+            or WorkspacePageKind.AdapterConfig or WorkspacePageKind.DnsConfig)
         {
             _tabActivateDebounce.Stop();
             _tabActivateDebounce.Start();

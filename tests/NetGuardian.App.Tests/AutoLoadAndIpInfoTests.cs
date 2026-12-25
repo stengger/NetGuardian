@@ -41,6 +41,20 @@ public sealed class AutoLoadAndIpInfoTests
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewQuality(QualityCheckPhase.Running, hasMonitorReport: true));
         Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: false, isBusy: false, hasMonitorReport: true));
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(hasFullReport: true, isBusy: false, hasMonitorReport: true));
+
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(null, -1, 0, t0));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(10)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(16)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 1, t0.AddSeconds(2)));
+
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: false, null, -1, null, -1, 0, t0));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, null, -1, null, -1, 0, t0));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, t0, 0, null, -1, 0, t0.AddSeconds(45)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, t0, 0, null, -1, 0, t0.AddSeconds(61)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, t0, 0, null, -1, 1, t0.AddSeconds(5)));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, null, -1, t0, 0, 0, t0.AddSeconds(15)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, null, -1, t0, 0, 0, t0.AddSeconds(31)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, null, -1, t0, 0, 1, t0.AddSeconds(5)));
     }
 
     private sealed record Row(string Name, string Value);
@@ -119,6 +133,87 @@ public sealed class AutoLoadAndIpInfoTests
             Assert.False(publicGrid.IsVisible);
             Assert.True(status.IsVisible);
             if (language == "zh-CN") DesktopFixture.Save(window, $"ipinfo-public-failed-{theme}.png");
+        }, theme);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN", 1180, 760)]
+    [InlineData(ApplicationTheme.Dark, "zh-CN", 1180, 760)]
+    [InlineData(ApplicationTheme.Dark, "en-US", 960, 560)]
+    public void WiFi缓存提示与多目标自动检测开关在明暗主题及窄窗下完整可见(
+        ApplicationTheme theme, string language, double width, double height)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, labels);
+
+            // 1. 验证 Wi-Fi 页系统缓存提示与缓存网络列表渲染
+            PanelNavigationPresenter.Show(window, "WifiPanel", labels);
+            var nearbyGrid = (DataGrid)window.FindName("NearbyGrid");
+            nearbyGrid.ItemsSource = new[]
+            {
+                new { Ssid = "Office-5G", SignalPercent = 88, Authentication = "WPA2-PSK", PriorityBadge = "—" },
+                new { Ssid = "Lab-Guest", SignalPercent = 64, Authentication = "WPA2-PSK", PriorityBadge = "#1" }
+            };
+            ((TextBlock)window.FindName("NearbyEmptyText")).Visibility = Visibility.Collapsed;
+            var cachedAt = string.Format(labels.T("WifiCachedAt"), "11:12:05");
+            var cachedSummary = string.Format(labels.T("WifiCachedSummary"), 2);
+            WifiWorkspacePresentation.ApplyScanStatus(window, cachedAt, cachedSummary, failed: false);
+
+            window.MinWidth = width;
+            window.MinHeight = height;
+            DesktopFixture.Layout(window, width, height);
+            UiTransitionWait.Settle(window);
+
+            var caption = (TextBlock)window.FindName("WifiLastScanText");
+            Assert.True(caption.IsVisible);
+            Assert.Equal(cachedAt, caption.Text);
+            Assert.Contains(cachedSummary, caption.ToolTip?.ToString() ?? "");
+            DesktopFixture.Save(window, $"wifi-cached-{theme}-{language}.png");
+
+            // 2. 验证多目标页顶部自动检测开关与结果表在明暗与 960 窄窗下无重叠、完整可见
+            var tabs = (TabControl)window.FindName("ToolsTabControl");
+            tabs.SelectedItem = window.FindName("MultiTargetToolsTab");
+            PanelNavigationPresenter.Show(window, "ToolsPanel", labels);
+            var view = (Views.MultiTargetDiagnosticView)window.FindName("MultiTargetView");
+            view.ApplyLocalization(labels);
+            view.SetAutoRun(true);
+            var nowUtc = DateTimeOffset.UtcNow;
+            var sampleReport = new Core.Diagnostics.MultiTargetDiagnosticReport(
+                nowUtc.AddSeconds(-2),
+                nowUtc,
+                "WLAN",
+                "192.168.31.1",
+                [
+                    new Core.Diagnostics.TargetDiagnosticOutcome(
+                        new Core.Diagnostics.DiagnosticTargetSpec("192.168.31.1", "192.168.31.1", "192.168.31.1", Core.Diagnostics.DiagnosticTargetKind.Gateway),
+                        "192.168.31.1", null,
+                        new Core.Optimization.BurstPingResult("192.168.31.1", nowUtc, 10, 10, 0, 1.2, 2.4, 3.5, 3.8, 0.7, 0, 0, false, null, Core.Optimization.BurstPingRating.Excellent, []),
+                        null, null, null),
+                    new Core.Diagnostics.TargetDiagnosticOutcome(
+                        new Core.Diagnostics.DiagnosticTargetSpec("223.5.5.5", "223.5.5.5", "223.5.5.5", Core.Diagnostics.DiagnosticTargetKind.DnsServer),
+                        "223.5.5.5", null,
+                        new Core.Optimization.BurstPingResult("223.5.5.5", nowUtc, 10, 10, 0, 11.5, 13.8, 16.4, 17.2, 1.4, 0, 0, false, null, Core.Optimization.BurstPingRating.Excellent, []),
+                        null, null, null)
+                ],
+                Core.Diagnostics.FaultLayerConclusion.Healthy,
+                ["MultiTargetHintHealthy"]);
+            view.SetReport(sampleReport, labels);
+
+            DesktopFixture.Layout(window, width, height);
+            UiTransitionWait.Settle(window);
+
+            var autoBox = (CheckBox)view.FindName("AutoRunCheckBox");
+            var runBtn = (Button)view.FindName("RunButton");
+            Assert.True(autoBox.IsVisible);
+            Assert.True(autoBox.IsChecked == true);
+            var autoBounds = autoBox.TransformToAncestor(window).TransformBounds(new Rect(autoBox.RenderSize));
+            var runBounds = runBtn.TransformToAncestor(window).TransformBounds(new Rect(runBtn.RenderSize));
+            Assert.False(autoBounds.IntersectsWith(runBounds), $"自动检测开关与运行按钮重叠：{autoBounds} vs {runBounds}");
+            Assert.InRange(autoBounds.Right, 1, window.ActualWidth);
+            DesktopFixture.Save(window, $"multitarget-autoload-{theme}-{language}.png");
         }, theme);
     }
 }

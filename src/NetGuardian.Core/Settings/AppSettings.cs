@@ -22,6 +22,7 @@ public sealed class AppSettings
     public bool AutoDownloadUpdates { get; set; } = true;
     public bool ShowReleaseNotesAfterUpdate { get; set; } = true;
     public bool AutoQueryPublicIpOnOpen { get; set; } = true;
+    public bool AutoRunMultiTargetOnOpen { get; set; } = true;
     public string? LastSeenReleaseNotesVersion { get; set; }
     public DateTimeOffset? LastAutoUpdateCheckUtc { get; set; }
     public int AutoUpdateNetworkFailures { get; set; }

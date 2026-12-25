@@ -43,6 +43,13 @@ public sealed partial class NetshWifiClient : IWifiClient
         return ParseScanOutput(result.Output);
     }
 
+    // netsh show networks 仅读取 Windows WLAN 服务缓存，不发起主动射频扫描。
+    public async Task<IReadOnlyList<WifiNetwork>> GetCachedNetworksAsync(CancellationToken cancellationToken = default)
+    {
+        try { return await ScanAsync(cancellationToken); }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException) { return []; }
+    }
+
     public async Task<string?> GetCurrentSsidAsync(CancellationToken cancellationToken = default)
     {
         var result = await RunNetshAsync(["wlan", "show", "interfaces"], cancellationToken);

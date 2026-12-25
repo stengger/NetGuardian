@@ -7,6 +7,9 @@ public interface IWifiClient
     string? LastAdapterEnableFailure => null;
     string? LastConnectionFailure => null;
     Task<IReadOnlyList<WifiNetwork>> ScanAsync(CancellationToken cancellationToken = default);
+    /// <summary>只读读取系统当前缓存的附近 Wi-Fi 列表，不触发主动射频扫描。</summary>
+    Task<IReadOnlyList<WifiNetwork>> GetCachedNetworksAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WifiNetwork>>([]);
     async Task<WifiRecoveryScan> ScanForRecoveryAsync(CancellationToken cancellationToken = default) =>
         new(WifiScanStatus.Completed, await ScanAsync(cancellationToken));
     Task<string?> GetCurrentSsidAsync(CancellationToken cancellationToken = default);

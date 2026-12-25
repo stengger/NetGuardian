@@ -20,6 +20,40 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
     public async Task<IReadOnlyList<WifiNetwork>> ScanAsync(CancellationToken cancellationToken = default)
         => (await ScanCoreAsync(requireFresh: false, cancellationToken)).Networks;
 
+    /// <summary>只读读取 Windows WLAN 缓存的附近网络，不调用 WlanScan，避免远控或通话时触发切信道抖动。</summary>
+    public Task<IReadOnlyList<WifiNetwork>> GetCachedNetworksAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => ReadCachedNetworks(cancellationToken), cancellationToken);
+
+    private IReadOnlyList<WifiNetwork> ReadCachedNetworks(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        LastNativeError = null;
+        var openResult = WlanOpenHandle(WlanClientVersion, IntPtr.Zero, out _, out var handle);
+        if (openResult != ErrorSuccess)
+        {
+            LastNativeError = openResult;
+            return [];
+        }
+
+        try
+        {
+            var interfaces = EnumerateInterfaces(handle, error => LastNativeError = error);
+            var networks = new List<WifiNetwork>();
+            foreach (var wlanInterface in interfaces)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var available = GetAvailableNetworks(handle, wlanInterface.InterfaceGuid, requireFresh: false, error => LastNativeError = error);
+                if (available is not null) networks.AddRange(available);
+            }
+
+            return NormalizeNetworks(networks);
+        }
+        finally
+        {
+            WlanCloseHandle(handle, IntPtr.Zero);
+        }
+    }
+
     public Task<WifiRecoveryScan> ScanForRecoveryAsync(CancellationToken cancellationToken = default) =>
         ScanCoreAsync(requireFresh: true, cancellationToken);
 
@@ -52,19 +86,22 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
             }
 
             if (!readSucceeded) return new(timedOut ? WifiScanStatus.TimedOut : WifiScanStatus.Failed, []);
-            return new(WifiScanStatus.Completed, networks
-                .Where(network => !string.IsNullOrWhiteSpace(network.Ssid))
-                .GroupBy(network => network.Ssid)
-                .Select(group => group.OrderByDescending(network => network.IsConnectable).ThenByDescending(network => network.SignalPercent).First())
-                .OrderByDescending(network => network.SignalPercent)
-                .ThenBy(network => network.Ssid)
-                .ToList());
+            return new(WifiScanStatus.Completed, NormalizeNetworks(networks));
         }
         finally
         {
             WlanCloseHandle(handle, IntPtr.Zero);
         }
     }
+
+    internal static IReadOnlyList<WifiNetwork> NormalizeNetworks(IEnumerable<WifiNetwork> networks) =>
+        networks
+            .Where(network => !string.IsNullOrWhiteSpace(network.Ssid))
+            .GroupBy(network => network.Ssid)
+            .Select(group => group.OrderByDescending(network => network.IsConnectable).ThenByDescending(network => network.SignalPercent).First())
+            .OrderByDescending(network => network.SignalPercent)
+            .ThenBy(network => network.Ssid)
+            .ToList();
 
     public bool SaveProfile(string ssid, string? password, string authentication)
     {

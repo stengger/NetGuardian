@@ -1963,6 +1963,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         StartMonitoringOnLaunchCheckBox.IsChecked = _settings.StartMonitoringOnLaunch;
         StartMinimizedToTrayCheckBox.IsChecked = _settings.StartMinimizedToTray;
         IpInfoAutoQueryCheckBox.IsChecked = _settings.AutoQueryPublicIpOnOpen;
+        MultiTargetView.SetAutoRun(_settings.AutoRunMultiTargetOnOpen);
         SelectComboByTag(LanguageComboBox, _settings.Language);
         SelectComboByTag(ThemeComboBox, _settings.Theme);
         SelectComboByTag(CloseBehaviorComboBox, _settings.CloseBehavior);
@@ -2308,7 +2309,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         NearbyEmptyText.Visibility = NearbyGrid.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var filteredEmpty = _nearbyNetworks.Count > 0 && NearbyGrid.Items.Count == 0;
         if (filteredEmpty) NearbyEmptyText.Text = _localizer.T("WifiNoMatches");
-        else NearbyEmptyText.Text = _localizer.T(_wifiScan.Phase == WifiScanPhase.Complete ? "WifiScanNone" : "WifiScanNoCurrentResults");
+        else NearbyEmptyText.Text = _localizer.T(
+            _wifiScan.Phase == WifiScanPhase.Complete ? "WifiScanNone"
+            : _showingCachedWifiNetworks ? "WifiCachedEmpty"
+            : "WifiScanNoCurrentResults");
         NearbyClearFilterButton.Visibility = filteredEmpty ? Visibility.Visible : Visibility.Collapsed;
         NearbyEmptyAction.Visibility = filteredEmpty ? Visibility.Collapsed : Visibility.Visible;
         ProfileEmptyText.Visibility = ProfileGrid.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -3163,6 +3167,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _sidebarSpeedTimer.Stop();
         NetworkChange.NetworkAddressChanged -= DashboardNetworkChanged;
         CleanupSpeedTest();
+        CancelWifiCacheLoad();
         _wifiScan.Cancel();
         _websiteSession.Cancel();
         _ipSession.Cancel();
