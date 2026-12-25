@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\NetGuardian.Tests\DirectTestPort.cs" Link="DirectTestPort.cs" />
     <EmbeddedResource Include="..\..\src\NetGuardian.App\MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="..\..\src\NetGuardian.App\app.manifest" LogicalName="app.manifest" />
     <ProjectReference Include="..\..\src\NetGuardian.App\NetGuardian.App.csproj" />

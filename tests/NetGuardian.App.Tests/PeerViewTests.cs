@@ -55,10 +55,7 @@ public sealed class PeerViewTests
     {
         var directory = Directory.CreateTempSubdirectory("ng-peer-pair-");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
-        using var reserve = new TcpListener(IPAddress.Loopback, 0);
-        reserve.Start();
-        var port = ((IPEndPoint)reserve.LocalEndpoint).Port;
-        reserve.Stop();
+        var port = DirectTestPort.Find();
         var remote = new DirectSession(new DeviceStore(Path.Combine(directory.FullName, "other")),
             () => new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 1, 16, 19, 84, 1000, 35000, 20, 5), port);
         Task? remoteTask = null;
@@ -92,7 +89,8 @@ public sealed class PeerViewTests
                     Assert.Equal(remote.Status.Code, view.CheckCode.Text);
                     Assert.True(remote.Confirm(view.CheckCode.Text, true));
                     Click(view.Accept);
-                    Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500), view.Notice.Text);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500),
+                        $"回环端口 {port}，对端阶段 {remote.Status.Phase}，详情 {remote.LastDetail}，{view.Notice.Text}");
                     Click(view.Stutter);
                     Assert.Contains("待保存", view.Progress.Text);
                     UiTransitionWait.Settle(window);
@@ -119,8 +117,9 @@ public sealed class PeerViewTests
             catch (Exception e) when (e is OperationCanceledException or IOException or SocketException) { }
             directory.Delete(true);
         }
-        reserve.Start();
-        reserve.Stop();
+        using var released = new TcpListener(IPAddress.Loopback, port);
+        released.Start();
+        released.Stop();
     }
 
     [Theory]
@@ -222,10 +221,7 @@ public sealed class PeerViewTests
         using var admin = new CoordinatorHttpClient(serverUrl, certPin);
         var created = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
 
-        using var reserve = new TcpListener(IPAddress.Loopback, 0);
-        reserve.Start();
-        var directPort = ((IPEndPoint)reserve.LocalEndpoint).Port;
-        reserve.Stop();
+        var directPort = DirectTestPort.Find();
 
         int? remoteListenPort = null; // 初始阻断直连，先验证「仅摘要」降级
         using var remoteCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
@@ -286,7 +282,8 @@ public sealed class PeerViewTests
                     // 2. 模拟换网/直连恢复：开放新端口后自动重新发现并切换至「已直连」
                     remoteListenPort = directPort;
                     Assert.True(UiTransitionWait.UntilFrame(() =>
-                        view.Transport.Text.Contains("已直连") && view.Transport.Text.Contains("UDP RTT"), 8000), view.Notice.Text);
+                        view.Transport.Text.Contains("已直连") && view.Transport.Text.Contains("UDP RTT"), 8000),
+                        $"回环端口 {directPort}，对端阶段 {remote.Status.Phase}，详情 {remote.Status.DirectDetail}，{view.Notice.Text}");
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"peer-coord-direct-{theme}.png");
 

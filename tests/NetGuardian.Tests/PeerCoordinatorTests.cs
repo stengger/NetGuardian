@@ -438,7 +438,7 @@ public sealed class PeerCoordinatorTests : IDisposable
         var storeB = new DeviceStore(Path.Combine(_dir.FullName, "B"));
 
         // 两端共享同一可控端口委托，不依赖竞态判断哪一方获得 Slot 0 (Host)
-        int? activeHostListenPort = ReserveFreePort();
+        int? activeHostListenPort = DirectTestPort.Find();
         var readingA = new Reading(DateTimeOffset.UtcNow, ExitKind.Ethernet, 1, 2, 11, 17, null, 2000, 3000, 22, 3, AppState.Responsive);
         var readingB = new Reading(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 4, 15, 21, 86, 5000, 1000, 58, 5, AppState.Responsive);
 
@@ -523,7 +523,7 @@ public sealed class PeerCoordinatorTests : IDisposable
 
             // 模拟换网：开放全新直连端口 -> 自动重新发现并恢复直连
             readingB = readingB with { Cpu = 64 };
-            activeHostListenPort = ReserveFreePort();
+            activeHostListenPort = DirectTestPort.Find();
             await WaitUntil(() =>
                 sessA.Status is { Phase: PeerPhase.Connected, Link.EffectiveMode: LinkMode.Direct, Link.Rtt: not null, Link.Peer.Cpu: 64 } &&
                 sessB.Status is { Phase: PeerPhase.Connected, Link.EffectiveMode: LinkMode.Direct, Link.Rtt: not null },

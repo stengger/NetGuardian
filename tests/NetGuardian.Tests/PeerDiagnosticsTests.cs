@@ -129,10 +129,7 @@ public sealed class PeerDiagnosticsTests : IDisposable
     public async Task 回环验证双方确认取消持久重连和撤权(bool accept)
     {
         if (!OperatingSystem.IsWindows()) return;
-        using var reserve = new TcpListener(IPAddress.Loopback, 0);
-        reserve.Start();
-        var port = ((IPEndPoint)reserve.LocalEndpoint).Port;
-        reserve.Stop();
+        var port = DirectTestPort.Find();
         var a = new DeviceStore(Path.Combine(_dir.FullName, "A"));
         var b = new DeviceStore(Path.Combine(_dir.FullName, "B"));
         var host = new DirectSession(a, () => new(DateTimeOffset.UtcNow, Cpu: 23), port);
