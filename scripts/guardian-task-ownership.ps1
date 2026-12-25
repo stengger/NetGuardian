@@ -65,16 +65,16 @@ function Test-NetGuardianTaskNotFoundError($ErrorRecord) {
     $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
     if ($fqid -match 'CommandNotFound|ModuleNotFound|ProviderNotFound|ItemNotFound|DriveNotFound') { return $false }
 
+    # 若异常本身携带 NativeErrorCode（如 CimException），必须先严格确认其为 NotFound，绝不落入后续白名单或消息匹配。
+    if ($null -ne $exception -and $exception.PSObject.Properties['NativeErrorCode']) {
+        return ([string]$exception.NativeErrorCode -eq 'NotFound')
+    }
+
     # 仅放行 ScheduledTasks 查询明确返回“目标任务不存在”的白名单错误标识（含单条件与 -TaskName/-TaskPath 双条件）。
     if ($fqid -match '^(CmdletizationQuery_NotFound|CmdletizationQuery_NotFound_TaskName|MSFT_ScheduledTask_RootElement_NotFound)(,Get-ScheduledTask)?$') {
         return $true
     }
     if ($null -ne $exception) {
-        $typeName = $exception.GetType().FullName
-        if ($typeName -eq 'Microsoft.Management.Infrastructure.CimException' -and
-            $exception.PSObject.Properties['NativeErrorCode'] -and [string]$exception.NativeErrorCode -eq 'NotFound') {
-            return $true
-        }
         $message = [string]$exception.Message
         if ($message -match 'No (matching )?MSFT_ScheduledTask objects found') {
             return $true

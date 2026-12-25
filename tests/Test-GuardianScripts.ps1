@@ -218,6 +218,14 @@ try {
         if ($null -ne $notFoundResult) { throw '双条件空查询必须识别为任务不存在（返回 null）。' }
     }
 
+    # 0b) 携带非 NotFound NativeErrorCode 的 CIM 类异常即使错误标识或消息看似 NotFound，也必须严格拒绝。
+    $conflictEx = [InvalidOperationException]::new('No matching MSFT_ScheduledTask objects found by CIM query.')
+    $conflictEx | Add-Member -NotePropertyName NativeErrorCode -NotePropertyValue 'Ok'
+    $conflictRecord = [System.Management.Automation.ErrorRecord]::new($conflictEx, 'CmdletizationQuery_NotFound,Get-ScheduledTask', [System.Management.Automation.ErrorCategory]::ObjectNotFound, 'NetGuardian')
+    if (Test-NetGuardianTaskNotFoundError $conflictRecord) {
+        throw '非 NotFound 的 CIM NativeErrorCode 不得被误判为任务不存在。'
+    }
+
     # 1) 查询权限不足、模块缺失、命令缺失、Provider 缺失均必须明确报错拒绝，不得当作“任务不存在”静默放行。
     foreach ($nonTaskErrorCase in @(
         @{ Name = 'AccessDenied'; Action = { param($n, $p) throw [UnauthorizedAccessException]::new('拒绝访问计划任务服务。') } },
