@@ -90,7 +90,6 @@ public sealed class WifiDirectConnectTests
         Assert.Empty(wifi.SavedTempCalls);
         Assert.Empty(wifi.SavedFinalCalls);
         Assert.Empty(wifi.ExactDeletedHandles);
-        Assert.Empty(wifi.LegacyDeletedNames);
     }
 
     [Fact]
@@ -198,7 +197,6 @@ public sealed class WifiDirectConnectTests
         Assert.Equal("Guest*5G (1)", result.CommittedProfileName);
         // 既有同名不同 SSID 配置完全未被覆盖或删除。
         Assert.Equal("OtherDifferentSsid", wifi.ExistingWindowsProfiles["Guest*5G"].Ssid);
-        Assert.Empty(wifi.LegacyDeletedNames);
         // 临时验证配置通过精确接口句柄被清理。
         var deletedTemp = Assert.Single(wifi.ExactDeletedHandles);
         Assert.Equal(adapterGuid, deletedTemp.InterfaceGuid);
@@ -226,7 +224,6 @@ public sealed class WifiDirectConnectTests
         Assert.False(failed.Connected);
         Assert.Equal(WifiDirectConnectFailureKind.ConnectionFailed, failed.FailureKind);
         Assert.Empty(wifi.SavedFinalCalls); // 验证通过前绝未写入 automatic=true 的正式配置
-        Assert.Empty(wifi.LegacyDeletedNames);
         var attemptedDelete = Assert.Single(wifi.ExactDeletedHandles);
         Assert.Equal(adapterGuid, attemptedDelete.InterfaceGuid);
         Assert.StartsWith("NetGuardian-Verify-", attemptedDelete.ProfileName);
@@ -1132,7 +1129,6 @@ public sealed class WifiDirectConnectTests
         public List<(string ProfileName, string Ssid, string Auth, bool Automatic, bool AllowOverwrite)> SavedFinalCalls { get; } = [];
         public List<WifiSavedProfileHandle> ExactDeletedHandles { get; } = [];
         public List<WifiProfileBackup> RestoredBackups { get; } = [];
-        public List<string> LegacyDeletedNames { get; } = [];
         public List<string> ConnectedProfiles { get; } = [];
         public int DisconnectCalls { get; private set; }
         public bool KeepConnectedAfterDisconnect { get; set; }
@@ -1166,8 +1162,6 @@ public sealed class WifiDirectConnectTests
             => Task.FromResult(InventoryResult);
         public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-        public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => Task.FromResult(true);
 
         public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password, string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default)
         {
@@ -1205,13 +1199,6 @@ public sealed class WifiDirectConnectTests
                 return Task.FromResult(false);
             }
             if (!IgnoreOfficeAssociation || ssid != "Office") CurrentSsid = ssid;
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default)
-        {
-            LegacyDeletedNames.Add(profileName);
-            ExistingWindowsProfiles.Remove(profileName);
             return Task.FromResult(true);
         }
 

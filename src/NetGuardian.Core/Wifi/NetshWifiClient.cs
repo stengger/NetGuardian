@@ -357,15 +357,14 @@ public sealed partial class NetshWifiClient : IWifiClient
         return null;
     }
 
-    public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-    {
+    public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password,
+        string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Netsh profile saving is deprecated due to plaintext password risk. Use NativeWifiScanner instead.");
-    }
 
-    public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-    {
+    public Task<WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string ssid, string? password,
+        string authentication, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null,
+        CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Netsh profile saving is deprecated due to plaintext password risk. Use NativeWifiScanner instead.");
-    }
 
     public async Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default)
     {
@@ -381,11 +380,8 @@ public sealed partial class NetshWifiClient : IWifiClient
         return result.ExitCode == 0;
     }
 
-    public async Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default)
-    {
-        var result = await RunNetshAsync(["wlan", "delete", "profile", $"name={profileName}"], cancellationToken);
-        return result.ExitCode == 0;
-    }
+    public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Netsh profile deletion is disabled in favor of exact native interface deletion. Use NativeWifiScanner instead.");
 
     public async Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
     {

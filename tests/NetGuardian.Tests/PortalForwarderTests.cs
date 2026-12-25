@@ -341,9 +341,9 @@ public sealed class PortalForwarderTests
         public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>([]);
         public Task<bool> TryEnableWifiAdapterAsync(string? a = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<string?> GetSavedPasswordAsync(string s, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-        public Task<bool> SaveProfileAsync(string s, string? p, string a, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SaveProfileAsync(string profileName, string s, string? p, string a, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> DeleteProfileAsync(string p, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<NetGuardian.Core.Wifi.WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string s, string? p, string a, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => Task.FromResult<NetGuardian.Core.Wifi.WifiSavedProfileHandle?>(new(preferredInterfaceGuid ?? Guid.Empty, profileName, s, CreatedNew: true));
+        public Task<NetGuardian.Core.Wifi.WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string s, string? p, string a, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => Task.FromResult<NetGuardian.Core.Wifi.WifiSavedProfileHandle?>(new(preferredInterfaceGuid ?? Guid.Empty, profileName, s, CreatedNew: !allowOverwrite));
+        public Task<NetGuardian.Core.Wifi.WifiProfileDeleteResult> DeleteExactProfileAsync(NetGuardian.Core.Wifi.WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) => Task.FromResult(new NetGuardian.Core.Wifi.WifiProfileDeleteResult(true));
     }
 
     private sealed class VerificationTesterStub(IEnumerable<ConnectivityReport> reports) : NetGuardian.Core.Connectivity.IConnectivityTester

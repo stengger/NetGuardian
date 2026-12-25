@@ -447,14 +447,14 @@ public sealed class OpsControlAndFailbackTests
         public Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>(null);
 
-        public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password, string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default)
+            => Task.FromResult<WifiSavedProfileHandle?>(new(preferredInterfaceGuid ?? Guid.Empty, profileName, ssid, CreatedNew: true));
 
-        public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string ssid, string? password, string authentication, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default)
+            => Task.FromResult<WifiSavedProfileHandle?>(new(preferredInterfaceGuid ?? Guid.Empty, profileName, ssid, CreatedNew: !allowOverwrite));
 
-        public Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
+        public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default)
+            => Task.FromResult(new WifiProfileDeleteResult(true));
 
         public Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default)
         {

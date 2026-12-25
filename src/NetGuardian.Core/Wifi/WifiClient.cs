@@ -173,10 +173,6 @@ public sealed class WifiClient : IWifiClient
         return _netsh.GetSavedPasswordAsync(ssid, cancellationToken);
     }
 
-    public Task<bool> SavePermanentProfileAsync(string name, string ssid, string? password, string authentication,
-        bool automatic, CancellationToken cancellationToken = default) =>
-        Task.Run(() => _nativeScanner.SaveProfile(name, ssid, password, authentication, automatic), cancellationToken);
-
     public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password,
         string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) =>
         Task.Run(() => _nativeScanner.SaveProfileExact(profileName, ssid, password, authentication,
@@ -187,16 +183,6 @@ public sealed class WifiClient : IWifiClient
         CancellationToken cancellationToken = default) =>
         Task.Run(() => _nativeScanner.SaveProfileExact(profileName, ssid, password, authentication,
             automatic, allowOverwrite, preferredInterfaceGuid), cancellationToken);
-
-    public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-    {
-        return SaveProfileAsync(ssid, ssid, password, authentication, cancellationToken);
-    }
-
-    public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default)
-    {
-        return Task.Run(() => _nativeScanner.SaveProfile(profileName, ssid, password, authentication), cancellationToken);
-    }
 
     public Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default)
     {
@@ -244,11 +230,6 @@ public sealed class WifiClient : IWifiClient
         var connected = await _netsh.ConnectProfileAsync(profileName, ssid, cancellationToken);
         if (!connected) LastConnectionFailure = $"{nativeFailure}；{_netsh.LastConnectionFailure ?? "回退连接请求未接受。"}";
         return connected;
-    }
-
-    public Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default)
-    {
-        return _netsh.DeleteProfileAsync(profileName, cancellationToken);
     }
 
     public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) =>

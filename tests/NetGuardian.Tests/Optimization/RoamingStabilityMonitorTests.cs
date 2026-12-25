@@ -217,11 +217,11 @@ public sealed class RoamingStabilityMonitorTests
         public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password, string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string ssid, string? password, string authentication, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

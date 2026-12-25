@@ -40,11 +40,11 @@ public sealed class GuardianDiagnosticsTests
         public Task<IReadOnlyList<WifiNetwork>> ScanAsync(CancellationToken cancellationToken = default) => throw new InvalidOperationException("诊断不应扫描或修改网络");
         public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应启用网卡");
         public Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应读取密码");
-        public Task<bool> SaveProfileAsync(string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应保存凭据");
-        public Task<bool> SaveProfileAsync(string profileName, string ssid, string? password, string authentication, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应保存凭据");
+        public Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password, string authentication, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应保存凭据");
+        public Task<WifiSavedProfileHandle?> SaveFinalProfileAsync(string profileName, string ssid, string? password, string authentication, bool automatic, bool allowOverwrite, Guid? preferredInterfaceGuid = null, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应保存凭据");
         public Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应连接网络");
         public Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应连接网络");
-        public Task<bool> DeleteProfileAsync(string profileName, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应删除配置");
+        public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应删除配置");
         public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default) => throw new InvalidOperationException("不应断开网络");
     }
 }

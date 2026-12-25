@@ -103,57 +103,6 @@ public sealed partial class NativeWifiScanner : INativeWifiConnector
             .ThenBy(network => network.Ssid)
             .ToList();
 
-    public bool SaveProfile(string ssid, string? password, string authentication)
-    {
-        return SaveProfile(ssid, ssid, password, authentication);
-    }
-
-    public bool SaveProfile(string profileName, string ssid, string? password, string authentication, bool automatic = false)
-    {
-        var openResult = WlanOpenHandle(WlanClientVersion, IntPtr.Zero, out _, out var handle);
-        if (openResult != ErrorSuccess)
-        {
-            return false;
-        }
-
-        try
-        {
-            var interfaces = EnumerateInterfaces(handle);
-            if (interfaces.Count == 0)
-            {
-                return false;
-            }
-
-            string xml;
-            try
-            {
-                xml = NetshWifiClient.BuildWlanProfileXml(profileName, ssid, password, authentication, automatic);
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
-            {
-                LastProfileError = ex.Message;
-                return false;
-            }
-            var interfaceGuid = interfaces[0].InterfaceGuid;
-
-            var result = WlanSetProfile(
-                handle,
-                ref interfaceGuid,
-                0, // 0 = no special flags
-                xml,
-                null,
-                true, // overwrite
-                IntPtr.Zero,
-                out var reasonCode);
-
-            return result == ErrorSuccess;
-        }
-        finally
-        {
-            WlanCloseHandle(handle, IntPtr.Zero);
-        }
-    }
-
     private static IReadOnlyList<WlanInterfaceInfo> EnumerateInterfaces(IntPtr handle, Action<uint>? reportError = null)
     {
         var result = WlanEnumInterfaces(handle, IntPtr.Zero, out var listPointer);
