@@ -176,12 +176,15 @@ public sealed class LanDirectAndIpInfoTests : IDisposable
         var cached = await failingClient.GetCachedNetworksAsync();
         Assert.Empty(cached);
 
-        // AppSettings 多目标自动检测默认开启且支持快照往返
+        // AppSettings 多目标自动检测与 Wi-Fi 进页自动扫描默认开启且支持快照往返
         var settings = new NetGuardian.Core.Settings.AppSettings();
         Assert.True(settings.AutoRunMultiTargetOnOpen);
+        Assert.True(settings.AutoScanWifiOnOpen);
         settings.AutoRunMultiTargetOnOpen = false;
+        settings.AutoScanWifiOnOpen = false;
         var snap = settings.CreateSnapshot();
         Assert.False(snap.AutoRunMultiTargetOnOpen);
+        Assert.False(snap.AutoScanWifiOnOpen);
     }
 
     private sealed class FailingCommandRunner : NetGuardian.Core.SystemCommands.ISystemCommandRunner

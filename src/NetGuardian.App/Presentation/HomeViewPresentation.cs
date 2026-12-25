@@ -53,6 +53,7 @@ internal static class HomeViewPresentation
         window.Resources["WifiModeConflictHint"] = localizer.T("WifiModeConflict");
         ((MenuItem)window.FindName("ForgetWifiMenuItem")).Header = localizer.T("ForgetWifi");
         ((MenuItem)window.FindName("ShowAllWifiProfilesMenuItem")).Header = localizer.T("ShowAllWifiProfiles");
+        ((MenuItem)window.FindName("AutoScanWifiMenuItem")).Header = localizer.T("AutoScanWifiOnOpen");
     }
 
     internal static void Apply(Window window, string mode, Localizer localizer)

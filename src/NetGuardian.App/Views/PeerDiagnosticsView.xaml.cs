@@ -59,6 +59,7 @@ public partial class PeerDiagnosticsView : UserControl
     private Clip? _clip;
     private bool _english, _closed, _compared, _revoking;
     internal bool IsRevoking => _revoking;
+    public bool IsSamplingActive => _monitor is not null && !_closed;
     private string T(string zh, string en) => _english ? en : zh;
     private static Visibility Show(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
     private Device? Selected => (Trusted.SelectedItem as Choice<Device>)?.Value;

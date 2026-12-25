@@ -69,6 +69,7 @@ public partial class MainWindow
         if (previous == WorkspacePageKind.Wifi && next != WorkspacePageKind.Wifi)
         {
             CancelWifiCacheLoad();
+            if (_autoWifiScanInFlight && _wifiScan.IsBusy) _wifiScan.Cancel();
         }
         if (previous == WorkspacePageKind.IpInfo && next != WorkspacePageKind.IpInfo
             && _autoPublicIpInFlight && _ipSession.IsBusy)
@@ -89,6 +90,16 @@ public partial class MainWindow
         // 零成本即时展示：已有监测结果的预览与已保存快照列表立即渲染，避免闪烁空白。
         switch (next)
         {
+            case WorkspacePageKind.Wifi:
+                if (!_wifiScan.IsBusy && !_wifiCacheLoading)
+                {
+                    var genNow = Volatile.Read(ref _networkGeneration);
+                    if (WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(_lastWifiSnapshotAt, _lastWifiSnapshotGeneration, genNow, DateTimeOffset.Now))
+                    {
+                        _ = LoadCachedWifiNetworksAsync();
+                    }
+                }
+                break;
             case WorkspacePageKind.Quality:
                 TryAutoPreviewQualityFromMonitor();
                 break;
@@ -126,7 +137,15 @@ public partial class MainWindow
         switch (page)
         {
             case WorkspacePageKind.Wifi:
-                if (!_wifiScan.IsBusy && !_wifiCacheLoading
+                if (!_wifiScan.IsBusy && WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(
+                    _settings.AutoScanWifiOnOpen, PeerView.IsSamplingActive,
+                    _lastActiveWifiScanAt, _lastActiveWifiScanGeneration,
+                    _lastAutoWifiScanFailedAt, _lastAutoWifiScanFailedGeneration,
+                    gen, now))
+                {
+                    _ = ScanWifiAsync(isAuto: true);
+                }
+                else if (!_wifiScan.IsBusy && !_wifiCacheLoading
                     && WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(_lastWifiSnapshotAt, _lastWifiSnapshotGeneration, gen, now))
                 {
                     _ = LoadCachedWifiNetworksAsync();
@@ -198,6 +217,7 @@ public partial class MainWindow
         _localNetworkSnapshotAt = null;
         _configurationCapturedAt = null;
         _lastWifiSnapshotAt = null;
+        _lastActiveWifiScanAt = null;
         _multiTargetCompletedAt = null;
 
         var active = ResolveActiveWorkspacePage();

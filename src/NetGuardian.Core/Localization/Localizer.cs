@@ -1387,7 +1387,16 @@ public sealed class Localizer
             ["RecoveryWaitHighRiskCooldown"] = "高风险恢复冷却中，剩余 {0}",
             ["RecoveryWaitCooldownRounds"] = "恢复冷却中，剩余 {0}（已失败 {1}/{2} 轮）",
             ["RecoveryWaitCooldownSimple"] = "恢复冷却中，剩余 {0}",
-            ["RecoveryWaitHighRiskDisabled"] = "未开启高风险设备恢复"
+            ["RecoveryWaitHighRiskDisabled"] = "未开启高风险设备恢复",
+            ["AutoScanWifiOnOpen"] = "进入页面自动扫描",
+            ["WifiCachedPeerActiveSummary"] = "双端诊断采样中，仅显示系统缓存的 {0} 个网络（避免切信道抖动，点击「扫描」可手动刷新）",
+            ["WifiConnectDialogTitle"] = "连接 Wi-Fi",
+            ["WifiConnectAddToRecovery"] = "同时加入自动恢复列表",
+            ["WifiConnectPasswordRequired"] = "请输入此加密网络的密码。",
+            ["WifiConnectPasswordHint"] = "仅连接时默认使用手动配置；若连接失败会自动清理本次新建的无效配置。",
+            ["ConnectOpenWifiTip"] = "直接连接此无密码开放 Wi-Fi（仅手动配置，不会自动加入恢复列表）",
+            ["ConnectPromptPasswordTip"] = "输入密码并直接连接到此 Wi-Fi",
+            ["WifiConnectSaveFailed"] = "未能写入“{0}”的系统无线配置，无法发起连接。"
         },
         ["en-US"] = new()
         {
@@ -2772,7 +2781,16 @@ public sealed class Localizer
             ["RecoveryWaitHighRiskCooldown"] = "High-risk recovery cooldown, {0} left",
             ["RecoveryWaitCooldownRounds"] = "Recovery cooldown, {0} left ({1}/{2} rounds)",
             ["RecoveryWaitCooldownSimple"] = "Recovery cooldown, {0} left",
-            ["RecoveryWaitHighRiskDisabled"] = "High-risk device recovery disabled"
+            ["RecoveryWaitHighRiskDisabled"] = "High-risk device recovery disabled",
+            ["AutoScanWifiOnOpen"] = "Auto-scan on open",
+            ["WifiCachedPeerActiveSummary"] = "Peer diagnostics active; showing {0} cached networks (no RF scan; click Scan to refresh live)",
+            ["WifiConnectDialogTitle"] = "Connect to Wi-Fi",
+            ["WifiConnectAddToRecovery"] = "Also add to recovery list",
+            ["WifiConnectPasswordRequired"] = "Enter the password for this secured network.",
+            ["WifiConnectPasswordHint"] = "Uses a manual profile unless added to recovery; failed attempts clean up the new profile.",
+            ["ConnectOpenWifiTip"] = "Connect directly to this open Wi-Fi (manual profile only; not added to auto-recovery)",
+            ["ConnectPromptPasswordTip"] = "Enter password and connect directly to this Wi-Fi",
+            ["WifiConnectSaveFailed"] = "Failed to save Windows Wi-Fi profile for \"{0}\"."
         }
     };
 

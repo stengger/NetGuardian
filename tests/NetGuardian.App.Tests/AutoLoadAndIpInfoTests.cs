@@ -47,6 +47,16 @@ public sealed class AutoLoadAndIpInfoTests
         Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 0, t0.AddSeconds(16)));
         Assert.True(WorkspaceAutoLoadPolicy.ShouldLoadCachedWifi(t0, 0, 1, t0.AddSeconds(2)));
 
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(false, false, null, -1, null, -1, 0, t0));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, peerSamplingActive: true, null, -1, null, -1, 0, t0));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, null, -1, null, -1, 0, t0));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, t0, 0, null, -1, 0, t0.AddSeconds(45)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, t0, 0, null, -1, 0, t0.AddSeconds(61)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, t0, 0, null, -1, 1, t0.AddSeconds(5)));
+        Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, null, -1, t0, 0, 0, t0.AddSeconds(15)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, null, -1, t0, 0, 0, t0.AddSeconds(31)));
+        Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoScanWifi(true, false, null, -1, t0, 0, 1, t0.AddSeconds(5)));
+
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: false, null, -1, null, -1, 0, t0));
         Assert.True(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, null, -1, null, -1, 0, t0));
         Assert.False(WorkspaceAutoLoadPolicy.ShouldAutoRunMultiTarget(autoEnabled: true, t0, 0, null, -1, 0, t0.AddSeconds(45)));
@@ -287,6 +297,47 @@ public sealed class AutoLoadAndIpInfoTests
             Assert.InRange(bounds.Right, 1, window.ActualWidth);
             Assert.InRange(bounds.Bottom, 1, window.ActualHeight);
             DesktopFixture.Save(window, $"adapter-fault-wait-{theme}-{language}.png");
+        }, theme);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void WiFi直连加密密码弹窗在明暗主题及双语下完整可见(ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            var network = new Core.Models.WifiNetwork("Office-Secure-5G", 82, "WPA2-PSK", "AES/CCMP", true, true);
+            var dialog = new AddWifiDialog(labels, network, authenticationOptions: ["WPA2-PSK", "WPA3-SAE"],
+                connectMode: true, showAddToRecoveryOption: true)
+            {
+                Owner = window,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000,
+                ShowActivated = false
+            };
+            foreach (var resources in window.Resources.MergedDictionaries)
+                dialog.Resources.MergedDictionaries.Add(resources);
+            try
+            {
+                TestDesktopWindow.Show(dialog);
+                UiTransitionWait.Settle(dialog);
+                Assert.Equal(labels.T("WifiConnectDialogTitle"), dialog.Title);
+                Assert.False(dialog.AddToRecoveryList);
+                var primary = DesktopFixture.Descendants(dialog).OfType<Wpf.Ui.Controls.Button>()
+                    .Single(b => b.IsDefault);
+                Assert.Equal(labels.T("Connect"), primary.Content);
+                Assert.False(primary.IsEnabled);
+                var pwd = DesktopFixture.Descendants(dialog).OfType<Wpf.Ui.Controls.PasswordBox>().Single();
+                pwd.Password = "sample-pass-123";
+                UiTransitionWait.Settle(dialog);
+                Assert.True(primary.IsEnabled);
+                DesktopFixture.Save(dialog, $"wifi-connect-dialog-{theme}-{language}.png");
+            }
+            finally { dialog.Close(); }
         }, theme);
     }
 }

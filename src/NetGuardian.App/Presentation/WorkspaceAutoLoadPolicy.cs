@@ -23,6 +23,7 @@ internal static class WorkspaceAutoLoadPolicy
     public static readonly TimeSpan LocalSnapshotCache = TimeSpan.FromSeconds(4);
     public static readonly TimeSpan ConfigSnapshotCache = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan WifiCacheRefreshInterval = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan WifiAutoScanCache = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan MultiTargetAutoCache = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan UnattendedHealthCache = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan AutoFailureCooldown = TimeSpan.FromSeconds(30);
@@ -35,6 +36,24 @@ internal static class WorkspaceAutoLoadPolicy
 
     public static bool ShouldLoadCachedWifi(DateTimeOffset? loadedAt, long loadedGen, long currentGen, DateTimeOffset now) =>
         loadedAt is null || loadedGen != currentGen || now - loadedAt.Value >= WifiCacheRefreshInterval;
+
+    public static bool ShouldAutoScanWifi(
+        bool autoEnabled,
+        bool peerSamplingActive,
+        DateTimeOffset? lastActiveScanAt,
+        long lastActiveScanGen,
+        DateTimeOffset? failedAt,
+        long failedGen,
+        long currentGen,
+        DateTimeOffset now)
+    {
+        if (!autoEnabled || peerSamplingActive) return false;
+        if (lastActiveScanAt is { } completed && lastActiveScanGen == currentGen && now - completed < WifiAutoScanCache)
+            return false;
+        if (failedAt is { } failed && failedGen == currentGen && now - failed < AutoFailureCooldown)
+            return false;
+        return true;
+    }
 
     public static bool ShouldAutoRunMultiTarget(
         bool autoEnabled,

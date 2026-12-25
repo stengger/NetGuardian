@@ -230,6 +230,7 @@
                                             <MenuItem x:Name="ForgetWifiMenuItem" IsEnabled="False" Click="ForgetWifi_Click" />
                                             <Separator />
                                             <MenuItem x:Name="ShowAllWifiProfilesMenuItem" IsCheckable="True" Click="ShowAllWifiProfiles_Click" />
+                                            <MenuItem x:Name="AutoScanWifiMenuItem" IsCheckable="True" Click="AutoScanWifi_Click" />
                                         </ContextMenu></Button.ContextMenu>
                                     </Button>
                                     <Button x:Name="WifiSelectionInfoButton" Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" ToolTip="{Binding Text, ElementName=CurrentWifiSelectionText}" AutomationProperties.Name="{Binding Text, ElementName=CurrentWifiSelectionText}" />

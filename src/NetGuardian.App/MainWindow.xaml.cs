@@ -272,7 +272,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async void Scan_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiActionAsync(ScanWifiAsync);
+        await RunUiActionAsync(() => ScanWifiAsync(isAuto: false));
     }
 
     private async void AddSelected_Click(object sender, RoutedEventArgs e)
@@ -413,19 +413,60 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
-        var profile = ProfileGrid.SelectedItem as WifiProfile;
-        if (profile is null && NearbyGrid.SelectedItem is NearbyWifiRow nearby)
-            profile = _profiles.FirstOrDefault(item => SsidEquals(item.Ssid, nearby.Ssid));
-        if (profile is null)
+        var selectedProfile = ProfileGrid.SelectedItem as WifiProfile;
+        var nearby = NearbyGrid.SelectedItem as NearbyWifiRow;
+        var actions = WifiActionAvailability.Create(_profiles, selectedProfile, nearby?.Ssid, _isNetworkActionRunning, nearby?.IsSecure);
+        if (actions.ConnectMode == WifiConnectMode.None)
         {
             SetWifiSelectionMessage(_localizer.T("SelectProfileFirst"));
             return;
         }
-        if (!profile.CredentialSaved)
+
+        var existingProfile = actions.ConnectTarget;
+        var targetSsid = existingProfile?.Ssid ?? nearby?.Ssid;
+        if (string.IsNullOrWhiteSpace(targetSsid))
         {
-            SetWifiSelectionMessage(_localizer.T("WifiConnectNeedCredential"));
+            SetWifiSelectionMessage(_localizer.T("SelectProfileFirst"));
             return;
         }
+
+        string? passwordToSave = null;
+        var authToSave = nearby?.Authentication ?? existingProfile?.Security ?? "Open";
+        var needsProfileSave = actions.ConnectMode is WifiConnectMode.DirectOpen or WifiConnectMode.PromptCredential;
+        var addToRecoveryList = false;
+
+        if (actions.ConnectMode == WifiConnectMode.PromptCredential)
+        {
+            var dialogNetwork = nearby is not null
+                ? ToWifiNetwork(nearby)
+                : new WifiNetwork(targetSsid, 0,
+                    string.IsNullOrWhiteSpace(existingProfile?.Security) ? "WPA2-Personal" : existingProfile!.Security,
+                    "", true, true);
+            var dialog = new AddWifiDialog(
+                _localizer,
+                dialogNetwork,
+                authenticationOptions: _nearbyNetworks.Select(row => row.Authentication),
+                connectMode: true,
+                showAddToRecoveryOption: existingProfile is null)
+            { Owner = this };
+            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.Ssid))
+            {
+                return;
+            }
+            targetSsid = dialog.Ssid;
+            authToSave = string.IsNullOrWhiteSpace(dialog.Authentication) ? authToSave : dialog.Authentication;
+            passwordToSave = dialog.Password;
+            addToRecoveryList = dialog.AddToRecoveryList;
+        }
+
+        var profileName = existingProfile?.ConnectionProfileName ?? targetSsid;
+        var connectProfile = existingProfile ?? new WifiProfile
+        {
+            Ssid = targetSsid,
+            WindowsProfileName = profileName,
+            Security = authToSave,
+            CredentialSaved = true
+        };
 
         string? completedMessage = null;
         await RunUiActionAsync(async () =>
@@ -433,16 +474,86 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             await RunExclusiveNetworkActionAsync(async token =>
             {
                 using var activity = new ButtonActivityPresentation(ConnectButton, _localizer.T("WifiConnecting"));
-                var connecting = string.Format(_localizer.T("ConnectingTo"), profile.Ssid);
+                var connecting = string.Format(_localizer.T("ConnectingTo"), targetSsid);
                 SetWifiSelectionMessage(connecting);
                 NetworkLog(connecting);
+
+                var createdNewWindowsProfile = false;
+                if (needsProfileSave)
+                {
+                    var existingNames = await _wifi.GetProfileNamesAsync(token);
+                    var alreadyInWindows = existingNames.Any(n => string.Equals(n, profileName, StringComparison.OrdinalIgnoreCase));
+                    // 临时直连无密码或未入库网络默认使用手动配置，不擅自纳入 Windows 自动连接或后台恢复列表。
+                    var automatic = existingProfile is not null
+                        ? existingProfile.ParticipatesInRecovery
+                        : addToRecoveryList;
+                    bool saved;
+                    try
+                    {
+                        saved = await _wifi.SavePermanentProfileAsync(profileName, targetSsid, passwordToSave, authToSave, automatic, token);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        saved = await _wifi.SaveProfileAsync(profileName, targetSsid, passwordToSave, authToSave, token);
+                    }
+                    if (!saved)
+                    {
+                        var saveFail = string.Format(_localizer.T("WifiConnectSaveFailed"), targetSsid);
+                        completedMessage = saveFail;
+                        SetWifiSelectionMessage(saveFail);
+                        NetworkLog(saveFail, UiLogLevel.Warning);
+                        ShowFeedback(_localizer.T("Connect"), saveFail, FeedbackSeverity.Warning);
+                        return false;
+                    }
+                    _wifiEditVersion++;
+                    createdNewWindowsProfile = !alreadyInWindows;
+                }
+
                 var policySnapshot = _settings.CreateSnapshot().Policy;
-                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(profile, policySnapshot, token);
+                var result = await new ManualWifiConnector(_wifi, _connectivityTester).ConnectAsync(connectProfile, policySnapshot, token);
+                if (!result.Connected && createdNewWindowsProfile)
+                {
+                    // 密码错误或连接失败时清理本次新建的无效系统配置，避免遗留坏凭据。
+                    try { await _wifi.DeleteProfileAsync(profileName, CancellationToken.None); } catch { }
+                }
                 if (_resourcesCleaned) return result.Connected;
+
+                if (result.Connected && needsProfileSave)
+                {
+                    if (existingProfile is not null)
+                    {
+                        existingProfile.CredentialSaved = true;
+                        existingProfile.Security = authToSave;
+                        existingProfile.WindowsProfileName = profileName;
+                        existingProfile.WindowsAutoConnect = existingProfile.ParticipatesInRecovery;
+                        ProfileGrid.Items.Refresh();
+                        SaveSettings();
+                    }
+                    else if (addToRecoveryList && !_profiles.Any(p => SsidEquals(p.Ssid, targetSsid)))
+                    {
+                        _profiles.Add(new WifiProfile
+                        {
+                            Ssid = targetSsid,
+                            Priority = _profiles.Count + 1,
+                            CredentialSaved = true,
+                            Security = authToSave,
+                            Enabled = true,
+                            AutoConnect = true,
+                            WindowsAutoConnect = true
+                        });
+                        _settings.ExcludedWifiSsids.RemoveAll(item => SsidEquals(item, targetSsid));
+                        RenumberProfiles();
+                        SaveSettings();
+                    }
+                    RefreshNearbyPriorityMarkers();
+                    UpdateEmptyStates();
+                    UpdateWifiSelectionUi();
+                }
+
                 if (result.Report is { } report) ApplyReport(report, ConnectivityReportOrigin.Manual);
                 var key = !result.Connected ? string.IsNullOrWhiteSpace(result.Error) ? "ManualWifiFailed" : "ManualWifiRejected"
                     : result.Report?.Ok == true ? "ManualWifiConnected" : "ManualWifiNoInternet";
-                var message = string.Format(_localizer.T(key), profile.Ssid);
+                var message = string.Format(_localizer.T(key), targetSsid);
                 if (!string.IsNullOrWhiteSpace(result.Error)) message += " " + result.Error;
                 completedMessage = message;
                 SetWifiSelectionMessage(message);
@@ -1734,7 +1845,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             SetWifiSelectionVisual(false);
         }
 
-        var actions = WifiActionAvailability.Create(_profiles, profile, nearby?.Ssid, _isNetworkActionRunning);
+        var actions = WifiActionAvailability.Create(_profiles, profile, nearby?.Ssid, _isNetworkActionRunning, nearby?.IsSecure);
         AddSelectedButton.IsEnabled = actions.CanAdd;
         SetPasswordButton.IsEnabled = ImportPasswordButton.IsEnabled = actions.CanEdit;
         ConfigurePortalAuthButton.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
@@ -1745,8 +1856,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ProfileGrid.IsEnabled = !_isNetworkActionRunning;
         ConnectButton.IsEnabled = actions.CanConnect;
         ConnectButton.ToolTip = _localizer.T(_isNetworkActionRunning ? "ManualNetworkRunning"
-            : actions.ConnectTarget is null ? "SelectProfileFirst"
-            : actions.ConnectTarget.CredentialSaved ? "ConnectWifiTip" : "WifiConnectNeedCredential");
+            : actions.ConnectMode switch
+            {
+                WifiConnectMode.SavedProfile => "ConnectWifiTip",
+                WifiConnectMode.DirectOpen => "ConnectOpenWifiTip",
+                WifiConnectMode.PromptCredential => "ConnectPromptPasswordTip",
+                _ => "SelectProfileFirst"
+            });
         System.Windows.Automation.AutomationProperties.SetHelpText(ConnectButton, ConnectButton.ToolTip.ToString());
         ToolTipService.SetShowOnDisabled(ConnectButton, true);
         if (_isNetworkActionRunning && _networkActionStatusKey is not null)
@@ -2004,6 +2120,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         StartMinimizedToTrayCheckBox.IsChecked = _settings.StartMinimizedToTray;
         IpInfoAutoQueryCheckBox.IsChecked = _settings.AutoQueryPublicIpOnOpen;
         MultiTargetView.SetAutoRun(_settings.AutoRunMultiTargetOnOpen);
+        AutoScanWifiMenuItem.IsChecked = _settings.AutoScanWifiOnOpen;
         SelectComboByTag(LanguageComboBox, _settings.Language);
         SelectComboByTag(ThemeComboBox, _settings.Theme);
         SelectComboByTag(CloseBehaviorComboBox, _settings.CloseBehavior);
