@@ -215,15 +215,19 @@ sudo systemctl status netguardian-coordinator
    docker compose exec coordinator sh -c '[ -f /var/lib/netguardian-coordinator/revoked-pairs.json ] && cat /var/lib/netguardian-coordinator/revoked-pairs.json' > "revoked-pairs.backup.${TS}.json"
    chmod 600 "pairs.backup.${TS}.json" "revoked-pairs.backup.${TS}.json"
    ```
-2. **保留旧镜像标签并构建新版本**：
+2. **按运行中容器的实际镜像 ID 备份旧版本，并构建新版本**：
    ```bash
-   # 先把当前运行镜像打上 previous 备份标签，再在 .env 中将 NG_COORD_IMAGE_TAG 更新为目标版本（与 Directory.Build.props 一致）
-   docker tag "netguardian-coordinator:${NG_COORD_IMAGE_TAG:-local}" netguardian-coordinator:previous
+   # 直接按当前运行容器的镜像 ID 备份，避免依赖宿主机 Shell 环境变量或历史固定标签
+   running_image="$(docker inspect --format '{{.Image}}' netguardian-coordinator)" || exit 1
+   docker tag "$running_image" netguardian-coordinator:previous || exit 1
+   # 若当前 Shell 曾导出过 NG_COORD_IMAGE_TAG，先取消导出，确保 .env 中的新标签生效
+   unset NG_COORD_IMAGE_TAG
+   # 在 .env 中将 NG_COORD_IMAGE_TAG 更新为目标版本（建议与 Directory.Build.props 一致）后再构建启动
    docker compose up -d --build
    docker compose ps
    ```
 3. **验证**：加载 `.env` 后执行 `health` 与 `list-pairs` 确认服务健康且已有有效配对保留。
-4. **回滚**：若新版本异常，恢复镜像标签（`docker tag netguardian-coordinator:previous netguardian-coordinator:<目标版本>`），执行 `docker compose up -d --no-build` 并复核健康状态；仅在 `pairs.json` 损坏时才还原备份的 `pairs.json`，同时**保留数据卷中最新的 `revoked-pairs.json`**（仅在整卷丢失灾备重建时才同时恢复 `revoked-pairs.backup.*.json`）。
+4. **回滚**：若新版本异常，先 `unset NG_COORD_IMAGE_TAG`，将备份镜像重新标记回目标回滚标签（例如 `docker tag netguardian-coordinator:previous netguardian-coordinator:<回滚版本>`，并将 `.env` 中的 `NG_COORD_IMAGE_TAG` 设为 `<回滚版本>` 或直接设为 `previous`），执行 `docker compose up -d --no-build` 并复核健康状态；仅在 `pairs.json` 损坏时才还原备份的 `pairs.json`，同时**保留数据卷中最新的 `revoked-pairs.json`**（仅在整卷丢失灾备重建时才同时恢复 `revoked-pairs.backup.*.json`）。
 
 ### 6.2 Linux systemd 升级与回滚
 

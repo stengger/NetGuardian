@@ -770,42 +770,73 @@ public sealed class PeerViewTests
             int? rateLimit = null, int? ipRateLimit = null, int? leaseSeconds = null)
         {
             var directory = System.IO.Directory.CreateTempSubdirectory(tempPrefix);
-            var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
-            var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
-            var options = new CoordinatorOptions
+            System.Security.Cryptography.X509Certificates.X509Certificate2? cert = null;
+            Microsoft.AspNetCore.Builder.WebApplication? server = null;
+            try
             {
-                ListenUrl = "https://127.0.0.1:0",
-                PublicUrl = "https://127.0.0.1:0",
-                PinServerCertificate = true,
-                DataDirectory = Path.Combine(directory.FullName, "srv"),
-                AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
-                InMemoryCertificate = cert
-            };
-            if (rateLimit is { } rl) options.RateLimitPerMinute = rl;
-            if (ipRateLimit is { } irl) options.IpRateLimitPerMinute = irl;
-            if (leaseSeconds is { } ls) options.LeaseSeconds = ls;
-            var server = CoordinatorAppBuilder.Build(options);
-            await server.StartAsync();
-            var url = CoordinatorInvitation.NormalizeServerUrl(
-                server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
-            return new TestCoordinatorServer(directory, server, cert, adminToken, certPin, url);
+                var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+                var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+                var options = new CoordinatorOptions
+                {
+                    ListenUrl = "https://127.0.0.1:0",
+                    PublicUrl = "https://127.0.0.1:0",
+                    PinServerCertificate = true,
+                    DataDirectory = Path.Combine(directory.FullName, "srv"),
+                    AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+                    InMemoryCertificate = cert
+                };
+                if (rateLimit is { } rl) options.RateLimitPerMinute = rl;
+                if (ipRateLimit is { } irl) options.IpRateLimitPerMinute = irl;
+                if (leaseSeconds is { } ls) options.LeaseSeconds = ls;
+                server = CoordinatorAppBuilder.Build(options);
+                await server.StartAsync();
+                var url = CoordinatorInvitation.NormalizeServerUrl(
+                    server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+                return new TestCoordinatorServer(directory, server, cert, adminToken, certPin, url);
+            }
+            catch
+            {
+                if (server is not null)
+                {
+                    try
+                    {
+                        using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await server.StopAsync(stopCts.Token);
+                    }
+                    catch { }
+                    try { await server.DisposeAsync(); } catch { }
+                }
+                cert?.Dispose();
+                if (directory.Exists) directory.Delete(true);
+                throw;
+            }
         }
 
         public async Task StopServerAsync()
         {
             if (_stopped) return;
             _stopped = true;
-            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            try { await _server.StopAsync(stopCts.Token); } catch { }
+            try
+            {
+                using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await _server.StopAsync(stopCts.Token);
+            }
+            catch { }
             await _server.DisposeAsync();
         }
 
         public async ValueTask DisposeAsync()
         {
-            await StopServerAsync();
-            _cert.Dispose();
-            if (Directory.Exists) Directory.Delete(true);
+            try
+            {
+                await StopServerAsync();
+            }
+            finally
+            {
+                _cert.Dispose();
+                if (Directory.Exists) Directory.Delete(true);
+            }
         }
     }
 }
