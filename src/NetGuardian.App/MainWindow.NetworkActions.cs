@@ -106,7 +106,7 @@ public partial class MainWindow
         UpdateDnsApplyAvailability();
         DnsFlushButton.IsEnabled = !_isNetworkActionRunning && !_isApplyingDns;
         UpdateRenewAvailability();
-        AddManualButton.IsEnabled = !_isNetworkActionRunning;
+        AddManualMenuItem.IsEnabled = !_isNetworkActionRunning;
         if (_isNetworkActionRunning && _networkActionStatusKey is not null)
         {
             var message = _localizer.T(_networkActionStatusKey);

@@ -125,7 +125,7 @@ public sealed class RemainingResultsLayoutTests
 
     [Theory]
     [InlineData("WifiPanel", "Nearby", "ScanButton")]
-    [InlineData("WifiPanel", "Profile", "AddManualButton")]
+    [InlineData("WifiPanel", "Profile", "AddManualMenuItem")]
     [InlineData("StatusPanel", "RecentEvents", "CheckNowButton")]
     public void 补充空态复用既有文案操作并同步禁用状态(string page, string prefix, string originalName)
     {
@@ -134,13 +134,14 @@ public sealed class RemainingResultsLayoutTests
             DesktopFixture.ShowPage(window, page);
             var message = (TextBlock)window.FindName(prefix + "EmptyText");
             message.Text = "现有空状态文案"; message.Visibility = Visibility.Visible;
-            var original = (Button)window.FindName(originalName);
-            original.Content = "现有操作";
+            var original = (FrameworkElement)window.FindName(originalName);
+            if (original is MenuItem menuItem) menuItem.Header = "现有操作";
+            else ((Button)original).Content = "现有操作";
             DesktopFixture.Layout(window, 1040, 660);
             var guide = Assert.IsType<Button>(window.FindName(prefix + "EmptyAction"));
             guide.BringIntoView(); window.UpdateLayout();
             Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
-            Assert.Equal(original.Content, guide.Content);
+            Assert.Equal("现有操作", guide.Content);
             original.IsEnabled = false; window.UpdateLayout();
             Assert.False(guide.IsEnabled);
             DesktopFixture.Save(window, $"empty-extra-{prefix}.png");

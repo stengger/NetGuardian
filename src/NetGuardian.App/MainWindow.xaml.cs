@@ -1811,10 +1811,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         var actions = WifiActionAvailability.Create(
             _profiles, profile, nearby?.Ssid, _isNetworkActionRunning, nearby?.IsSecure, nearby?.Authentication);
-        AddSelectedButton.IsEnabled = actions.CanAdd;
-        SetPasswordButton.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
-        ImportPasswordButton.IsEnabled = actions.CanEdit;
-        ConfigurePortalAuthButton.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
+        AddSelectedMenuItem.IsEnabled = actions.CanAdd;
+        SetPasswordMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
+        ImportPasswordMenuItem.IsEnabled = actions.CanEdit;
+        ConfigurePortalAuthMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
         SelectedPortalStatusText.Text = SelectedPortalPresentation.Status(actions.ConnectTarget, _localizer);
         EditSelectedPortalButton.Content = _localizer.T(actions.ConnectTarget?.PortalAuth is null ? "SetPortalAuth" : "EditPortalAuth");
         RemoveButton.IsEnabled = !_isNetworkActionRunning && hasProfile;
@@ -2234,14 +2234,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         RecentEventsTitle.Text = _localizer.T("RecentEvents");
         UpdateWeeklySummary();
         ScanButton.Content = _localizer.T("Scan");
-        AddSelectedButton.Content = _localizer.T("AddSelected");
-        AddManualButton.Content = _localizer.T("AddManual");
+        AddSelectedMenuItem.Header = _localizer.T("AddSelected");
+        AddManualMenuItem.Header = _localizer.T("AddManual");
         MoveUpButton.Content = _localizer.T("MoveUp");
         MoveDownButton.Content = _localizer.T("MoveDown");
         RemoveButton.Content = _localizer.T("RemoveFromRecovery");
-        SetPasswordButton.Content = _localizer.T("SetPassword");
-        ImportPasswordButton.Content = _localizer.T("ImportPassword");
-        ConfigurePortalAuthButton.Content = _localizer.T("ConfigurePortalAuth");
+        SetPasswordMenuItem.Header = _localizer.T("SetPassword");
+        ImportPasswordMenuItem.Header = _localizer.T("ImportPassword");
+        ConfigurePortalAuthMenuItem.Header = _localizer.T("ConfigurePortalAuth");
         WifiPasswordDetails.SetUiLanguage(ProfileGrid, _localizer.Language);
         WifiPortalDetails.SetUiLanguage(ProfileGrid, _localizer.Language);
         ConnectButton.Content = _localizer.T("Connect");
@@ -2446,11 +2446,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         SetTooltip(CheckNowButton, "CheckNowTip");
         SetTooltip(ScanButton, "ScanTip");
-        SetTooltip(AddSelectedButton, "AddSelectedTip");
-        SetTooltip(SetPasswordButton, "SetPasswordTip");
-        SetTooltip(ImportPasswordButton, "ImportPasswordTip");
-        SetTooltip(ConfigurePortalAuthButton, "ConfigurePortalAuthTip");
-        SetTooltip(AddManualButton, "AddManualTip");
+        SetTooltip(AddSelectedMenuItem, "AddSelectedTip");
+        SetTooltip(SetPasswordMenuItem, "SetPasswordTip");
+        SetTooltip(ImportPasswordMenuItem, "ImportPasswordTip");
+        SetTooltip(ConfigurePortalAuthMenuItem, "ConfigurePortalAuthTip");
+        SetTooltip(AddManualMenuItem, "AddManualTip");
         SetTooltip(MoveUpButton, "MoveUpTip");
         SetTooltip(MoveDownButton, "MoveDownTip");
         SetTooltip(RemoveButton, "RemoveWifiTip");

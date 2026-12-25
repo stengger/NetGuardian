@@ -190,7 +190,7 @@ public sealed class WorkspaceReorganizationTests
             var button = (Button)window.FindName("EditSelectedPortalButton");
             button.BringIntoView(); window.UpdateLayout();
             Assert.True(button.IsVisible && button.Focusable);
-            var original = (Button)window.FindName("ConfigurePortalAuthButton");
+            var original = (MenuItem)window.FindName("ConfigurePortalAuthMenuItem");
             original.IsEnabled = false; window.UpdateLayout();
             Assert.False(button.IsEnabled);
             var profile = new WifiProfile { Ssid = "Campus" };

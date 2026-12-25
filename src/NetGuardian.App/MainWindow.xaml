@@ -219,13 +219,13 @@
                             </StackPanel>
                             <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="{DynamicResource StrokeInlineDivider}" Padding="{DynamicResource SpacingActionDivider}">
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}" Tag="{Binding ElementName=WifiMoreSources}">
+                                    <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}">
                                         <Button.ContextMenu><ContextMenu>
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[0].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[0].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTip="{Binding PlacementTarget.Tag.Children[0].ToolTip, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTipService.ShowOnDisabled="True" Click="AddSelected_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[1].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[1].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTip="{Binding PlacementTarget.Tag.Children[1].ToolTip, RelativeSource={RelativeSource AncestorType=ContextMenu}}" ToolTipService.ShowOnDisabled="True" Click="SetPassword_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[2].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[2].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ImportPassword_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[3].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[3].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="AddManual_Click" />
-                                            <MenuItem Header="{Binding PlacementTarget.Tag.Children[4].Content, RelativeSource={RelativeSource AncestorType=ContextMenu}}" IsEnabled="{Binding PlacementTarget.Tag.Children[4].IsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Click="ConfigurePortalAuth_Click" />
+                                            <MenuItem x:Name="AddSelectedMenuItem" ToolTipService.ShowOnDisabled="True" Click="AddSelected_Click" />
+                                            <MenuItem x:Name="SetPasswordMenuItem" ToolTipService.ShowOnDisabled="True" Click="SetPassword_Click" />
+                                            <MenuItem x:Name="ImportPasswordMenuItem" Click="ImportPassword_Click" />
+                                            <MenuItem x:Name="AddManualMenuItem" Click="AddManual_Click" />
+                                            <MenuItem x:Name="ConfigurePortalAuthMenuItem" Click="ConfigurePortalAuth_Click" />
                                             <Separator />
                                             <MenuItem x:Name="ForgetWifiMenuItem" IsEnabled="False" Click="ForgetWifi_Click" />
                                             <Separator />
@@ -241,13 +241,6 @@
                             <Button x:Name="MoveUpButton" Click="MoveUp_Click" Style="{StaticResource ToolbarButtonStyle}" />
                             <Button x:Name="MoveDownButton" Click="MoveDown_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
                             <Button x:Name="RemoveButton" Click="Remove_Click" Style="{StaticResource WifiToolbarDangerButtonStyle}" Margin="{DynamicResource SpacingLeadingGroupGap}" />
-                        </StackPanel>
-                        <StackPanel x:Name="WifiMoreSources" Visibility="Collapsed">
-                            <Button x:Name="AddSelectedButton" Click="AddSelected_Click" />
-                            <Button x:Name="SetPasswordButton" Click="SetPassword_Click" />
-                            <Button x:Name="ImportPasswordButton" Click="ImportPassword_Click" />
-                            <Button x:Name="AddManualButton" Click="AddManual_Click" />
-                            <Button x:Name="ConfigurePortalAuthButton" Click="ConfigurePortalAuth_Click" />
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -736,7 +729,7 @@
 
                                         <TextBlock x:Name="PriorityListTitle" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Border Style="{StaticResource SectionCountBadgeStyle}"><TextBlock Text="{Binding Items.Count, ElementName=ProfileGrid}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></Border>
-                                    </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="EditSelectedPortalButton" Click="ConfigurePortalAuth_Click" Style="{StaticResource ToolbarButtonStyle}" IsEnabled="{Binding IsEnabled, ElementName=ConfigurePortalAuthButton}" Content="{Binding Content, ElementName=ConfigurePortalAuthButton}" Margin="{DynamicResource SpacingInlineGap}"/><Button Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" ToolTip="{Binding Text, ElementName=DragHintText}" AutomationProperties.Name="{Binding Text, ElementName=DragHintText}" /></StackPanel></views:ListSectionHeader.Auxiliary>
+                                    </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="EditSelectedPortalButton" Click="ConfigurePortalAuth_Click" Style="{StaticResource ToolbarButtonStyle}" IsEnabled="{Binding IsEnabled, ElementName=ConfigurePortalAuthMenuItem}" Content="{Binding Header, ElementName=ConfigurePortalAuthMenuItem}" Margin="{DynamicResource SpacingInlineGap}"/><Button Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" ToolTip="{Binding Text, ElementName=DragHintText}" AutomationProperties.Name="{Binding Text, ElementName=DragHintText}" /></StackPanel></views:ListSectionHeader.Auxiliary>
                                     <views:ListSectionHeader.Tools>                                    <Border x:Name="WifiSelectionBar" MinHeight="{DynamicResource ToolbarControlHeight}" Padding="{DynamicResource ToolbarControlPadding}" CornerRadius="{DynamicResource CornerControl}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -749,7 +742,7 @@
                                     </Border></views:ListSectionHeader.Tools>
                                 </views:ListSectionHeader></Expander.Header>
                             <Grid>
-                                <Border Panel.ZIndex="1" Style="{StaticResource WifiEmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ProfileEmptyText}"><StackPanel><TextBlock x:Name="ProfileEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" TextAlignment="Center" Margin="{DynamicResource WifiSectionContentGap}" /><Button x:Name="ProfileEmptyAction" Style="{StaticResource ToolbarButtonStyle}" Content="{Binding Content, ElementName=AddManualButton}" IsEnabled="{Binding IsEnabled, ElementName=AddManualButton}" ToolTip="{Binding ToolTip, ElementName=AddManualButton}" Click="AddManual_Click" HorizontalAlignment="Center" /></StackPanel></Border>
+                                <Border Panel.ZIndex="1" Style="{StaticResource WifiEmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ProfileEmptyText}"><StackPanel><TextBlock x:Name="ProfileEmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" TextAlignment="Center" Margin="{DynamicResource WifiSectionContentGap}" /><Button x:Name="ProfileEmptyAction" Style="{StaticResource ToolbarButtonStyle}" Content="{Binding Header, ElementName=AddManualMenuItem}" IsEnabled="{Binding IsEnabled, ElementName=AddManualMenuItem}" ToolTip="{Binding ToolTip, ElementName=AddManualMenuItem}" Click="AddManual_Click" HorizontalAlignment="Center" /></StackPanel></Border>
                                 <DataGrid x:Name="ProfileGrid" Style="{StaticResource WifiWorkspaceListStyle}" presentation:ResultTableInteraction.DeferSingleClick="True" AutomationProperties.Name="{Binding Text, ElementName=PriorityListTitle}" AutoGenerateColumns="False" IsReadOnly="False" CanUserAddRows="False" RowStyle="{StaticResource WifiWorkspaceRowStyle}" ColumnHeaderStyle="{StaticResource WifiWorkspaceHeaderStyle}" SelectionChanged="ProfileGrid_SelectionChanged" MouseDoubleClick="ProfileGrid_MouseDoubleClick" AllowDrop="True" PreviewMouseLeftButtonDown="ProfileGrid_PreviewMouseLeftButtonDown" MouseMove="ProfileGrid_MouseMove" Drop="ProfileGrid_Drop">
                                     <DataGrid.RowDetailsTemplate><DataTemplate><StackPanel>
                                         <presentation:TableRowDetails IsCompact="True" />

@@ -396,7 +396,7 @@ public sealed class AutoLoadAndIpInfoTests
             DesktopFixture.Save(window, $"wifi-scan-failed-cached-{theme}-{language}.png");
 
             // 1b. 展开「更多」菜单并验证收口后的“验证并加入恢复列表”与“进入页面自动扫描”均完整可见且主栏无“添加选中”按钮
-            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
+            Assert.Null(window.FindName("AddSelectedButton"));
             var moreButton = (Button)window.FindName("WifiMoreButton");
             var moreMenu = moreButton.ContextMenu!;
             moreMenu.PlacementTarget = moreButton;

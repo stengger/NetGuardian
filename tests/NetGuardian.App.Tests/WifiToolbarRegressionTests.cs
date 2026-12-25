@@ -21,14 +21,14 @@ public sealed class WifiToolbarRegressionTests
             WifiWorkspaceLayoutTests.Populate(window);
             ((DataGrid)window.FindName("NearbyGrid")).SelectedIndex = addAvailable ? 0 : -1;
             ((Button)window.FindName("ConnectButton")).IsEnabled = connectAvailable;
-            ((Button)window.FindName("AddSelectedButton")).IsEnabled = addAvailable;
+            ((MenuItem)window.FindName("AddSelectedMenuItem")).IsEnabled = addAvailable;
             WifiWorkspacePresentation.ApplyActions(window, false);
             DesktopFixture.Layout(window, 1180, 758);
             var accent = (Brush)window.FindResource("WifiActionAccentBrush");
             var primary = new[] { "ScanButton", "ConnectButton" }
                 .Select(n => (Button)window.FindName(n)).Where(b => ReferenceEquals(b.Background, accent)).ToArray();
             Assert.Equal(expected, Assert.Single(primary).Name);
-            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
+            Assert.Null(window.FindName("AddSelectedButton"));
             foreach (var button in DesktopFixture.Descendants((DependencyObject)window.FindName("WifiPageActions")).OfType<Button>().Where(b => b.IsVisible))
                 Assert.Equal(32, button.ActualHeight);
             var remove = (Button)window.FindName("RemoveButton");
@@ -81,18 +81,18 @@ public sealed class WifiToolbarRegressionTests
         DesktopFixture.Run(window =>
         {
             WifiWorkspaceLayoutTests.Populate(window);
-            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "SetPasswordButton", "RemoveButton" })
-                ((Button)window.FindName(name)).IsEnabled = false;
+            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedMenuItem", "SetPasswordMenuItem", "RemoveButton" })
+                ((FrameworkElement)window.FindName(name)).IsEnabled = false;
             var localizer = new Localizer();
             WifiWorkspacePresentation.ApplyDisabledReasons(window, localizer, busy, index, null);
             Assert.Equal(localizer.T(upKey), ((Button)window.FindName("MoveUpButton")).ToolTip);
             Assert.Equal(localizer.T(downKey), ((Button)window.FindName("MoveDownButton")).ToolTip);
-            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedButton", "SetPasswordButton", "RemoveButton" })
+            foreach (var name in new[] { "MoveUpButton", "MoveDownButton", "AddSelectedMenuItem", "SetPasswordMenuItem", "RemoveButton" })
             {
-                var button = (Button)window.FindName(name);
-                Assert.False(button.IsEnabled);
-                Assert.True(ToolTipService.GetShowOnDisabled(button));
-                Assert.False(string.IsNullOrEmpty(button.ToolTip?.ToString()));
+                var control = (FrameworkElement)window.FindName(name);
+                Assert.False(control.IsEnabled);
+                Assert.True(ToolTipService.GetShowOnDisabled(control));
+                Assert.False(string.IsNullOrEmpty(control.ToolTip?.ToString()));
             }
         });
     }

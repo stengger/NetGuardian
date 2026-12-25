@@ -88,7 +88,8 @@ public sealed class NetworkOptimizationViewTests
             {
                 var exportItem = Assert.IsType<MenuItem>(exportMenu.ContextMenu.Items[1]);
                 Assert.True(exportItem.IsVisible && exportItem.ActualWidth > 0);
-                Assert.Equal(Element<Button>("ExportButton").Content, exportItem.Header);
+                Assert.Same(Element<MenuItem>("ExportMenuItem"), exportItem);
+                Assert.Equal(localizer.T("OptimizationExport"), exportItem.Header);
             }
             finally { exportMenu.ContextMenu.IsOpen = false; }
         });
@@ -118,7 +119,7 @@ public sealed class NetworkOptimizationViewTests
             Assert.Contains("不稳定", Element<TextBlock>("RoamingRatingValue").Text);
             Assert.NotEmpty(Element<Canvas>("RoamingCanvas").Children.OfType<Polyline>());
             Assert.Equal(2, Element<StackPanel>("RoamingEventRows").Children.Count);
-            Assert.True(Element<Button>("CopyButton").IsEnabled);
+            Assert.True(Element<MenuItem>("CopyMenuItem").IsEnabled);
             Assert.Contains("未检测到", Element<TextBlock>("TuningWiredStatus").Text);
             Assert.Equal(view.FindResource("StatusWarningBrush"), Element<TextBlock>("TuningWiredStatus").Foreground);
             Assert.Contains("仅可查看", Element<TextBlock>("TuningAdminStatus").Text);

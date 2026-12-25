@@ -187,7 +187,7 @@ public sealed class SmallWorkAreaTests
             Assert.Equal(0, actions.ScrollableWidth);
             var more = (Button)window.FindName("WifiMoreButton");
             Assert.True(more.IsVisible);
-            Assert.False(((Button)window.FindName("AddSelectedButton")).IsVisible);
+            Assert.Null(window.FindName("AddSelectedButton"));
             Assert.Equal(8, more.ContextMenu.Items.OfType<MenuItem>().Count());
             Assert.True(more.ContextMenu.Items.OfType<MenuItem>().Last().IsCheckable);
             actions.ScrollToRightEnd(); window.UpdateLayout();

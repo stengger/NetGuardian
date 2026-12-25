@@ -92,11 +92,11 @@ public partial class NetworkOptimizationView : UserControl
         AutomationProperties.SetName(ExportMenuButton, ExportMenuLabel.Text);
         RunButton.Content = T("Run");
         CancelButton.Content = localizer.T("Cancel");
-        BaselineButton.Content = T("Baseline");
-        RetestButton.Content = T("Retest");
-        ClearButton.Content = T("Clear");
-        CopyButton.Content = T("Copy");
-        ExportButton.Content = T("Export");
+        BaselineMenuItem.Header = T("Baseline");
+        RetestMenuItem.Header = T("Retest");
+        ClearMenuItem.Header = T("Clear");
+        CopyMenuItem.Header = T("Copy");
+        ExportMenuItem.Header = T("Export");
         RestoreDnsButton.Content = T("RestoreDns");
         AwdlToggle.Content = T("Awdl");
         AutomationProperties.SetName(AwdlToggle, T("Awdl"));
@@ -138,12 +138,12 @@ public partial class NetworkOptimizationView : UserControl
         RunButton.IsEnabled = !Busy;
         CancelButton.Visibility = Shown(_running);
         CancelButton.IsEnabled = _running && _statusKey != "OptimizationCancelling";
-        BaselineButton.IsEnabled = !Busy && (_assessment is not null || _snapshots.Current is not null);
-        RetestButton.IsEnabled = !Busy && _snapshots.Baseline is not null;
-        ClearButton.IsEnabled = !Busy && _snapshots.Baseline is not null;
+        BaselineMenuItem.IsEnabled = !Busy && (_assessment is not null || _snapshots.Current is not null);
+        RetestMenuItem.IsEnabled = !Busy && _snapshots.Baseline is not null;
+        ClearMenuItem.IsEnabled = !Busy && _snapshots.Baseline is not null;
         AwdlToggle.IsEnabled = !Busy;
-        CopyButton.IsEnabled = !Busy && HasReport;
-        ExportButton.IsEnabled = !Busy && HasReport;
+        CopyMenuItem.IsEnabled = !Busy && HasReport;
+        ExportMenuItem.IsEnabled = !Busy && HasReport;
         RestoreDnsButton.IsEnabled = !Busy && _canRestoreDns;
         UpdatePhaseTwoActions();
     }

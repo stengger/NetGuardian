@@ -141,18 +141,18 @@ public sealed class FluentNativeVisualTests
             var toolbar = Assert.IsType<WrapPanel>(view.FindName("OptimizationToolbar"));
             Assert.Equal(4, toolbar.Children.OfType<Button>().Count());
             var calls = new List<string>();
-            view.BaselineRequested += (_, _) => calls.Add("BaselineButton");
-            view.RunRequested += (_, _) => calls.Add("RetestButton");
-            view.ClearRequested += (_, _) => calls.Add("ClearButton");
-            view.CopyRequested += (_, _) => calls.Add("CopyButton");
-            view.ExportRequested += (_, _) => calls.Add("ExportButton");
+            view.BaselineRequested += (_, _) => calls.Add("BaselineMenuItem");
+            view.RunRequested += (_, _) => calls.Add("RetestMenuItem");
+            view.ClearRequested += (_, _) => calls.Add("ClearMenuItem");
+            view.CopyRequested += (_, _) => calls.Add("CopyMenuItem");
+            view.ExportRequested += (_, _) => calls.Add("ExportMenuItem");
             var language = new Localizer();
             foreach (var code in new[] { "zh-CN", "en-US" })
             {
                 language.SetLanguage(code); view.ApplyLanguage(language);
-                foreach (var (menuName, sources) in new[] {
-                    ("BaselineMenuButton", new[] { "BaselineButton", "RetestButton", "ClearButton" }),
-                    ("ExportMenuButton", new[] { "CopyButton", "ExportButton" }) })
+                foreach (var (menuName, itemNames) in new[] {
+                    ("BaselineMenuButton", new[] { "BaselineMenuItem", "RetestMenuItem", "ClearMenuItem" }),
+                    ("ExportMenuButton", new[] { "CopyMenuItem", "ExportMenuItem" }) })
                 {
                     var button = Assert.IsType<Button>(view.FindName(menuName));
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -160,19 +160,20 @@ public sealed class FluentNativeVisualTests
                     try
                     {
                         Assert.True(menu.IsOpen);
-                        Assert.Equal(sources.Length, menu.Items.Count);
-                        for (var index = 0; index < sources.Length; index++)
+                        Assert.Equal(itemNames.Length, menu.Items.Count);
+                        for (var index = 0; index < itemNames.Length; index++)
                         {
-                            var source = (Button)view.FindName(sources[index]);
+                            var namedItem = Assert.IsType<MenuItem>(view.FindName(itemNames[index]));
                             var item = Assert.IsType<MenuItem>(menu.Items[index]);
-                            source.IsEnabled = false; window.UpdateLayout();
+                            Assert.Same(namedItem, item);
+                            item.IsEnabled = false; window.UpdateLayout();
                             Assert.False(item.IsEnabled);
-                            source.IsEnabled = true; window.UpdateLayout();
-                            Assert.Equal(source.Content, item.Header);
+                            item.IsEnabled = true; window.UpdateLayout();
+                            Assert.False(string.IsNullOrWhiteSpace(item.Header?.ToString()));
                             Assert.False(string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(item)!.GetName()));
                             Assert.True(item.IsEnabled);
                             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                            Assert.Equal(sources[index], calls[^1]);
+                            Assert.Equal(itemNames[index], calls[^1]);
                         }
                     }
                     finally { menu.IsOpen = false; }
