@@ -199,24 +199,11 @@ public sealed class PeerViewTests
     [InlineData(ApplicationTheme.Dark)]
     public async Task 协调节点真实入口验证配对仅摘要降级直连恢复与撤销渲染(ApplicationTheme theme)
     {
-        var directory = Directory.CreateTempSubdirectory("ng-peer-coord-ui-");
-        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
-        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
-        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
-        {
-            ListenUrl = "https://127.0.0.1:0",
-            PublicUrl = "https://127.0.0.1:0",
-            PinServerCertificate = true,
-            DataDirectory = Path.Combine(directory.FullName, "srv"),
-            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
-            InMemoryCertificate = cert,
-            RateLimitPerMinute = 300,
-            IpRateLimitPerMinute = 600
-        });
-        await server.StartAsync();
-        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
-            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        await using var coordinator = await TestCoordinatorServer.StartAsync("ng-peer-coord-ui-", rateLimit: 300, ipRateLimit: 600);
+        var directory = coordinator.Directory;
+        var adminToken = coordinator.AdminToken;
+        var certPin = coordinator.CertPin;
+        var serverUrl = coordinator.Url;
 
         using var admin = new CoordinatorHttpClient(serverUrl, certPin);
         var created = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
@@ -321,9 +308,6 @@ public sealed class PeerViewTests
             remoteCts.Cancel();
             try { await remoteTask.WaitAsync(TimeSpan.FromSeconds(3)); }
             catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or IOException or SocketException) { }
-            await server.StopAsync();
-            await server.DisposeAsync();
-            directory.Delete(true);
         }
     }
 
@@ -373,67 +357,51 @@ public sealed class PeerViewTests
     [Fact]
     public async Task 本机撤销优先执行且在节点离线时不崩溃并提示远端未通知()
     {
-        var directory = Directory.CreateTempSubdirectory("ng-peer-revoke-ui-");
-        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
-        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
-        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
-        {
-            ListenUrl = "https://127.0.0.1:0",
-            PublicUrl = "https://127.0.0.1:0",
-            PinServerCertificate = true,
-            DataDirectory = Path.Combine(directory.FullName, "srv"),
-            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
-            InMemoryCertificate = cert
-        });
-        await server.StartAsync();
-        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
-            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        await using var coordinator = await TestCoordinatorServer.StartAsync("ng-peer-revoke-ui-");
+        var directory = coordinator.Directory;
+        var adminToken = coordinator.AdminToken;
+        var certPin = coordinator.CertPin;
+        var serverUrl = coordinator.Url;
 
         var localDir = Path.Combine(directory.FullName, "local");
         var remoteDir = Path.Combine(directory.FullName, "remote");
-        try
+        // 先完成一次真实配对并保存本地信任，随后关闭协调节点模拟节点彻底离线
+        using (var admin = new CoordinatorHttpClient(serverUrl, certPin))
         {
-            // 先完成一次真实配对并保存本地信任，随后关闭协调节点模拟节点彻底离线
-            using (var admin = new CoordinatorHttpClient(serverUrl, certPin))
-            {
-                var invite = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
-                var sA = new CoordinatedSession(new DeviceStore(localDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
-                { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
-                var sB = new CoordinatedSession(new DeviceStore(remoteDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
-                { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
-                using var pairCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                var tA = sA.RunAsync(invite.Invitation, null, pairCts.Token);
-                var tB = sB.RunAsync(invite.Invitation, null, pairCts.Token);
-                while (sA.Status.Code == null || sB.Status.Code == null) await Task.Delay(40, pairCts.Token);
-                Assert.True(sA.Confirm(sA.Status.Code!, true));
-                Assert.True(sB.Confirm(sB.Status.Code!, true));
-                while (new DeviceStore(localDir).List().Length == 0) await Task.Delay(40, pairCts.Token);
-                pairCts.Cancel();
-                try { await Task.WhenAll(tA, tB); } catch { }
-            }
-            await server.StopAsync();
-            await server.DisposeAsync();
-
-            // 节点已离线，点击撤销仍须立即删除本机信任且提示未能联系节点
-            DesktopFixture.Run(window =>
-            {
-                var view = (PeerDiagnosticsView)window.FindName("PeerView");
-                view.Initialize(localDir, null);
-                DesktopFixture.ShowPage(window, "PeerToolsTab");
-                DesktopFixture.Layout(window, 1180, 760);
-                try
-                {
-                    Assert.Single(view.Trusted.Items);
-                    Click(view.Forget);
-                    Assert.Empty(new DeviceStore(localDir).List());
-                    Assert.Empty(view.Trusted.Items);
-                    Assert.True(UiTransitionWait.UntilFrame(() => view.Notice.Text.Contains("已撤销本机信任"), 6000), view.Notice.Text);
-                }
-                finally { view.Shutdown(); }
-            }, ApplicationTheme.Dark);
+            var invite = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
+            var sA = new CoordinatedSession(new DeviceStore(localDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+            { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
+            var sB = new CoordinatedSession(new DeviceStore(remoteDir), () => null, localAddresses: () => ["127.0.0.1"], directListenPort: () => null)
+            { PairingPollInterval = TimeSpan.FromMilliseconds(200) };
+            using var pairCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var tA = sA.RunAsync(invite.Invitation, null, pairCts.Token);
+            var tB = sB.RunAsync(invite.Invitation, null, pairCts.Token);
+            while (sA.Status.Code == null || sB.Status.Code == null) await Task.Delay(40, pairCts.Token);
+            Assert.True(sA.Confirm(sA.Status.Code!, true));
+            Assert.True(sB.Confirm(sB.Status.Code!, true));
+            while (new DeviceStore(localDir).List().Length == 0) await Task.Delay(40, pairCts.Token);
+            pairCts.Cancel();
+            try { await Task.WhenAll(tA, tB); } catch { }
         }
-        finally { directory.Delete(true); }
+        await coordinator.StopServerAsync();
+
+        // 节点已离线，点击撤销仍须立即删除本机信任且提示未能联系节点
+        DesktopFixture.Run(window =>
+        {
+            var view = (PeerDiagnosticsView)window.FindName("PeerView");
+            view.Initialize(localDir, null);
+            DesktopFixture.ShowPage(window, "PeerToolsTab");
+            DesktopFixture.Layout(window, 1180, 760);
+            try
+            {
+                Assert.Single(view.Trusted.Items);
+                Click(view.Forget);
+                Assert.Empty(new DeviceStore(localDir).List());
+                Assert.Empty(view.Trusted.Items);
+                Assert.True(UiTransitionWait.UntilFrame(() => view.Notice.Text.Contains("已撤销本机信任"), 6000), view.Notice.Text);
+            }
+            finally { view.Shutdown(); }
+        }, ApplicationTheme.Dark);
     }
 
     private sealed class MemoryLogSink : ILogSink
@@ -448,22 +416,10 @@ public sealed class PeerViewTests
     [InlineData(ApplicationTheme.Dark, true, 960)]
     public async Task 协调节点超时证书错误与邀请过期在界面显示细分提示并记录脱敏日志(ApplicationTheme theme, bool english, int width)
     {
-        var directory = Directory.CreateTempSubdirectory("ng-peer-err-ui-");
-        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
-        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
-        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
-        {
-            ListenUrl = "https://127.0.0.1:0",
-            PublicUrl = "https://127.0.0.1:0",
-            PinServerCertificate = true,
-            DataDirectory = Path.Combine(directory.FullName, "srv"),
-            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
-            InMemoryCertificate = cert
-        });
-        await server.StartAsync();
-        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
-            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        await using var coordinator = await TestCoordinatorServer.StartAsync("ng-peer-err-ui-");
+        var directory = coordinator.Directory;
+        var certPin = coordinator.CertPin;
+        var serverUrl = coordinator.Url;
 
         using var blackhole = new TcpListener(IPAddress.Loopback, 0);
         blackhole.Start();
@@ -555,9 +511,6 @@ public sealed class PeerViewTests
             blackholeCts.Cancel();
             blackhole.Stop();
             await blackholeTask;
-            await server.StopAsync();
-            await server.DisposeAsync();
-            directory.Delete(true);
         }
     }
 
@@ -567,25 +520,11 @@ public sealed class PeerViewTests
     [InlineData(ApplicationTheme.Dark, true, 960)]
     public async Task 协调节点等待对端更新与同步延迟在主界面和小窗一致渲染且不污染回放(ApplicationTheme theme, bool english, int width)
     {
-        var directory = Directory.CreateTempSubdirectory("ng-peer-wait-ui-");
-        var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        using var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
-        var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
-        var server = CoordinatorAppBuilder.Build(new CoordinatorOptions
-        {
-            ListenUrl = "https://127.0.0.1:0",
-            PublicUrl = "https://127.0.0.1:0",
-            PinServerCertificate = true,
-            DataDirectory = Path.Combine(directory.FullName, "srv"),
-            AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
-            InMemoryCertificate = cert,
-            RateLimitPerMinute = 300,
-            IpRateLimitPerMinute = 600,
-            LeaseSeconds = 20
-        });
-        await server.StartAsync();
-        var serverUrl = CoordinatorInvitation.NormalizeServerUrl(
-            server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        await using var coordinator = await TestCoordinatorServer.StartAsync("ng-peer-wait-ui-", rateLimit: 300, ipRateLimit: 600, leaseSeconds: 20);
+        var directory = coordinator.Directory;
+        var adminToken = coordinator.AdminToken;
+        var certPin = coordinator.CertPin;
+        var serverUrl = coordinator.Url;
         var serverPort = new Uri(serverUrl).Port;
         using var admin = new CoordinatorHttpClient(serverUrl, certPin);
         var created = await admin.CreateInvitationAsync(adminToken, 300, CancellationToken.None);
@@ -750,10 +689,6 @@ public sealed class PeerViewTests
             catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or IOException or SocketException) { }
             try { await gateTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
             activeConnCts.Dispose();
-            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            try { await server.StopAsync(stopCts.Token); } catch { }
-            await server.DisposeAsync();
-            directory.Delete(true);
         }
     }
 
@@ -807,5 +742,70 @@ public sealed class PeerViewTests
             });
         }
         finally { directory.Delete(true); }
+    }
+
+    private sealed class TestCoordinatorServer : IAsyncDisposable
+    {
+        private readonly Microsoft.AspNetCore.Builder.WebApplication _server;
+        private readonly System.Security.Cryptography.X509Certificates.X509Certificate2 _cert;
+        private bool _stopped;
+
+        public DirectoryInfo Directory { get; }
+        public string AdminToken { get; }
+        public string CertPin { get; }
+        public string Url { get; }
+
+        private TestCoordinatorServer(DirectoryInfo directory, Microsoft.AspNetCore.Builder.WebApplication server,
+            System.Security.Cryptography.X509Certificates.X509Certificate2 cert, string adminToken, string certPin, string url)
+        {
+            Directory = directory;
+            _server = server;
+            _cert = cert;
+            AdminToken = adminToken;
+            CertPin = certPin;
+            Url = url;
+        }
+
+        public static async Task<TestCoordinatorServer> StartAsync(string tempPrefix,
+            int? rateLimit = null, int? ipRateLimit = null, int? leaseSeconds = null)
+        {
+            var directory = System.IO.Directory.CreateTempSubdirectory(tempPrefix);
+            var adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var cert = CoordinatorCli.CreateSelfSignedCertificate("127.0.0.1", 7);
+            var certPin = cert.GetCertHashString(HashAlgorithmName.SHA256).ToUpperInvariant();
+            var options = new CoordinatorOptions
+            {
+                ListenUrl = "https://127.0.0.1:0",
+                PublicUrl = "https://127.0.0.1:0",
+                PinServerCertificate = true,
+                DataDirectory = Path.Combine(directory.FullName, "srv"),
+                AdminTokenHashHex = CoordinatorProtocol.HashSecretHex(adminToken),
+                InMemoryCertificate = cert
+            };
+            if (rateLimit is { } rl) options.RateLimitPerMinute = rl;
+            if (ipRateLimit is { } irl) options.IpRateLimitPerMinute = irl;
+            if (leaseSeconds is { } ls) options.LeaseSeconds = ls;
+            var server = CoordinatorAppBuilder.Build(options);
+            await server.StartAsync();
+            var url = CoordinatorInvitation.NormalizeServerUrl(
+                server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+            return new TestCoordinatorServer(directory, server, cert, adminToken, certPin, url);
+        }
+
+        public async Task StopServerAsync()
+        {
+            if (_stopped) return;
+            _stopped = true;
+            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await _server.StopAsync(stopCts.Token); } catch { }
+            await _server.DisposeAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await StopServerAsync();
+            _cert.Dispose();
+            if (Directory.Exists) Directory.Delete(true);
+        }
     }
 }
