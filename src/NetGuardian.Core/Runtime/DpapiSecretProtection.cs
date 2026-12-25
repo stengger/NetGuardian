@@ -21,7 +21,7 @@ internal static class DpapiSecretProtection
         var plainBytes = Encoding.UTF8.GetBytes(value);
         try
         {
-            var protectedBytes = ProtectWindows(plainBytes, currentUserOnly);
+            var protectedBytes = ProtectBytes(plainBytes, Entropy, currentUserOnly);
             return Prefix + Convert.ToBase64String(protectedBytes);
         }
         finally
@@ -48,7 +48,7 @@ internal static class DpapiSecretProtection
         byte[]? plainBytes = null;
         try
         {
-            plainBytes = UnprotectWindows(protectedBytes);
+            plainBytes = UnprotectBytes(protectedBytes, Entropy);
             return Encoding.UTF8.GetString(plainBytes);
         }
         finally
@@ -59,15 +59,15 @@ internal static class DpapiSecretProtection
     }
 
     [SupportedOSPlatform("windows")]
-    private static byte[] ProtectWindows(byte[] plainBytes, bool currentUserOnly)
+    internal static byte[] ProtectBytes(byte[] plainBytes, byte[] entropy, bool currentUserOnly)
     {
         var inHandle = GCHandle.Alloc(plainBytes, GCHandleType.Pinned);
-        var entropyHandle = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
+        var entropyHandle = GCHandle.Alloc(entropy, GCHandleType.Pinned);
         var outBlob = default(DataBlob);
         try
         {
             var inBlob = new DataBlob { cbData = plainBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
-            var entropyBlob = new DataBlob { cbData = Entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
+            var entropyBlob = new DataBlob { cbData = entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
             var flags = currentUserOnly ? CryptProtectUiForbidden : CryptProtectUiForbidden | CryptProtectLocalMachine;
             if (!NativeMethods.CryptProtectData(ref inBlob, null, ref entropyBlob, IntPtr.Zero, IntPtr.Zero, flags, out outBlob))
                 throw new CryptographicException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
@@ -85,15 +85,15 @@ internal static class DpapiSecretProtection
     }
 
     [SupportedOSPlatform("windows")]
-    private static byte[] UnprotectWindows(byte[] protectedBytes)
+    internal static byte[] UnprotectBytes(byte[] protectedBytes, byte[] entropy)
     {
         var inHandle = GCHandle.Alloc(protectedBytes, GCHandleType.Pinned);
-        var entropyHandle = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
+        var entropyHandle = GCHandle.Alloc(entropy, GCHandleType.Pinned);
         var outBlob = default(DataBlob);
         try
         {
             var inBlob = new DataBlob { cbData = protectedBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
-            var entropyBlob = new DataBlob { cbData = Entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
+            var entropyBlob = new DataBlob { cbData = entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
             if (!NativeMethods.CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entropyBlob, IntPtr.Zero, IntPtr.Zero,
                     CryptProtectUiForbidden, out outBlob))
                 throw new CryptographicException(new Win32Exception(Marshal.GetLastWin32Error()).Message);

@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -57,8 +55,6 @@ public sealed class InMemoryPortalCredentialStore : IPortalCredentialStore
 /// </summary>
 public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
 {
-    private const uint CryptProtectUiForbidden = 0x01;
-    private const uint CryptProtectLocalMachine = 0x04;
     private const string RestrictedSddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     private static readonly byte[] ApplicationEntropyPrefix = "NetGuardian.PortalCredential.v1:"u8.ToArray();
 
@@ -91,7 +87,7 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
         byte[] protectedBytes;
         try
         {
-            protectedBytes = ProtectWindows(plainBytes, entropy, _useMachineScope);
+            protectedBytes = DpapiSecretProtection.ProtectBytes(plainBytes, entropy, currentUserOnly: !_useMachineScope);
         }
         finally
         {
@@ -127,7 +123,7 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
         {
             var protectedBytes = File.ReadAllBytes(path);
             if (protectedBytes.Length == 0) return false;
-            plainBytes = UnprotectWindows(protectedBytes, BuildEntropy(normalizedId));
+            plainBytes = DpapiSecretProtection.UnprotectBytes(protectedBytes, BuildEntropy(normalizedId));
             var payload = JsonSerializer.Deserialize<StoredPayload>(plainBytes);
             if (payload is null) return false;
             credential = new PortalCredential(payload.Username ?? "", payload.Password ?? "");
@@ -182,61 +178,6 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
         return string.Equals(fullBase, machine, StringComparison.OrdinalIgnoreCase);
     }
 
-    [SupportedOSPlatform("windows")]
-    private static byte[] ProtectWindows(byte[] plainBytes, byte[] entropy, bool machineScope)
-    {
-        var inHandle = GCHandle.Alloc(plainBytes, GCHandleType.Pinned);
-        var entropyHandle = GCHandle.Alloc(entropy, GCHandleType.Pinned);
-        var outBlob = default(DataBlob);
-        try
-        {
-            var inBlob = new DataBlob { cbData = plainBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
-            var entropyBlob = new DataBlob { cbData = entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
-            var flags = CryptProtectUiForbidden | (machineScope ? CryptProtectLocalMachine : 0);
-            if (!NativeMethods.CryptProtectData(ref inBlob, null, ref entropyBlob, IntPtr.Zero, IntPtr.Zero, flags, out outBlob))
-                throw new CryptographicException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
-
-            var result = new byte[outBlob.cbData];
-            Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);
-            return result;
-        }
-        finally
-        {
-            inHandle.Free();
-            entropyHandle.Free();
-            if (outBlob.pbData != IntPtr.Zero) NativeMethods.LocalFree(outBlob.pbData);
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static byte[] UnprotectWindows(byte[] protectedBytes, byte[] entropy)
-    {
-        var inHandle = GCHandle.Alloc(protectedBytes, GCHandleType.Pinned);
-        var entropyHandle = GCHandle.Alloc(entropy, GCHandleType.Pinned);
-        var outBlob = default(DataBlob);
-        try
-        {
-            var inBlob = new DataBlob { cbData = protectedBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
-            var entropyBlob = new DataBlob { cbData = entropy.Length, pbData = entropyHandle.AddrOfPinnedObject() };
-            if (!NativeMethods.CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entropyBlob, IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, out outBlob))
-                throw new CryptographicException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
-
-            var result = new byte[outBlob.cbData];
-            Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);
-            return result;
-        }
-        finally
-        {
-            inHandle.Free();
-            entropyHandle.Free();
-            if (outBlob.pbData != IntPtr.Zero)
-            {
-                for (var i = 0; i < outBlob.cbData; i++) Marshal.WriteByte(outBlob.pbData, i, 0);
-                NativeMethods.LocalFree(outBlob.pbData);
-            }
-        }
-    }
-
     private static void TryApplyRestrictedAcl(string path, bool strict)
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -269,37 +210,8 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
 
     private sealed record StoredPayload(string Username, string Password);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob
-    {
-        public int cbData;
-        public IntPtr pbData;
-    }
-
     private static class NativeMethods
     {
-        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool CryptProtectData(
-            ref DataBlob pDataIn,
-            string? szDataDescr,
-            ref DataBlob pOptionalEntropy,
-            IntPtr pvReserved,
-            IntPtr pPromptStruct,
-            uint dwFlags,
-            out DataBlob pDataOut);
-
-        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool CryptUnprotectData(
-            ref DataBlob pDataIn,
-            IntPtr ppszDataDescr,
-            ref DataBlob pOptionalEntropy,
-            IntPtr pvReserved,
-            IntPtr pPromptStruct,
-            uint dwFlags,
-            out DataBlob pDataOut);
-
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
