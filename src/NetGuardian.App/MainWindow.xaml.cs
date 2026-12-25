@@ -2716,10 +2716,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async Task<bool> IsScheduledStartupRegisteredAsync()
     {
-        using var process = CreateHiddenProcess("schtasks.exe", ["/Query", "/TN", ScheduledStartupTaskName]);
-        process.Start();
-        await process.WaitForExitAsync();
-        return process.ExitCode == 0;
+        var result = await _commandRunner.RunAsync("schtasks.exe", ["/Query", "/TN", ScheduledStartupTaskName]);
+        return result.Ok;
     }
 
     private async Task<bool> SetScheduledStartupAsync(bool register)
@@ -2785,33 +2783,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         };
         processArguments.AddRange(arguments);
 
-        using var process = CreateHiddenProcess("powershell.exe", processArguments);
-        process.Start();
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = (await outputTask + await errorTask).Trim();
-        return (process.ExitCode == 0, output);
-    }
-
-    private static Process CreateHiddenProcess(string fileName, IEnumerable<string> arguments)
-    {
-        var process = new Process();
-        process.StartInfo = new ProcessStartInfo
-        {
-            FileName = fileName,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-
-        foreach (var argument in arguments)
-        {
-            process.StartInfo.ArgumentList.Add(argument);
-        }
-
-        return process;
+        // 安全停服脚本最长等待后台优雅收尾 90 秒，这里给予 120 秒上限复用公共命令执行器。
+        var runner = ProcessCommandRunner.CreateWindowsDefault(TimeSpan.FromSeconds(120));
+        var result = await runner.RunAsync("powershell.exe", processArguments);
+        return (result.Ok, result.Output);
     }
 
     private async Task RunSystemNetworkCommandAsync(string fileName, string[] arguments, string label)
