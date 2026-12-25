@@ -59,37 +59,56 @@ internal sealed class PersistedEventLogReader
                     try
                     {
                         var journal = Path.GetFileName(path).StartsWith("events-", StringComparison.Ordinal);
-                        cursor.Read(path, () => _lastCheckOk.Remove(Path.GetDirectoryName(path)!), (offset, line) =>
-                        {
-                            if (journal)
+                        cursor.Read(
+                            path,
+                            () => _lastCheckOk.Remove(Path.GetDirectoryName(path)!),
+                            (offset, line) =>
                             {
-                                try
+                                if (journal)
                                 {
-                                    var entry = ParseJournal(path, offset, line, from, now);
-                                    if (entry is not null) KeepLatest(recovery, entry);
+                                    try
+                                    {
+                                        var entry = ParseJournal(path, offset, line, from, now);
+                                        if (entry is not null) KeepLatest(recovery, entry);
+                                    }
+                                    catch (JsonException ex) { if (errors.Count < 4) errors.Add($"{Path.GetFileName(path)}：{ex.Message}"); }
                                 }
-                                catch (JsonException ex) { if (errors.Count < 4) errors.Add($"{Path.GetFileName(path)}：{ex.Message}"); }
-                            }
-                            else
+                                else
+                                {
+                                    var match = Header.Match(line);
+                                    if (match.Success && DateTimeOffset.TryParseExact(match.Groups["time"].Value,
+                                        "yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp))
+                                    {
+                                        if (cursor.Current is not null && cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
+                                        cursor.Current = new($"{path}|{cursor.Generation}|{offset}", timestamp, match.Groups["message"].Value,
+                                            UiLogLevel.Information, UiLogSource.Background);
+                                        cursor.Changed = true;
+                                    }
+                                    else if (cursor.Current is not null)
+                                    {
+                                        if (cursor.Current.Message.Length + line.Length > FileCursor.MaxLineBytes)
+                                        {
+                                            if (cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
+                                            cursor.Current = null;
+                                            cursor.Changed = false;
+                                            if (errors.Count < 4) errors.Add($"{Path.GetFileName(path)}：单条日志详情过长，已截断后续行；完整内容可导出查看。");
+                                        }
+                                        else
+                                        {
+                                            cursor.Current = cursor.Current with { Message = cursor.Current.Message + "\n" + line };
+                                            cursor.Changed = true;
+                                        }
+                                    }
+                                }
+                            },
+                            onOversizedLine: () =>
                             {
-                                var match = Header.Match(line);
-                                if (match.Success && DateTimeOffset.TryParseExact(match.Groups["time"].Value,
-                                    "yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp))
-                                {
-                                    if (cursor.Current is not null && cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
-                                    cursor.Current = new($"{path}|{cursor.Generation}|{offset}", timestamp, match.Groups["message"].Value,
-                                        UiLogLevel.Information, UiLogSource.Background);
-                                    cursor.Changed = true;
-                                }
-                                else if (cursor.Current is not null)
-                                {
-                                    if (cursor.Current.Message.Length + line.Length > FileCursor.MaxLineBytes)
-                                        throw new IOException("单条日志详情过长，未继续加载；完整内容可导出查看。");
-                                    cursor.Current = cursor.Current with { Message = cursor.Current.Message + "\n" + line };
-                                    cursor.Changed = true;
-                                }
-                            }
-                        });
+                                if (!journal && cursor.Current is not null && cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
+                                // 清空当前多行记录，避免超长行之后的续行错误拼到前一条日志。
+                                cursor.Current = null;
+                                cursor.Changed = false;
+                                if (errors.Count < 4) errors.Add($"{Path.GetFileName(path)}：日志行过长，已跳过该行；完整内容可导出查看。");
+                            });
                         if (!journal && cursor.Current is not null && cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -220,16 +239,16 @@ internal sealed class PersistedEventLogReader
         return translated;
     }
 
-    /// <summary>复用公共增量完整行游标，保留多行详情聚合与重置状态。</summary>
+    /// <summary>复用公共增量完整行游标，保留多行详情聚合、超长行跳过与重置状态。</summary>
     private sealed class FileCursor
     {
         public const int MaxLineBytes = 256 * 1024;
-        private readonly IncrementalLineFileCursor _cursor = new(MaxLineBytes, throwOnOversizedLine: true);
+        private readonly IncrementalLineFileCursor _cursor = new(MaxLineBytes);
         public int Generation => _cursor.Generation;
         public PersistedLogEntry? Current { get; set; }
         public bool Changed { get; set; }
 
-        public void Read(string path, Action reset, Action<long, string> accept)
+        public void Read(string path, Action reset, Action<long, string> accept, Action onOversizedLine)
         {
             _cursor.Read(
                 path,
@@ -239,7 +258,8 @@ internal sealed class PersistedEventLogReader
                     Changed = false;
                     reset();
                 },
-                onLine: (_, offset, line) => accept(offset, line));
+                onLine: (_, offset, line) => accept(offset, line),
+                onOversizedLine: (_, _) => onOversizedLine());
         }
     }
 }

@@ -8,16 +8,11 @@ namespace NetGuardian.Core.Logging;
 /// <summary>增量读取各目录的月日志。仅消费完整行，按事件标识去重，旧日志原地只读。</summary>
 public sealed class IncidentHistoryReader(IEnumerable<string> directories)
 {
-    private readonly MonthlyJournalDirectoryReader<IncidentStep> _reader = new(directories, ParseStep);
-    private IReadOnlyList<IncidentSummary> _history = [];
+    private readonly MonthlyJournalDirectoryReader<IncidentStep, IReadOnlyList<IncidentSummary>> _reader =
+        new(directories, ParseStep, Build, []);
     public IReadOnlyList<string> Errors => _reader.Errors;
 
-    public IReadOnlyList<IncidentSummary> Read()
-    {
-        if (_reader.TryReadUpdated(out var steps))
-            _history = Build(steps);
-        return _history;
-    }
+    public IReadOnlyList<IncidentSummary> Read() => _reader.Read();
 
     private static IncidentStep? ParseStep(string path, long lineNumber, string line)
     {

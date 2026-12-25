@@ -4,9 +4,9 @@ namespace NetGuardian.Core.Logging;
 
 /// <summary>
 /// 增量读取单个日志文件的完整 UTF-8 行。
-/// 统一处理只读共享打开、截断/创建时间/修改时间/前 256 字节指纹变化检测、超长行限制以及跨写入的未完成行保护。
+/// 统一处理只读共享打开、截断/创建时间/修改时间/前 256 字节指纹变化检测、超长行非阻塞跳过以及跨写入的未完成行保护。
 /// </summary>
-public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024, bool throwOnOversizedLine = false)
+public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024)
 {
     public const int DefaultMaxLineBytes = 1024 * 1024;
     private const int PrefixFingerprintLength = 256;
@@ -22,7 +22,7 @@ public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024, bo
 
     public void IncrementInvalidLines() => InvalidLines++;
 
-    public bool Read(string path, Action onReset, Action<long, long, string> onLine)
+    public bool Read(string path, Action onReset, Action<long, long, string> onLine, Action<long, long>? onOversizedLine = null)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var length = file.Length;
@@ -73,11 +73,10 @@ public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024, bo
                 var end = Array.IndexOf(buffer, (byte)'\n', start, read - start);
                 var count = (end < 0 ? read : end) - start;
 
-                if (line.Length + count > maxLineBytes)
+                if (!oversized && line.Length + count > maxLineBytes)
                 {
-                    if (throwOnOversizedLine)
-                        throw new IOException("日志行过长，未继续加载；完整内容可导出查看。");
                     oversized = true;
+                    line.SetLength(0);
                 }
 
                 if (!oversized && count > 0) line.Write(buffer, start, count);
@@ -91,6 +90,7 @@ public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024, bo
                 if (oversized)
                 {
                     InvalidLines++;
+                    onOversizedLine?.Invoke(_lineNumber, lineStartOffset);
                 }
                 else
                 {
@@ -110,19 +110,25 @@ public sealed class IncrementalLineFileCursor(int maxLineBytes = 1024 * 1024, bo
 }
 
 /// <summary>
-/// 统一扫描多个日志目录中的月日志文件（events-??????.jsonl），为每个文件维护增量游标与目录消失清理。
+/// 统一扫描多个日志目录中的月日志文件（events-??????.jsonl），在同一把锁下完成增量读取、聚合与缓存发布。
 /// </summary>
-internal sealed class MonthlyJournalDirectoryReader<TItem>(
+internal sealed class MonthlyJournalDirectoryReader<TItem, TResult>(
     IEnumerable<string> directories,
     Func<string, long, string, TItem?> parseLine,
-    Action<string>? onParseFormatError = null)
+    Func<IEnumerable<TItem>, TResult> aggregate,
+    TResult initialResult)
 {
     private readonly string[] _directories = directories.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     private readonly Dictionary<string, Entry> _files = new(StringComparer.OrdinalIgnoreCase);
+    private TResult _cachedResult = initialResult;
+    private IReadOnlyList<string> _errors = [];
 
-    public IReadOnlyList<string> Errors { get; private set; } = [];
+    public IReadOnlyList<string> Errors
+    {
+        get { lock (_files) return _errors; }
+    }
 
-    public bool TryReadUpdated(out IEnumerable<TItem> allItems)
+    public TResult Read()
     {
         lock (_files)
         {
@@ -154,7 +160,6 @@ internal sealed class MonthlyJournalDirectoryReader<TItem>(
                                     catch (System.Text.Json.JsonException)
                                     {
                                         entry.Cursor.IncrementInvalidLines();
-                                        onParseFormatError?.Invoke(path);
                                     }
                                 });
                             changed |= wasReset || entry.Items.Count != startCount;
@@ -190,11 +195,13 @@ internal sealed class MonthlyJournalDirectoryReader<TItem>(
                 }
             }
 
-            Errors = errors;
-            allItems = changed
-                ? _files.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).SelectMany(kv => kv.Value.Items).ToArray()
-                : [];
-            return changed;
+            _errors = errors;
+            if (changed)
+            {
+                var snapshot = _files.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).SelectMany(kv => kv.Value.Items);
+                _cachedResult = aggregate(snapshot);
+            }
+            return _cachedResult;
         }
     }
 

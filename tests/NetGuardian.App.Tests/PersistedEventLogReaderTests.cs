@@ -175,6 +175,36 @@ public sealed class PersistedEventLogReaderTests : IDisposable
         Assert.Equal(10, store.Entries.Count(entry => entry.IsRecoveryEvent && entry.Summary.Contains("自动恢复成功")));
         Assert.Equal(4, store.Entries.Count(entry => entry.IsRecoveryEvent && entry.Summary.Contains("自动恢复未成功")));
     }
+
+    [Fact]
+    public void 超长日志行被跳过且不阻塞后续记录也不错误拼接后续续行()
+    {
+        var oversized = new string('X', 260 * 1024);
+        Write("app-20261116.log",
+            "2026-11-16 19:00:00 +08:00  [Information/Interface] 第一条正常记录\n" +
+            $"2026-11-16 19:00:01 +08:00  [Warning/Diagnostic] {oversized}\n" +
+            "超长行之后的无时间戳续行\n" +
+            "2026-11-16 19:00:02 +08:00  [Error/Recovery] 超长行之后的恢复记录\n");
+
+        var reader = Reader();
+        var first = reader.Read();
+        Assert.NotEmpty(first.Errors);
+        Assert.Equal(2, first.Entries.Count);
+        Assert.Equal("第一条正常记录", first.Entries[0].Message);
+        Assert.DoesNotContain("超长行之后的无时间戳续行", first.Entries[0].Message);
+        Assert.Equal("超长行之后的恢复记录", first.Entries[1].Message);
+
+        // 第二次读取不再卡在超长行重复报错；继续追加的新记录也能正常消费。
+        var second = reader.Read();
+        Assert.Empty(second.Errors);
+        Assert.Empty(second.Entries);
+
+        Append("app-20261116.log", "2026-11-16 19:00:03 +08:00  [Information/Network] 后续新增记录\n");
+        var third = reader.Read();
+        Assert.Empty(third.Errors);
+        Assert.Equal("后续新增记录", Assert.Single(third.Entries).Message);
+    }
+
     public void Dispose() => Directory.Delete(_directory, true);
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
