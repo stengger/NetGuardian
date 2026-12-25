@@ -3,7 +3,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/coordinator/Dockerfile
-    image: netguardian-coordinator:1.11.0
+    image: netguardian-coordinator:${NG_COORD_IMAGE_TAG:-local}
     container_name: netguardian-coordinator
     restart: unless-stopped
     read_only: true

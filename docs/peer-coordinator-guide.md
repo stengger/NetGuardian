@@ -217,8 +217,8 @@ sudo systemctl status netguardian-coordinator
    ```
 2. **保留旧镜像标签并构建新版本**：
    ```bash
-   docker tag netguardian-coordinator:1.11.0 netguardian-coordinator:previous
-   # 拉取新代码后更新 docker-compose.yml 中的镜像标签并重启
+   # 先把当前运行镜像打上 previous 备份标签，再在 .env 中将 NG_COORD_IMAGE_TAG 更新为目标版本（与 Directory.Build.props 一致）
+   docker tag "netguardian-coordinator:${NG_COORD_IMAGE_TAG:-local}" netguardian-coordinator:previous
    docker compose up -d --build
    docker compose ps
    ```

@@ -26,7 +26,10 @@ public static class CoordinatorAppBuilder
         var replay = new ReplayNonceCache(options.Clock);
         var ipRateLimiter = new SlidingWindowRateLimiter(options.Clock, options.IpRateLimitPerMinute);
         var principalRateLimiter = new SlidingWindowRateLimiter(options.Clock, options.RateLimitPerMinute);
-        var version = (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.11.0").Split('+')[0];
+        var assembly = Assembly.GetExecutingAssembly();
+        var version = (assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString(3)
+            ?? "0.0.0").Split('+')[0];
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
