@@ -24,10 +24,12 @@ public class LocalizationTests
     {
         var localizer = new Localizer();
         localizer.SetLanguage(language);
-        foreach (var key in new[] { "ActionFailedTitle", "NoAdapterRows", "NoDnsRows", "NoIpInfoRows", "NoQualityRows", "NoReportRows", "NoWebsiteRows", "ScheduledStartupDisableConfirmMessage", "ScheduledStartupDisableConfirmTitle", "Undo", "UnhandledErrorMessage", "UnhandledErrorTitle", "WifiProfileDeletedMessage", "WifiProfileDeletedTitle" })
+        foreach (var key in new[] { "ActionFailedTitle", "HomeViewAvailable", "HomeViewSelected", "LogLevelKey", "NoAdapterRows", "NoDnsRows", "NoIpInfoRows", "NoQualityRows", "NoReportRows", "NoWebsiteRows", "ScheduledStartupDisableConfirmMessage", "ScheduledStartupDisableConfirmTitle", "ScheduledStartupTimeoutStatus", "ScheduledStartupUnknownStatus", "Undo", "UnhandledErrorMessage", "UnhandledErrorTitle", "WifiProfileDeletedMessage", "WifiProfileDeletedTitle" })
         {
             Assert.Contains(key, localizer.KeysForLanguage(language));
-            Assert.False(string.IsNullOrWhiteSpace(localizer.T(key)));
+            var translated = localizer.T(key);
+            Assert.False(string.IsNullOrWhiteSpace(translated));
+            if (key != "Undo") Assert.NotEqual(key, translated);
         }
     }
 

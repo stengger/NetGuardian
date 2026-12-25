@@ -86,6 +86,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private bool _isApplyingDns;
     private bool _isSyncingWifiSelection;
     private bool _isSyncingScheduledStartup;
+    private ScheduledStartupQueryState _scheduledStartupState = ScheduledStartupQueryState.Unknown;
     private bool _isSyncingHighRiskToggle;
     private bool _isFirstRun;
     private bool _isImmediateCheckRunning;
@@ -2386,9 +2387,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         StartMonitoringOnLaunchCheckBox.Content = _localizer.T("StartMonitoringOnLaunch");
         StartMinimizedToTrayCheckBox.Content = _localizer.T("StartMinimizedToTray");
         ScheduledStartupCheckBox.Content = _localizer.T("ScheduledStartup");
-        ScheduledStartupStatusText.Text = ScheduledStartupCheckBox.IsChecked == true
-            ? _localizer.T("ScheduledStartupEnabledStatus")
-            : _localizer.T("ScheduledStartupDisabledStatus");
+        ScheduledStartupStatusText.Text = _scheduledStartupState switch
+        {
+            ScheduledStartupQueryState.Registered => _localizer.T("ScheduledStartupEnabledStatus"),
+            ScheduledStartupQueryState.NotRegistered => _localizer.T("ScheduledStartupDisabledStatus"),
+            _ => _localizer.T("ScheduledStartupUnknownStatus")
+        };
         ((ComboBoxItem)LanguageComboBox.Items[0]).Content = _localizer.T("Chinese");
         ((ComboBoxItem)LanguageComboBox.Items[1]).Content = _localizer.T("English");
         ThemeLabel.Text = _localizer.T("ThemeMode");
@@ -2699,14 +2703,31 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async Task RefreshScheduledStartupSettingAsync()
     {
-        var isRegistered = await IsScheduledStartupRegisteredAsync();
+        var mainState = await QueryScheduledTaskAsync(ScheduledStartupTaskName);
+        var watchdogState = await QueryScheduledTaskAsync($"{ScheduledStartupTaskName}-Watchdog");
+        _scheduledStartupState = mainState;
         _isSyncingScheduledStartup = true;
         try
         {
-            ScheduledStartupCheckBox.IsChecked = isRegistered;
-            ScheduledStartupStatusText.Text = isRegistered
-                ? _localizer.T("ScheduledStartupEnabledStatus")
-                : _localizer.T("ScheduledStartupDisabledStatus");
+            if (mainState == ScheduledStartupQueryState.Registered)
+            {
+                ScheduledStartupCheckBox.IsChecked = true;
+                ScheduledStartupStatusText.Text = _localizer.T("ScheduledStartupEnabledStatus");
+                if (watchdogState != ScheduledStartupQueryState.Registered)
+                {
+                    Log($"开机守护主任务已注册，但监督任务状态为 {watchdogState}，请检查任务计划程序。", UiLogLevel.Warning);
+                }
+            }
+            else if (mainState == ScheduledStartupQueryState.NotRegistered)
+            {
+                ScheduledStartupCheckBox.IsChecked = false;
+                ScheduledStartupStatusText.Text = _localizer.T("ScheduledStartupDisabledStatus");
+            }
+            else
+            {
+                // 超时或权限受限时保留原勾选值，避免误报“未启用”。
+                ScheduledStartupStatusText.Text = _localizer.T("ScheduledStartupUnknownStatus");
+            }
         }
         finally
         {
@@ -2714,10 +2735,32 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
     }
 
-    private async Task<bool> IsScheduledStartupRegisteredAsync()
+    internal enum ScheduledStartupQueryState
     {
-        var result = await _commandRunner.RunAsync("schtasks.exe", ["/Query", "/TN", ScheduledStartupTaskName]);
-        return result.Ok;
+        Registered,
+        NotRegistered,
+        Unknown
+    }
+
+    internal static ScheduledStartupQueryState ParseScheduledTaskQuery(SystemCommandResult result)
+    {
+        if (result.Ok) return ScheduledStartupQueryState.Registered;
+        if (result.ExitCode == 124) return ScheduledStartupQueryState.Unknown;
+        var output = result.Output ?? string.Empty;
+        if (output.Contains("找不到", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("cannot locate", StringComparison.OrdinalIgnoreCase))
+        {
+            return ScheduledStartupQueryState.NotRegistered;
+        }
+        return ScheduledStartupQueryState.Unknown;
+    }
+
+    private async Task<ScheduledStartupQueryState> QueryScheduledTaskAsync(string taskName)
+    {
+        var result = await _commandRunner.RunAsync("schtasks.exe", ["/Query", "/TN", taskName]);
+        return ParseScheduledTaskQuery(result);
     }
 
     private async Task<bool> SetScheduledStartupAsync(bool register)
@@ -2747,6 +2790,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             Log(result.Output);
         }
 
+        if (!result.Success && result.ExitCode == 124)
+        {
+            var mainState = await QueryScheduledTaskAsync(ScheduledStartupTaskName);
+            var watchdogState = await QueryScheduledTaskAsync($"{ScheduledStartupTaskName}-Watchdog");
+            Log($"任务脚本超时后复核结果：主任务={mainState}，监督任务={watchdogState}。", UiLogLevel.Warning);
+            ScheduledStartupStatusText.Text = _localizer.T("ScheduledStartupTimeoutStatus");
+            return false;
+        }
+
         ScheduledStartupStatusText.Text = result.Success
             ? register ? _localizer.T("ScheduledStartupEnabledStatus") : _localizer.T("ScheduledStartupDisabledStatus")
             : register ? _localizer.T("ScheduledStartupEnableFailed") : _localizer.T("ScheduledStartupDisableFailed");
@@ -2771,7 +2823,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         return null;
     }
 
-    private static async Task<(bool Success, string Output)> RunPowerShellFileAsync(string script, string[] arguments)
+    private static async Task<(bool Success, int ExitCode, string Output)> RunPowerShellFileAsync(string script, string[] arguments)
     {
         var processArguments = new List<string>
         {
@@ -2786,7 +2838,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         // 安全停服脚本最长等待后台优雅收尾 90 秒，这里给予 120 秒上限复用公共命令执行器。
         var runner = ProcessCommandRunner.CreateWindowsDefault(TimeSpan.FromSeconds(120));
         var result = await runner.RunAsync("powershell.exe", processArguments);
-        return (result.Ok, result.Output);
+        return (result.Ok, result.ExitCode, result.Output);
     }
 
     private async Task RunSystemNetworkCommandAsync(string fileName, string[] arguments, string label)

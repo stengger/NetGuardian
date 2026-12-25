@@ -114,4 +114,44 @@ public sealed class PersistedLogViewTests
             DesktopFixture.Save(window, "历史及后台日志-1180x760.png");
         });
     }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en-US")]
+    public void 首页视图状态与日志关键事件筛选在双语下解析真实文案(string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var localizer = new Localizer();
+            localizer.SetLanguage(language);
+            HomeViewPresentation.Apply(window, "standard", localizer);
+            var stdStatus = System.Windows.Automation.AutomationProperties.GetItemStatus((Button)window.FindName("HomeViewStandardButton"));
+            var minStatus = System.Windows.Automation.AutomationProperties.GetItemStatus((Button)window.FindName("HomeViewMinimalButton"));
+            Assert.NotEqual("HomeViewSelected", stdStatus);
+            Assert.NotEqual("HomeViewAvailable", minStatus);
+            Assert.False(string.IsNullOrWhiteSpace(stdStatus));
+            Assert.False(string.IsNullOrWhiteSpace(minStatus));
+
+            var level = (ComboBox)window.FindName("LogLevelComboBox");
+            var keyItem = level.Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, "Key"));
+            var label = localizer.T($"LogLevel{keyItem.Tag}");
+            Assert.NotEqual("LogLevelKey", label);
+            Assert.False(string.IsNullOrWhiteSpace(label));
+        });
+    }
+
+    [Fact]
+    public void 计划任务查询区分已注册确认不存在与超时或拒绝访问未知状态()
+    {
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.Registered,
+            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(0, "TaskName: NetGuardian")));
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.NotRegistered,
+            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "错误: 系统找不到指定的文件。")));
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.NotRegistered,
+            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "ERROR: The system cannot find the file specified.")));
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
+            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(124, "系统命令超时（30 秒）：schtasks.exe")));
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
+            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "ERROR: Access is denied.")));
+    }
 }
