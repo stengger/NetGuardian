@@ -807,8 +807,8 @@ public sealed class PeerViewTests
                     catch { }
                     try { await server.DisposeAsync(); } catch { }
                 }
-                cert?.Dispose();
-                if (directory.Exists) directory.Delete(true);
+                try { cert?.Dispose(); } catch { }
+                try { if (directory.Exists) directory.Delete(true); } catch { }
                 throw;
             }
         }
@@ -834,8 +834,8 @@ public sealed class PeerViewTests
             }
             finally
             {
-                _cert.Dispose();
-                if (Directory.Exists) Directory.Delete(true);
+                try { _cert.Dispose(); } catch { }
+                try { if (Directory.Exists) Directory.Delete(true); } catch { }
             }
         }
     }

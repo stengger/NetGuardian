@@ -86,7 +86,7 @@ internal sealed class PersistedEventLogReader
                                     }
                                     else if (cursor.Current is not null)
                                     {
-                                        if (cursor.Current.Message.Length + line.Length > FileCursor.MaxLineBytes)
+                                        if (Encoding.UTF8.GetByteCount(cursor.Current.Message) + 1 + Encoding.UTF8.GetByteCount(line) > FileCursor.MaxLineBytes)
                                         {
                                             if (cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
                                             cursor.Current = null;

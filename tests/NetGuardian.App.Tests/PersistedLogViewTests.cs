@@ -133,15 +133,16 @@ public sealed class PersistedLogViewTests
             Assert.False(string.IsNullOrWhiteSpace(minStatus));
 
             var level = (ComboBox)window.FindName("LogLevelComboBox");
+            foreach (ComboBoxItem item in level.Items)
+                item.Content = localizer.T(item.Tag?.ToString() == "all" ? "LogAllLevels" : $"LogLevel{item.Tag}");
             var keyItem = level.Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, "Key"));
-            var label = localizer.T($"LogLevel{keyItem.Tag}");
-            Assert.NotEqual("LogLevelKey", label);
-            Assert.False(string.IsNullOrWhiteSpace(label));
+            Assert.NotEqual("LogLevelKey", keyItem.Content);
+            Assert.False(string.IsNullOrWhiteSpace(keyItem.Content?.ToString()));
         });
     }
 
     [Fact]
-    public void 计划任务查询区分已注册确认不存在与超时或拒绝访问未知状态()
+    public void 计划任务查询区分已注册确认不存在与超时或拒绝访问未知状态并正确聚合双任务()
     {
         Assert.Equal(MainWindow.ScheduledStartupQueryState.Registered,
             MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(0, "TaskName: NetGuardian")));
@@ -153,5 +154,31 @@ public sealed class PersistedLogViewTests
             MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(124, "系统命令超时（30 秒）：schtasks.exe")));
         Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
             MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "ERROR: Access is denied.")));
+
+        Assert.Equal(MainWindow.ScheduledStartupEffectiveState.Enabled,
+            MainWindow.CombineScheduledStartupStates(MainWindow.ScheduledStartupQueryState.Registered, MainWindow.ScheduledStartupQueryState.Registered));
+        Assert.Equal(MainWindow.ScheduledStartupEffectiveState.Disabled,
+            MainWindow.CombineScheduledStartupStates(MainWindow.ScheduledStartupQueryState.NotRegistered, MainWindow.ScheduledStartupQueryState.NotRegistered));
+        Assert.Equal(MainWindow.ScheduledStartupEffectiveState.Unknown,
+            MainWindow.CombineScheduledStartupStates(MainWindow.ScheduledStartupQueryState.Unknown, MainWindow.ScheduledStartupQueryState.Unknown));
+        foreach (var (main, watch) in new[]
+        {
+            (MainWindow.ScheduledStartupQueryState.Registered, MainWindow.ScheduledStartupQueryState.NotRegistered),
+            (MainWindow.ScheduledStartupQueryState.Registered, MainWindow.ScheduledStartupQueryState.Unknown),
+            (MainWindow.ScheduledStartupQueryState.NotRegistered, MainWindow.ScheduledStartupQueryState.Registered),
+            (MainWindow.ScheduledStartupQueryState.NotRegistered, MainWindow.ScheduledStartupQueryState.Unknown),
+            (MainWindow.ScheduledStartupQueryState.Unknown, MainWindow.ScheduledStartupQueryState.Registered),
+            (MainWindow.ScheduledStartupQueryState.Unknown, MainWindow.ScheduledStartupQueryState.NotRegistered),
+        })
+        {
+            Assert.Equal(MainWindow.ScheduledStartupEffectiveState.Partial, MainWindow.CombineScheduledStartupStates(main, watch));
+        }
+
+        Assert.Equal("ScheduledStartupTimeoutStatus",
+            MainWindow.ResolveScheduledStartupStatusKey(MainWindow.ScheduledStartupEffectiveState.Partial, "ScheduledStartupTimeoutStatus"));
+        Assert.Equal("ScheduledStartupPartialStatus",
+            MainWindow.ResolveScheduledStartupStatusKey(MainWindow.ScheduledStartupEffectiveState.Partial));
+        Assert.Equal("ScheduledStartupUnknownStatus",
+            MainWindow.ResolveScheduledStartupStatusKey(MainWindow.ScheduledStartupEffectiveState.Unknown));
     }
 }
