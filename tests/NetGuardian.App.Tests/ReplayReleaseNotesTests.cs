@@ -78,7 +78,7 @@ public sealed class ReplayReleaseNotesTests
     [InlineData(ApplicationTheme.Light)]
     [InlineData(ApplicationTheme.Dark)]
     public void WiFi主栏精简与凭据验证事务统一版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
-        => Preview(theme, new(1, 12, 4), new(1, 12, 5), ["Wi-Fi 工具栏更简洁", "验证备用网络后尝试切回原网络", "保留已有网络设置"], "2026-12-25-release-1.12.5.md");
+        => Preview(theme, new(1, 12, 4), new(1, 12, 5), ["Wi-Fi 工具栏更简洁", "验证备用网络后尝试切回原网络", "保留已有网络设置", "双端诊断减少重复直连"], "2026-12-25-release-1.12.5.md");
 
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {

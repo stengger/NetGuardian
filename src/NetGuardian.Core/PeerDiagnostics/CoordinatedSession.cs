@@ -541,13 +541,7 @@ public sealed class CoordinatedSession(
                     lastSentReadingAt = candidateReadingAt.Value;
 
                 var nowTick = Environment.TickCount64;
-                var wasAuthorized = HasValidAuthLease;
-                var leaseSeconds = Math.Clamp(response.LeaseSeconds > 0 ? response.LeaseSeconds : 20, 10, 45);
-                Interlocked.Exchange(ref _authLeaseExpiresAtTick, nowTick + leaseSeconds * 1000L);
-                Volatile.Write(ref _currentLeaseSeconds, leaseSeconds);
-                if (!wasAuthorized) ReleaseOnce(authSignal);
-
-                ProcessIncomingEndpoints(binding, response, endpointSignal);
+                ApplyLeaseAndEndpoints(binding, response, nowTick, endpointSignal, authSignal);
                 if (!_directActive)
                     ProcessIncomingSummaries(binding, response.Envelopes);
 
@@ -694,6 +688,22 @@ public sealed class CoordinatedSession(
         }
     }
 
+    internal void ApplyLeaseAndEndpoints(
+        DeviceStore.CoordinatorBinding binding,
+        SyncPairResponse response,
+        long nowTick,
+        SemaphoreSlim endpointSignal,
+        SemaphoreSlim authSignal)
+    {
+        var wasAuthorized = HasValidAuthLease;
+        var leaseSeconds = Math.Clamp(response.LeaseSeconds > 0 ? response.LeaseSeconds : 20, 10, 45);
+        Interlocked.Exchange(ref _authLeaseExpiresAtTick, nowTick + leaseSeconds * 1000L);
+        Volatile.Write(ref _currentLeaseSeconds, leaseSeconds);
+        if (!wasAuthorized) ReleaseOnce(authSignal);
+
+        ProcessIncomingEndpoints(binding, response, endpointSignal);
+    }
+
     private void ProcessIncomingEndpoints(
         DeviceStore.CoordinatorBinding binding,
         SyncPairResponse response,
@@ -733,17 +743,15 @@ public sealed class CoordinatedSession(
             }
         }
 
-        var changed = false;
         lock (_stateGate)
         {
             var hadValid = _peerEndpoints.Length > 0 && _peerEndpointsExpiresAtUtc > nowUtc;
-            if (!EndpointsEqual(_peerEndpoints, nextEndpoints) || (!hadValid && nextEndpoints.Length > 0))
-                changed = true;
+            var changed = !EndpointsEqual(_peerEndpoints, nextEndpoints) || (!hadValid && nextEndpoints.Length > 0);
             _peerEndpoints = nextEndpoints;
             _peerEndpointsVersion = response.PeerEndpointsVersion;
             _peerEndpointsExpiresAtUtc = nextExpires;
+            if (changed) ReleaseOnce(endpointSignal);
         }
-        if (changed) ReleaseOnce(endpointSignal);
     }
 
     private void ProcessIncomingSummaries(DeviceStore.CoordinatorBinding binding, EncryptedSummaryEnvelope[] envelopes)
@@ -971,7 +979,7 @@ public sealed class CoordinatedSession(
         }
     }
 
-    private async Task CallerDirectLoopAsync(
+    internal async Task CallerDirectLoopAsync(
         DeviceStore.Trust trust,
         SemaphoreSlim endpointSignal,
         SemaphoreSlim syncSignal,
@@ -994,6 +1002,8 @@ public sealed class CoordinatedSession(
             {
                 candidates = _peerEndpointsExpiresAtUtc > DateTimeOffset.UtcNow ? _peerEndpoints.ToArray() : [];
                 lastOk = _lastSucceededEndpoint;
+                // 与地址发布共用同一把锁，只消费当前快照已包含的通知，保留连接期间的新变化。
+                endpointSignal.Wait(0);
             }
             if (candidates.Length > 1)
                 candidates = LocalAddressInspector.SortCandidates(candidates, lastOk);

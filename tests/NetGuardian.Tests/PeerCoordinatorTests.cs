@@ -21,6 +21,58 @@ namespace NetGuardian.Tests;
 public sealed class PeerCoordinatorTests : IDisposable
 {
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("ng-coord-test-");
+
+    [Fact]
+    public async Task 首次授权和地址同时就绪只尝试一次_同址到期重试且换址立即唤醒()
+    {
+        var pairId = Guid.NewGuid();
+        var binding = new DeviceStore.CoordinatorBinding("https://localhost", new string('A', 64),
+            pairId, Guid.NewGuid(), Guid.NewGuid(), new string('B', 64), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        var trust = new DeviceStore.Trust(new Device(pairId, "test", "", false, "localhost"),
+            new string('C', 64), new string('D', 64), binding);
+        using var endpointSignal = new SemaphoreSlim(0, 1);
+        using var authSignal = new SemaphoreSlim(0, 1);
+        using var syncSignal = new SemaphoreSlim(0, 1);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var attempts = new List<(int Port, long Tick)>();
+        var sessionId = Guid.NewGuid();
+        CoordinatedSession session = null!;
+        session = new CoordinatedSession(new DeviceStore(_dir.FullName), () => null, directConnectFilter: OnAttempt)
+        {
+            DirectRetryInterval = TimeSpan.FromSeconds(1),
+            AllowLoopbackDirectEndpoints = true,
+            AllowAnyDirectPort = true
+        };
+
+        void Publish(int sequence, int port)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var envelope = PeerSummaryCrypto.EncryptEndpoints(binding.E2eeKeyHex, pairId,
+                binding.PeerDeviceId, binding.LocalDeviceId, sessionId, sequence, [$"127.0.0.1:{port}"], now, TimeSpan.FromSeconds(30));
+            session.ApplyLeaseAndEndpoints(binding, new SyncPairResponse(envelope, sequence, now, [], 20),
+                Environment.TickCount64, endpointSignal, authSignal);
+        }
+
+        bool OnAttempt(IPEndPoint endpoint)
+        {
+            attempts.Add((endpoint.Port, Environment.TickCount64));
+            // 连接期间先刷新同址，第二次尝试时改址。读取候选后发生的变化不能被清掉。
+            if (attempts.Count == 1) Publish(2, 48736);
+            else if (attempts.Count == 2) Publish(3, 48737);
+            else cts.Cancel();
+            return false;
+        }
+
+        // 固定首次授权已到、地址也已发布，调用方才开始读取快照的交错顺序。
+        Publish(1, 48736);
+        await session.CallerDirectLoopAsync(trust, endpointSignal, syncSignal, authSignal, cts.Token);
+        Assert.Equal([48736, 48736, 48737], attempts.Select(a => a.Port));
+        var retryMs = attempts[1].Tick - attempts[0].Tick;
+        var changeMs = attempts[2].Tick - attempts[1].Tick;
+        Assert.True(retryMs >= 950, $"同址提前唤醒，间隔 {retryMs}ms");
+        Assert.True(changeMs < 1500, $"换址未打断第二次退避，间隔 {changeMs}ms");
+    }
+
     public void Dispose()
     {
         try { _dir.Delete(true); } catch { }
@@ -1311,7 +1363,8 @@ public sealed class PeerCoordinatorTests : IDisposable
                 diagnosticLog: line => { lock (mockLogs) mockLogs.Add(line); })
             {
                 SyncInterval = TimeSpan.FromMilliseconds(260),
-                DirectRetryInterval = TimeSpan.FromSeconds(5),
+                // 两次随机退避加限流冷却可能超过 5 秒，整个观察窗内只允许地址变化唤醒。
+                DirectRetryInterval = TimeSpan.FromSeconds(15),
                 AllowLoopbackDirectEndpoints = true,
                 AllowAnyDirectPort = true
             };
