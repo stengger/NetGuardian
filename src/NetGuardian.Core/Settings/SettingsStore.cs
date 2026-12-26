@@ -81,6 +81,26 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>仅为首次加载时确实不存在主文件和备份的实例建立默认基线。已有配置绝不在启动监控时重建。</summary>
+    public AppSettings? InitializePrimaryIfNew(AppSettings loaded)
+    {
+        lock (_syncRoot)
+        {
+            if (loaded.Source is not { Document: null, ReadOnly: false }) return null;
+            using var lease = AtomicStateFile.Acquire(Path);
+            if (TryRead(Path, out var latest, out var unavailable)) return latest;
+            if (unavailable is not null) throw unavailable;
+            if (File.Exists(Path) || File.Exists(BackupPath) || Directory.Exists(BackupPath))
+                throw new SettingsConflictException();
+
+            // 界面可能已经有未保存的编辑，首次监控只能持久化程序默认值。
+            var defaults = new AppSettings();
+            Normalize(defaults);
+            WriteAndConfirm(defaults, keepBackup: false, createOnly: true);
+            return defaults;
+        }
+    }
+
     public void Save(AppSettings settings) => Save(settings, null);
 
     /// <summary>写锁内复核业务条件，再把本次编辑合并到最新主配置。未读过文件的新实例表示显式完整写入。</summary>
@@ -108,7 +128,7 @@ public sealed class SettingsStore
                     }
                 }
                 if (allow is not null && !allow(current)) throw new OperationCanceledException();
-                WriteAndConfirm(draft, valid);
+                WriteAndConfirm(draft, valid, createOnly: !valid && draft.Source is { Document: null });
                 settings.AcceptSavedSnapshot(draft, acceptWifiModes: false);
             }
             catch (Exception ex) when (ex is not SettingsConflictException && AtomicStateFile.IsStorageError(ex))
@@ -118,10 +138,10 @@ public sealed class SettingsStore
         }
     }
 
-    private void WriteAndConfirm(AppSettings draft, bool keepBackup)
+    private void WriteAndConfirm(AppSettings draft, bool keepBackup, bool createOnly = false)
     {
         var json = SerializeForStorage(draft);
-        AtomicStateFile.Write(Path, json, keepBackup ? BackupPath : null);
+        AtomicStateFile.Write(Path, json, keepBackup ? BackupPath : null, createOnly);
         if (AtomicStateFile.Read(Path) != json) throw new IOException("无法确认已保存的配置。");
         draft.Source = new(json);
     }

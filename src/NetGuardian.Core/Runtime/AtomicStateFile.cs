@@ -18,7 +18,7 @@ internal static class AtomicStateFile
         return reader.ReadToEnd();
     });
 
-    public static void Write(string path, string text, string? backup = null)
+    public static void Write(string path, string text, string? backup = null, bool createOnly = false)
     {
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         var owned = false;
@@ -34,7 +34,7 @@ internal static class AtomicStateFile
             {
                 if (backup is null)
                 {
-                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    if (!createOnly && File.Exists(path)) File.Replace(temporary, path, null);
                     else File.Move(temporary, path);
                 }
                 else File.Replace(temporary, path, backup);

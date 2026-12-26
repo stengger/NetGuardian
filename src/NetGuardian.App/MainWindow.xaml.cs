@@ -967,6 +967,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             UpdateMonitorStatus();
             return;
         }
+        if (!SettingsEditTransaction.TryPrepareMonitoring(_store, _settings,
+            saved => PublishSavedSettings(saved), ShowSettingsFailure))
+        {
+            await ReleaseMonitorLeaseWhenIdleAsync();
+            UpdateMonitorStatus();
+            return;
+        }
         _engine.Start(checkImmediately ? null : TimeSpan.FromSeconds(30));
         if (checkImmediately) await RunCheckAsync();
     }

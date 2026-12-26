@@ -14,6 +14,56 @@ namespace NetGuardian.App.Tests;
 public sealed class SharedSettingsPresentationTests
 {
     [Theory]
+    [InlineData("空目录")]
+    [InlineData("新主配置")]
+    [InlineData("主文件占用")]
+    [InlineData("损坏")]
+    [InlineData("备份出现")]
+    public void 首启监控等待主配置落盘或回读后才放行(string scenario)
+    {
+        var root = Directory.CreateTempSubdirectory("NetGuardian-initial-monitor-");
+        try
+        {
+            var store = new SettingsStore(Path.Combine(root.FullName, "settings.json"));
+            var live = store.Load();
+            var unsaved = live.CreateSnapshot();
+            unsaved.Policy.EnableHighRiskRecovery = true;
+            if (scenario == "新主配置") new SettingsStore(store.Path).Save(new() { Theme = "dark" });
+            if (scenario == "损坏") File.WriteAllText(store.Path, "{");
+            if (scenario == "备份出现") File.WriteAllText(store.Path + ".bak", "{}");
+            using var locked = scenario == "主文件占用"
+                ? File.Open(store.Path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None) : null;
+            var errors = new List<Exception>();
+            var published = 0;
+            bool Prepare() => SettingsEditTransaction.TryPrepareMonitoring(store, live, saved =>
+            {
+                Assert.True(store.TryLoadPrimary(out _));
+                live.AcceptSavedSnapshot(saved);
+                published++;
+            }, errors.Add);
+            if (scenario is "空目录" or "新主配置")
+            {
+                Assert.True(Prepare());
+                Assert.True(Prepare());
+                Assert.Equal(1, published);
+                Assert.Empty(errors);
+                Assert.Equal(scenario == "空目录" ? "auto" : "dark", live.Theme);
+                Assert.False(store.Load().Policy.EnableHighRiskRecovery);
+                Assert.True(unsaved.Policy.EnableHighRiskRecovery);
+            }
+            else
+            {
+                Assert.False(Prepare());
+                Assert.Single(errors);
+                Assert.Equal(0, published);
+                if (scenario == "损坏") Assert.Equal("{", File.ReadAllText(store.Path));
+                if (scenario == "备份出现") Assert.False(File.Exists(store.Path));
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(false, true)]

@@ -247,6 +247,91 @@ public sealed class SharedSettingsTests : IDisposable
     }
 
     [Fact]
+    public void 初始化提交前出现未参与写锁的主文件也不得被替换()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(Store.Path, "其他实例");
+        Assert.ThrowsAny<IOException>(() => NetGuardian.Core.Runtime.AtomicStateFile.Write(
+            Store.Path, "待创建", createOnly: true));
+        Assert.Equal("其他实例", File.ReadAllText(Store.Path));
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task 首次监控前保存的默认配置允许正常重连且之后删除或破坏不会自行重建()
+    {
+        var store = Store;
+        var loaded = store.Load();
+        loaded.EnableComputerRestart = true;
+        loaded.Policy.EnableHighRiskRecovery = true;
+        loaded.Profiles.Add(new() { Ssid = "草稿", CredentialSaved = true });
+        var saved = store.InitializePrimaryIfNew(loaded);
+        Assert.NotNull(saved);
+        Assert.True(store.TryLoadPrimary(out var disk));
+        Assert.False(disk.EnableComputerRestart);
+        Assert.False(disk.Policy.EnableHighRiskRecovery);
+        Assert.Empty(disk.Profiles);
+        Assert.True(disk.Policy.EnableCurrentWifiReconnect);
+        Assert.True(disk.Policy.EnableWifiAdapterAutoEnable);
+
+        var wifi = new FakeWifiClient { CurrentSsid = "A", ConnectSucceedsFor = { "A" } };
+        var clock = new RecordingTimeProvider();
+        var tester = new FakeConnectivityTester { NextState = NetworkState.InternetIssue };
+        wifi.AfterDisconnect = () => tester.HealthySsids.Add("A");
+        using var engine = new NetGuardian.Core.Monitoring.MonitoringEngine(wifi, tester, new FakeCommandRunner(),
+            () => saved.Policy, () => saved.Profiles, clock, recoverySettings: () => store.TryLoadPrimary(out var latest) ? latest : null)
+            { SsidPollInterval = TimeSpan.Zero };
+        engine.Start();
+        for (var i = 0; i < disk.Policy.ConsecutiveFailuresBeforeRecovery; i++) await engine.CheckNowAsync();
+        Assert.Equal(["A"], wifi.ConnectAttempts);
+        tester.HealthySsids.Clear();
+        clock.Now = clock.Now.AddHours(1);
+        File.Delete(store.Path);
+        Assert.Null(store.InitializePrimaryIfNew(saved));
+        Assert.False(File.Exists(store.Path));
+        for (var i = 0; i < disk.Policy.ConsecutiveFailuresBeforeRecovery; i++) await engine.CheckNowAsync();
+        File.WriteAllText(store.Path, "{");
+        Assert.Null(store.InitializePrimaryIfNew(saved));
+        await engine.CheckNowAsync();
+        Assert.Equal("{", File.ReadAllText(store.Path));
+        Assert.Single(wifi.DisconnectAttempts);
+    }
+
+    [Fact]
+    public void 首次监控遇到另一进程已创建主文件只回读不改写()
+    {
+        var first = Store.Load();
+        var pause = DateTimeOffset.UtcNow.AddHours(2);
+        Store.Save(new AppSettings { Theme = "dark", Policy = new() { PauseRecoveryUntilUtc = pause } });
+        var written = File.ReadAllBytes(Store.Path);
+        var latest = Store.InitializePrimaryIfNew(first);
+        Assert.NotNull(latest);
+        Assert.Equal(pause, latest.Policy.PauseRecoveryUntilUtc);
+        Assert.Equal("dark", latest.Theme);
+        Assert.Equal(written, File.ReadAllBytes(Store.Path));
+        Assert.False(File.Exists(Store.Path + ".bak"));
+        Assert.Null(Store.InitializePrimaryIfNew(latest));
+    }
+
+    [Fact]
+    public void 初次读取时已存在只读备份或损坏主文件不能当作首次运行()
+    {
+        Store.Save(Initial());
+        Store.Save(Initial());
+        AppSettings readOnly;
+        using (File.Open(Store.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            readOnly = Store.Load();
+        Assert.False(readOnly.EnableComputerRestart);
+        File.Delete(Store.Path + ".bak");
+        File.WriteAllText(Store.Path, "{");
+        var corrupted = Store.Load();
+        File.Delete(Store.Path);
+        Assert.Null(Store.InitializePrimaryIfNew(readOnly));
+        Assert.Null(Store.InitializePrimaryIfNew(corrupted));
+        Assert.False(File.Exists(Store.Path));
+    }
+
+    [Fact]
     public void 首次运行能创建且延迟首次保存不覆盖他人创建的配置()
     {
         var empty = Store.Load();
