@@ -35,6 +35,7 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
     private long _nextId;
     private int _disposed;
 
+    internal CancellationToken Closed => _readerCts.Token;
     public event Func<string, JsonObject, Task>? NotificationReceived;
 
     private EdgePipeProcess(
@@ -315,8 +316,11 @@ internal sealed class EdgePipeProcess : IAsyncDisposable, IDisposable
 
     private void CloseChannel(string reason, Exception? cause = null)
     {
-        if (Interlocked.CompareExchange(ref _closedReason, reason, null) is null)
-            FailAllPending(new EndOfStreamException(reason, cause));
+        if (Interlocked.CompareExchange(ref _closedReason, reason, null) is not null) return;
+        // 进程退出、页面崩溃和管道写失败都必须中止已分派的网络回调，无需等待外层释放浏览器。
+        try { _readerCts.Cancel(); }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0) { }
+        finally { FailAllPending(new EndOfStreamException(reason, cause)); }
     }
 
     private void FailAllPending(Exception ex)

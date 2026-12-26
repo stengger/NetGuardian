@@ -106,7 +106,13 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
 
         var cookies = new CookieContainer();
         using var httpClient = CreateScopedHttpClient(request.WifiAddress, request.WifiInterfaceIndex, cookies);
-        var forwarder = new PortalHttpForwarder(config, httpClient, markers, inspectOnly: false, uriMapper: _uriMapper);
+        var forwarder = new PortalHttpForwarder(config, httpClient, markers, inspectOnly: false, uriMapper: _uriMapper)
+        {
+            AuthorizeSubmission = request.AuthorizeSubmission,
+            SubmissionStarted = request.SubmissionStarted
+        };
+        PortalAuthResult Revoked() => new(PortalAuthOutcome.AuthorizationChanged,
+            "自动认证许可或网络已变化，未发送表单。", sanitizedEntry);
 
         var profileDir = Path.Combine(_tempRoot, "NetGuardian-Portal-" + Guid.NewGuid().ToString("N"));
         try
@@ -158,6 +164,10 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
             // 记录提交前可见文本，避免将登录页原本存在的静态帮助/说明文字误判为提交后的拒绝提示。
             var beforeSubmitBody = await EvaluateStringAsync(edge, sessionId, "document.body ? document.body.innerText.slice(0, 1500) : ''", cancellationToken);
 
+            // 受限直填会将凭据交给页面。页面加载和控件检查之后仍须复核，再由转发器在发送前复核一次。
+            if (request.AuthorizeSubmission is not null && !await request.AuthorizeSubmission(cancellationToken))
+                return Revoked();
+            cancellationToken.ThrowIfCancellationRequested();
             var fillAndSubmitResult = await EvaluateJsonAsync(
                 edge,
                 sessionId,
@@ -173,6 +183,7 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 edge.ThrowIfClosed();
+                if (forwarder.AuthorizationChanged) return Revoked();
                 if (forwarder.PayloadTransformed)
                     return new PortalAuthResult(PortalAuthOutcome.PayloadTransformed, forwarder.FailureDetail ?? "凭据在页面中被变换，已停止提交。", sanitizedEntry);
                 if (forwarder.SubmitTargetBlocked)
@@ -184,6 +195,7 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
                 await Task.Delay(60, cancellationToken);
             }
 
+            if (forwarder.AuthorizationChanged) return Revoked();
             if (!forwarder.SubmitAttempted)
                 return new PortalAuthResult(PortalAuthOutcome.Failed, "点击提交后未观察到任何表单请求。", sanitizedEntry);
 
@@ -354,6 +366,9 @@ public sealed class EdgeCdpPortalAuthenticator : IPortalAuthenticator
             return;
         }
 
+        // 管道通知独立分派。页面关闭时取消在途的复核，不能让迟到的回调再提交。
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, edge.Closed);
+        token = lifetime.Token;
         var forwarded = await forwarder.ForwardAsync(new PortalForwardedRequest(method, uri, headers, postData), token);
         if (!forwarded.Allowed)
         {

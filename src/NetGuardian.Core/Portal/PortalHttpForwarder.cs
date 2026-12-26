@@ -47,6 +47,10 @@ internal sealed class PortalHttpForwarder
     private readonly bool _inspectOnly;
     private int _blockedRequests;
     private int _submitSlot;
+    private int _submitIssued;
+    private int _authorizationChanged;
+    internal Func<CancellationToken, Task<bool>>? AuthorizeSubmission { get; init; }
+    internal Action? SubmissionStarted { get; init; }
     private int _submitTargetBlocked;
     private int _payloadTransformed;
     private int _tlsOrTransportFailed;
@@ -70,7 +74,8 @@ internal sealed class PortalHttpForwarder
     }
 
     public int BlockedRequests => Volatile.Read(ref _blockedRequests);
-    public bool SubmitAttempted => Volatile.Read(ref _submitSlot) != 0;
+    public bool SubmitAttempted => Volatile.Read(ref _submitIssued) != 0;
+    public bool AuthorizationChanged => Volatile.Read(ref _authorizationChanged) != 0;
     public bool SubmitCompleted => Volatile.Read(ref _submissionOutcome) is not null;
     public bool SubmitTargetBlocked => Volatile.Read(ref _submitTargetBlocked) != 0;
     public bool PayloadTransformed => Volatile.Read(ref _payloadTransformed) != 0;
@@ -171,6 +176,19 @@ internal sealed class PortalHttpForwarder
 
         try
         {
+            if (isSubmission)
+            {
+                // 独占提交名额后再复核。等待期间到达的重复请求、撤权或取消都不能绕过检查。
+                if (AuthorizeSubmission is not null && !await AuthorizeSubmission(token))
+                {
+                    Interlocked.Increment(ref _blockedRequests);
+                    Volatile.Write(ref _authorizationChanged, 1);
+                    return Denied("自动认证许可或网络已变化，未发送表单。");
+                }
+                token.ThrowIfCancellationRequested();
+                Volatile.Write(ref _submitIssued, 1);
+                SubmissionStarted?.Invoke();
+            }
             using var response = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token);
             var body = await ReadBoundedBytesAsync(response.Content, MaxResponseBytes, token);
             var responseHeaders = new List<KeyValuePair<string, string>>();

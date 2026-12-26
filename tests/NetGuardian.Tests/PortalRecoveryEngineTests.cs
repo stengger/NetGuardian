@@ -378,9 +378,12 @@ public sealed class PortalRecoveryEngineTests
     [InlineData("改来源")]
     [InlineData("换接口")]
     [InlineData("换网")]
+    [InlineData("原配置不符")]
     public async Task 门户认证通知后按最新配置和原出口决定是否仍可提交(string change)
     {
         var wifi = new FakeWifiClient { CurrentSsid = "A", ConnectedAdapterName = "无线 2" };
+        if (change == "原配置不符")
+            wifi.ReadConnection = () => new(true, true, "A", "无线 2") { WindowsProfileName = "其他" };
         var tester = new PortalAwareTester
         {
             NextStateBySsid = { ["A"] = (NetworkState.InternetIssue, PortalEvidence.Redirect, new Uri("https://portal.campus.invalid/login")) }

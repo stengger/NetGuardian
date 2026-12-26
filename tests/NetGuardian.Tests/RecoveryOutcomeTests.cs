@@ -152,6 +152,32 @@ public sealed class RecoveryOutcomeTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 同接口同名网络关联到其他系统配置不得认领为目标恢复(bool reconnect)
+    {
+        _policy.EnableAutoSwitch = !reconnect;
+        _policy.EnableCurrentWifiReconnect = reconnect;
+        _wifi.CurrentSsid = "A";
+        var target = reconnect ? "A" : "B";
+        _profiles.Add(new() { Ssid = target, WindowsProfileName = "目标", CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible(target));
+        _wifi.ConnectHandler = (ssid, _) =>
+        {
+            _wifi.ReadConnection = () => new(true, true, ssid, "Wi-Fi") { WindowsProfileName = "手动选择" };
+            return Task.FromResult(true);
+        };
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(
+            _wifi.ConnectAttempts.Count == 0 ? NetworkState.InternetIssue : NetworkState.Healthy, ssid)));
+        await engine.CheckNowAsync();
+        Assert.Equal(target, Assert.Single(_wifi.ConnectAttempts));
+        Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(_rounds).Outcome);
+        Assert.Empty(_profilesRecorded);
+        Assert.DoesNotContain(_checks, c => c.Report.Ok);
+        Assert.Equal(AlertEventKind.OfflineDetected, Assert.Single(_alerts).EventKind);
+    }
+
+    [Theory]
     [InlineData("接口改变")]
     [InlineData("网络改变")]
     [InlineData("查询失败")]

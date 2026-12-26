@@ -20,7 +20,8 @@ public enum PortalAuthOutcome
     BrowserUnavailable,
     TimedOut,
     Cancelled,
-    Failed
+    Failed,
+    AuthorizationChanged
 }
 
 public sealed record PortalAuthRequest(
@@ -28,7 +29,12 @@ public sealed record PortalAuthRequest(
     PortalAuthConfig Config,
     Uri? DiscoveredEntryUri,
     IPAddress? WifiAddress,
-    int? WifiInterfaceIndex);
+    int? WifiInterfaceIndex)
+{
+    // 仅用于自动恢复。手动试登有独立的授权与验证流程，不依赖监控是否开启。
+    internal Func<CancellationToken, Task<bool>>? AuthorizeSubmission { get; init; }
+    internal Action? SubmissionStarted { get; init; }
+}
 
 public sealed record PortalAuthResult(
     PortalAuthOutcome Outcome,

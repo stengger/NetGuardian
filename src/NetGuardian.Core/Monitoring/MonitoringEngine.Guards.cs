@@ -14,6 +14,11 @@ public sealed partial class MonitoringEngine
         public static WifiTarget From(WifiProfile profile) =>
             new(profile.Ssid, profile.ConnectionProfileName, true, profile.IsRecoveryCandidate);
 
+        // Windows 有时不提供配置名。能读取时必须与目标一致，不能把手动选择的同名网络认作本次请求。
+        public bool MatchesConnection(WifiConnectionInfo connection) =>
+            connection is { ReadSucceeded: true, Connected: true } && connection.Ssid == Ssid
+            && (connection.WindowsProfileName is null || connection.WindowsProfileName == ProfileName);
+
         public bool Matches(IEnumerable<WifiProfile> profiles)
         {
             var current = profiles.Where(p => p.Ssid == Ssid).Take(2).ToArray();
@@ -38,7 +43,7 @@ public sealed partial class MonitoringEngine
         public bool Failback { get; set; }
         public bool Issued { get; set; }
         public bool Stopped { get; set; }
-        public string? RequestedSsid { get; set; }
+        public WifiTarget? Requested { get; set; }
     }
 
     private RecoveryRound CaptureRound(WifiConnectionInfo? connection)
@@ -95,13 +100,13 @@ public sealed partial class MonitoringEngine
     {
         var current = await ReadConnectionAsync(token);
         var expected = round.Route;
-        var requested = round.RequestedSsid;
+        var requested = round.Requested;
         if (SameRoute(expected, current) ||
             requested is not null && current.ReadSucceeded && expected is not null && SameInterface(expected, current)
-            && (!current.Connected || current.Ssid == requested))
+            && (!current.Connected || requested.MatchesConnection(current)))
         {
             round.Route = current;
-            round.RequestedSsid = null;
+            round.Requested = null;
             return true;
         }
         return StopRecovery(round, "无线出口已更换或无法确认，停止本轮恢复。");
@@ -192,7 +197,7 @@ public sealed partial class MonitoringEngine
             if (!after.Connected)
             {
                 round.Route = after;
-                round.RequestedSsid = target.Ssid;
+                round.Requested = target;
                 accepted = await _wifi.ConnectOnInterfaceAsync(adapter!, target.ProfileName, target.Ssid, cleanup.Token);
             }
             token.ThrowIfCancellationRequested();

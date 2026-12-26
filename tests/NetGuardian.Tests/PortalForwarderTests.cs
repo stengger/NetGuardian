@@ -137,6 +137,44 @@ public sealed class PortalForwarderTests
         Assert.Single(handler.Requests);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 授权复核等待期间撤权或取消时不得发送也不得重复占用名额(bool cancel)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var sends = 0;
+        using var client = new HttpClient(new RecordingHandler((_, _) =>
+        {
+            Interlocked.Increment(ref sends);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var forwarder = new PortalHttpForwarder(CreateConfig(), client)
+        {
+            AuthorizeSubmission = _ => { entered.TrySetResult(); return release.Task; },
+            SubmissionStarted = () => Interlocked.Increment(ref attempts)
+        };
+        using var token = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = new PortalForwardedRequest("POST", new Uri("https://portal.example.edu/sign-in"),
+            new Dictionary<string, string>(), "consent=1");
+        var first = forwarder.ForwardAsync(request, token.Token);
+        await entered.Task.WaitAsync(token.Token);
+        Assert.False(forwarder.SubmitAttempted);
+        Assert.False((await forwarder.ForwardAsync(request, token.Token)).Allowed);
+        if (cancel) token.Cancel();
+        release.SetResult(cancel);
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        else Assert.False((await first).Allowed);
+        Assert.Equal(!cancel, forwarder.AuthorizationChanged);
+        Assert.False((await forwarder.ForwardAsync(request, CancellationToken.None)).Allowed);
+        Assert.False(forwarder.SubmitAttempted);
+        Assert.False(forwarder.SubmitCompleted);
+        Assert.Equal(0, attempts);
+        Assert.Equal(0, sends);
+    }
+
     [Fact]
     public async Task 并发双提交仅放行一次且提交完成时拒绝结论已发布()
     {

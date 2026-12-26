@@ -936,14 +936,14 @@ public sealed partial class MonitoringEngine : IDisposable
                     validationToken.ThrowIfCancellationRequested();
                     issued = true;
                     MarkAction(round);
-                    round.RequestedSsid = ssid;
+                    round.Requested = target;
                     if (attempt is not null) attempt.Issued = true;
                     return true;
                 }
                 async Task<bool> ConfirmFallback(CancellationToken ct)
                 {
                     // 没有被原生接口接受的请求不能作为出口已变化的依据。
-                    round.RequestedSsid = null;
+                    round.Requested = null;
                     return await ConfirmRouteAsync(round, ct);
                 }
                 try
@@ -956,7 +956,7 @@ public sealed partial class MonitoringEngine : IDisposable
                     if (issued) RecordIssued(round, IncidentStepKind.SwitchAttempt, ssid,
                         round.Failback ? "回切主网络或回滚" : "尝试切换 Wi-Fi");
                 }
-                if (!accepted) round.RequestedSsid = null;
+                if (!accepted) round.Requested = null;
                 if (round.Stopped) return false;
             }
             validationToken.ThrowIfCancellationRequested();
@@ -978,10 +978,11 @@ public sealed partial class MonitoringEngine : IDisposable
                 if (attempt is not null) attempt.Stage = "等待关联";
                 var connection = await WaitForSsidAsync(ssid, timeout, validationToken);
                 if (connection is null) return false;
-                if (round.Route is { AdapterName: not null } expected && !SameInterface(expected, connection))
-                    return StopRecovery(round, "关联接口与请求前的接口不同。");
+                if (!target.MatchesConnection(connection)
+                    || round.Route is { AdapterName: not null } expected && !SameInterface(expected, connection))
+                    return StopRecovery(round, "关联接口或 Windows 配置与请求的目标不同。");
                 round.Route = connection;
-                round.RequestedSsid = null;
+                round.Requested = null;
                 if (!associationRecorded)
                 {
                     Observe(IncidentStepKind.WifiAssociated, ssid, connection.AdapterName);
@@ -1135,33 +1136,62 @@ public sealed partial class MonitoringEngine : IDisposable
 
         IPAddress.TryParse(report.Ipv4, out var wifiAddress);
         Raise(EngineEventKind.RecoveryPortalAuthStarted, identity.Ssid, sanitizedOrigin);
-        var current = await ReadConnectionAsync(cancellationToken);
-        if (!SameRoute(beforeConnection, current) || !CanAttemptPortalAuth(profile)
-            || !ActionAllowed(round, cancellationToken, target: identity, validateProfiles: SamePortal))
+        async Task<bool> AuthorizeAsync(CancellationToken token)
         {
-            StopRecovery(round, "网页登录配置或连接变化，未提交凭据。");
-            return (false, true);
+            var current = await ReadConnectionAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!SameRoute(beforeConnection, current) || !identity.MatchesConnection(current)
+                || beforeConnection.Ipv4 is not null && current.Ipv4 != beforeConnection.Ipv4
+                || current.Ipv4 is not null && wifiAddress is not null && current.Ipv4 != wifiAddress.ToString())
+                return StopRecovery(round, "网页登录出口变化，未提交凭据。");
+            if (!CanAttemptPortalAuth(profile))
+                return StopRecovery(round, "网页自动认证已暂停。", RecoveryOutcome.Suppressed);
+            return ActionAllowed(round, token, target: identity, validateProfiles: SamePortal);
         }
-        MarkAction(round);
+        if (!await AuthorizeAsync(cancellationToken)) return (false, true);
 
         using var authCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         authCts.CancelAfter(timeout);
 
+        var submitted = 0;
         PortalAuthResult authResult;
         try
         {
-            var request = new PortalAuthRequest(identity.Ssid, config, report.PortalEntryUri, wifiAddress, report.WifiInterfaceIndex);
-            var authentication = _portalAuthenticator!.AuthenticateAsync(request, credential, authCts.Token);
-            RecordIssued(round, IncidentStepKind.ActionStarted, identity.Ssid, "尝试 Wi-Fi 网页认证");
-            authResult = await authentication;
+            var request = new PortalAuthRequest(identity.Ssid, config, report.PortalEntryUri, wifiAddress, report.WifiInterfaceIndex)
+            {
+                AuthorizeSubmission = AuthorizeAsync,
+                SubmissionStarted = () => Interlocked.Exchange(ref submitted, 1)
+            };
+            authResult = await _portalAuthenticator!.AuthenticateAsync(request, credential, authCts.Token);
+            // 兼容只返回结果的认证器。打开页面、等待和受阻都不能算成已发出认证请求。
+            if (authResult.Outcome is PortalAuthOutcome.Submitted or PortalAuthOutcome.CredentialsRejected or PortalAuthOutcome.AccountExpired)
+                Interlocked.Exchange(ref submitted, 1);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (authCts.IsCancellationRequested && authResult.Outcome == PortalAuthOutcome.Cancelled)
+                authResult = new PortalAuthResult(PortalAuthOutcome.TimedOut, $"网页认证超过 {timeout.TotalSeconds:F0} 秒时限。", sanitizedOrigin);
+            if (authResult.Outcome == PortalAuthOutcome.TimedOut) round.Outcome = RecoveryOutcome.TimedOut;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && authCts.IsCancellationRequested)
         {
             round.Outcome = RecoveryOutcome.TimedOut;
             authResult = new PortalAuthResult(PortalAuthOutcome.TimedOut, $"网页认证超过 {timeout.TotalSeconds:F0} 秒时限。", sanitizedOrigin);
         }
+        finally
+        {
+            authCts.Cancel();
+            if (Volatile.Read(ref submitted) != 0)
+            {
+                MarkAction(round);
+                RecordIssued(round, IncidentStepKind.ActionStarted, identity.Ssid, "尝试 Wi-Fi 网页认证");
+            }
+        }
 
         Raise(EngineEventKind.RecoveryPortalAuthCompleted, identity.Ssid, authResult.Outcome.ToString(), authResult.Detail);
+        if (authResult.Outcome == PortalAuthOutcome.AuthorizationChanged)
+        {
+            StopRecovery(round, "网页认证许可已变更。", RecoveryOutcome.Suppressed);
+            return (false, true);
+        }
         if (!SamePortal(_profilesProvider()))
         {
             StopRecovery(round, "网页认证期间配置发生变化，未将结果写入新配置。");

@@ -15,7 +15,10 @@ using System.Web;
 using Microsoft.Win32.SafeHandles;
 using NetGuardian.Core.Connectivity;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Portal;
+using NetGuardian.Core.Settings;
+using NetGuardian.Core.Wifi;
 using Xunit;
 
 namespace NetGuardian.Tests;
@@ -40,7 +43,7 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
         _server.Handler = HandleRequestAsync;
     }
 
-    private EdgeCdpPortalAuthenticator CreateAuthenticator(string? edgePath = null) => new(
+    private EdgeCdpPortalAuthenticator CreateAuthenticator(string? edgePath = null, Action<Uri>? beforeForward = null) => new(
         edgePath ?? EdgeCdpPortalAuthenticator.FindEdgeExecutable(),
         _tempRoot,
         (_, _, cookies) => new HttpClient(new SocketsHttpHandler
@@ -51,6 +54,7 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
         }),
         uri =>
         {
+            beforeForward?.Invoke(uri);
             var builder = new UriBuilder(uri)
             {
                 Scheme = "http",
@@ -301,6 +305,7 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
             await process.WaitForExitAsync(cts.Token);
             var afterExit = edge.CallAsync("Browser.getVersion", cancellationToken: cts.Token);
             await Assert.ThrowsAsync<EndOfStreamException>(() => afterExit);
+            Assert.True(edge.Closed.IsCancellationRequested, "管道关闭时仍允许在途的转发继续。");
         }
         Assert.Empty(Directory.GetDirectories(_tempRoot));
     }
@@ -451,6 +456,88 @@ public sealed class EdgeCdpPortalAuthenticatorTests : IAsyncLifetime
         Assert.NotEmpty(inspection.SubmitCandidates);
 
         // 确认所有临时 Edge 用户数据目录已被清理。
+        Assert.Empty(Directory.GetDirectories(_tempRoot));
+    }
+
+    [Theory]
+    [InlineData("加载期间暂停")]
+    [InlineData("转发前暂停")]
+    [InlineData("转发前切网")]
+    [InlineData("转发前换配置")]
+    [InlineData("转发前地址改变")]
+    [InlineData("热加载前已换凭据")]
+    [InlineData("正常")]
+    public async Task 自动认证在填表和转发前均复核许可与原出口(string scenario)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var config = CreateConfig(strategy: PortalFillStrategy.ScopedBrowserFill);
+        var profile = new WifiProfile { Ssid = "CampusNet", CredentialSaved = true, PortalAuth = config };
+        var wifi = new FakeWifiClient { CurrentSsid = profile.Ssid };
+        var policy = new MonitorPolicy
+        {
+            ConsecutiveFailuresBeforeRecovery = 1, EnableAutoSwitch = false, EnableCurrentWifiReconnect = false
+        };
+        var store = new SettingsStore(Path.Combine(_tempRoot, "settings.json"));
+        store.Save(new AppSettings { Policy = policy, Profiles = [profile] }.CreateSnapshot());
+        var credentialChanged = false;
+        var credentials = new InMemoryPortalCredentialStore();
+        credentials.Save(config.CredentialId!, new(TestUser, TestPassword));
+        var entry = (await DiscoverAsync()).EntryUri;
+        var page = 0;
+        var form = 0;
+        var auth = CreateAuthenticator(beforeForward: uri =>
+        {
+            if (uri.AbsolutePath == "/portal")
+            {
+                Interlocked.Increment(ref page);
+                if (scenario == "加载期间暂停") policy.PauseRecoveryUntilUtc = DateTimeOffset.UtcNow.AddHours(1);
+            }
+            if (uri.AbsolutePath != "/sign-in") return;
+            Interlocked.Increment(ref form);
+            if (scenario == "转发前暂停") policy.PauseRecoveryUntilUtc = DateTimeOffset.UtcNow.AddHours(1);
+            if (scenario == "转发前切网") wifi.CurrentSsid = "other";
+            if (scenario == "转发前换配置")
+                wifi.ReadConnection = () => new(true, true, profile.Ssid, "Wi-Fi") { WindowsProfileName = "manual" };
+            if (scenario == "转发前地址改变")
+                wifi.ReadConnection = () => new(true, true, profile.Ssid, "Wi-Fi", Ipv4: "192.0.2.30");
+            if (scenario == "热加载前已换凭据")
+                credentialChanged = new SettingsStore(store.Path).TryUpdatePrimary(settings =>
+                {
+                    settings.Profiles.Single().PortalAuth!.CredentialId = Guid.NewGuid().ToString("N");
+                    return true;
+                }, out _);
+        });
+        var tester = new ScriptedTester((ssid, _) => Task.FromResult(new ConnectivityReport
+        {
+            CurrentSsid = ssid, Ipv4 = "127.0.0.1", WifiInterfaceIndex = 1, PortalEntryUri = entry,
+            State = _pass ? NetworkState.Healthy : NetworkState.InternetIssue,
+            PortalEvidence = _pass ? PortalEvidence.None : PortalEvidence.Redirect
+        }));
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => policy, () => [profile],
+            portalAuthenticator: auth, portalCredentials: credentials,
+            recoverySettings: () => store.TryLoadPrimary(out var latest) ? latest : null);
+        var rounds = new List<RecoveryCompletedEventArgs>();
+        engine.RecoveryCompleted += (_, result) => rounds.Add(result);
+        engine.Start();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await engine.CheckNowAsync(limit.Token);
+        Assert.Equal(1, page);
+        Assert.Equal(scenario == "热加载前已换凭据", credentialChanged);
+        Assert.Equal(scenario == "加载期间暂停" ? 0 : 1, form);
+        var allowed = scenario == "正常";
+        Assert.Equal(allowed ? 1 : 0, _submissions.Count);
+        var round = Assert.Single(rounds);
+        Assert.Equal(allowed, round.Issued);
+        Assert.Equal(allowed, round.ReportSuccess);
+        Assert.False(round.ReportFailure);
+        var expected = scenario switch
+        {
+            "正常" => RecoveryOutcome.Recovered,
+            "转发前切网" or "转发前换配置" or "转发前地址改变" => RecoveryOutcome.Inconclusive,
+            _ => RecoveryOutcome.Suppressed
+        };
+        Assert.Equal(expected, round.Outcome);
+        if (!allowed) Assert.Null(engine.RecoveryCooldownUntilUtc);
         Assert.Empty(Directory.GetDirectories(_tempRoot));
     }
 
