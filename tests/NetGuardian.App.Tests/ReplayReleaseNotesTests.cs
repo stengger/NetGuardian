@@ -92,14 +92,40 @@ public sealed class ReplayReleaseNotesTests
     public void 备用网络验证版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 12, 6), new(1, 12, 7), ["连接与添加备用网络", "设置密码与改名", "取消与恢复", "联网与保存结果"], "2026-12-26-release-1.12.7.md");
 
-    private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 恢复安全版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 12, 7), new(1, 12, 8),
+            ["共享配置保存", "自动恢复前复核", "恢复结果与告警", "无人值守体检", "整机重启保护"],
+            "2026-12-27-release-1.12.8.md", language);
+
+    private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
+        string? language = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
         var notes = File.ReadAllText(Path.Combine(root, "docs", fileName ?? $"2026-12-23-release-{version}.md"));
         DesktopFixture.Run(window =>
         {
             var text = new Localizer();
-            DesktopFixture.ShowPage(window, "SettingsPanel");
+            var suffix = language is null ? theme.ToString() : $"{theme}-{language}";
+            if (language is not null)
+            {
+                text.SetLanguage(language);
+                DesktopFixture.SetLabels(window, text);
+                ((TextBlock)window.FindName("TrayTitle")).Text = text.T("SettingsStartup");
+                ((TextBlock)window.FindName("UserLogonStartupStatusText")).Text = text.T("UserLogonStartupDisabled");
+                foreach (var key in new[] { "StartOnUserLogon", "StartMinimizedToTray", "StartMonitoringOnLaunch" })
+                    ((ContentControl)window.FindName(key + "CheckBox")).Content = text.T(key);
+                var controls = new UpdateSettingsControls(
+                    (Wpf.Ui.Controls.ToggleSwitch)window.FindName("AutoDownloadUpdatesCheckBox"),
+                    (Wpf.Ui.Controls.ToggleSwitch)window.FindName("ShowReleaseNotesAfterUpdateCheckBox"),
+                    (TextBlock)window.FindName("AutoDownloadUpdatesDescription"), new(), _ => throw new InvalidOperationException());
+                controls.ApplyLanguage(text);
+            }
+            PanelNavigationPresenter.Show(window, "SettingsPanel", text);
             using var session = new UpdateSession(new Feed(notes, version), old);
             session.CheckAsync().GetAwaiter().GetResult();
             UpdatePresentation.Apply(window, session, old, text, true);
@@ -107,10 +133,18 @@ public sealed class ReplayReleaseNotesTests
             expander.IsExpanded = true;
             DesktopFixture.Layout(window, 1180, 760);
             UiTransitionWait.Settle(window);
-            ((ScrollViewer)window.FindName("SettingsScrollViewer")).ScrollToEnd();
+            var scroll = (ScrollViewer)window.FindName("SettingsScrollViewer");
+            scroll.ScrollToEnd();
             UiTransitionWait.Settle(window);
-            Check((ReleaseNotesView)window.FindName("UpdateNotesView"), headings);
-            DesktopFixture.Save(window, $"update-{version}-{theme}.png");
+            var inline = (ReleaseNotesView)window.FindName("UpdateNotesView");
+            Check(inline, headings);
+            if (language is not null)
+            {
+                Assert.True(scroll.VerticalOffset >= scroll.ScrollableHeight - 1);
+                Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 1);
+                Assert.InRange(inline.TranslatePoint(new Point(0, inline.ActualHeight), scroll).Y, 1, scroll.ActualHeight + 1);
+            }
+            DesktopFixture.Save(window, $"update-{version}-{suffix}.png");
             var dialog = new ReleaseNotesDialog(text, version, notes)
             {
                 Owner = window, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, ShowActivated = false
@@ -121,8 +155,17 @@ public sealed class ReplayReleaseNotesTests
             {
                 TestDesktopWindow.Show(dialog);
                 UiTransitionWait.Settle(dialog);
-                Check(Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>()), headings);
-                DesktopFixture.Save(dialog, $"notes-{version}-{theme}.png");
+                var view = Assert.Single(DesktopFixture.Descendants(dialog).OfType<ReleaseNotesView>());
+                Check(view, headings);
+                DesktopFixture.Save(dialog, $"notes-{version}-{suffix}.png");
+                if (language is not null)
+                {
+                    var reader = DesktopFixture.Descendants(view).OfType<ScrollViewer>().Single();
+                    reader.ScrollToEnd();
+                    UiTransitionWait.Settle(dialog);
+                    Assert.True(reader.VerticalOffset >= reader.ScrollableHeight - 1);
+                    DesktopFixture.Save(dialog, $"notes-end-{version}-{suffix}.png");
+                }
             }
             finally { dialog.Close(); }
         }, theme);
@@ -132,7 +175,13 @@ public sealed class ReplayReleaseNotesTests
     {
         Assert.True(view.IsVisible && view.ActualHeight > 0);
         var content = view.GetPlainText();
-        foreach (var heading in headings) Assert.Contains(heading, content);
+        var offset = 0;
+        foreach (var heading in headings)
+        {
+            var index = content.IndexOf(heading, offset, StringComparison.Ordinal);
+            Assert.True(index >= offset, $"缺少标题或顺序错误：{heading}");
+            offset = index + heading.Length;
+        }
         Assert.DoesNotContain("**", content);
     }
 
