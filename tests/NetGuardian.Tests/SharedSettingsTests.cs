@@ -301,6 +301,56 @@ public sealed class SharedSettingsTests : IDisposable
         Assert.False(Store.Load().Policy.EnableWlanServiceRestart);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void 维护窗口交错修改不能拼成两方均未选择的时段(bool enabled, bool reverse)
+    {
+        var initial = Initial();
+        initial.Policy.EnableMaintenanceWindow = enabled;
+        Store.Save(initial);
+        var a = Store.Load();
+        var b = Store.Load();
+        a.Policy.EnableMaintenanceWindow = b.Policy.EnableMaintenanceWindow = true;
+        a.Policy.MaintenanceStartTime = "01:00";
+        b.Policy.MaintenanceEndTime = "01:00";
+        var now = new DateTimeOffset(2026, 12, 25, 3, 30, 0, TimeSpan.Zero);
+        Assert.True(a.Policy.IsRecoverySuppressed(now, out _));
+        Assert.True(b.Policy.IsRecoverySuppressed(now, out _));
+        Store.Save(reverse ? b : a);
+        var main = File.ReadAllBytes(Store.Path);
+        var backup = File.ReadAllBytes(Store.Path + ".bak");
+        Assert.Throws<SettingsConflictException>(() => Store.Save(reverse ? a : b));
+        Assert.Equal(main, File.ReadAllBytes(Store.Path));
+        Assert.Equal(backup, File.ReadAllBytes(Store.Path + ".bak"));
+        Assert.True(Store.Load().Policy.IsRecoverySuppressed(now, out _));
+    }
+
+    [Fact]
+    public void 维护窗口开关与起止时间按组复核但不影响相同或无关编辑()
+    {
+        Store.Save(Initial());
+        var earlier = Store.Load();
+        var same = Store.Load();
+        var unrelated = Store.Load();
+        var different = Store.Load();
+        earlier.Policy.EnableMaintenanceWindow = same.Policy.EnableMaintenanceWindow = true;
+        different.Policy.MaintenanceStartTime = "03:00";
+        same.Policy.CheckIntervalSeconds = 120;
+        unrelated.Policy.EnableHighRiskRecovery = false;
+        Store.Save(earlier);
+        Assert.Throws<SettingsConflictException>(() => Store.Save(different));
+        Store.Save(same);
+        Store.Save(unrelated);
+        var saved = Store.Load();
+        Assert.True(saved.Policy.EnableMaintenanceWindow);
+        Assert.Equal("02:00", saved.Policy.MaintenanceStartTime);
+        Assert.Equal(120, saved.Policy.CheckIntervalSeconds);
+        Assert.False(saved.Policy.EnableHighRiskRecovery);
+    }
+
     [Fact]
     public void 双方分别编辑不同网络保留最新凭据和修改()
     {

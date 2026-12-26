@@ -22,14 +22,24 @@ internal static class SettingsMerge
 
     public static void Merge(AppSettings baseline, AppSettings draft, AppSettings latest)
     {
-        // 恢复细分开关均关闭时有旧版兼容含义。不同进程不能拼成任何一方都没有授权的新组合。
-        static object Grants(AppSettings s) => new
+        // 高风险总开关开启时，旧版用两个关闭的细分开关表示允许两项动作。维护起止相同则不限制恢复。
+        // 这两组设置各自作为一个整体检查，不能拼出双方都未选择的授权或时间段。
+        bool Conflicts(Func<AppSettings, object> group)
         {
-            s.EnableComputerRestart, s.DeviceFailureMinutesBeforeRestart,
-            s.Policy.EnableHighRiskRecovery, s.Policy.EnableWlanServiceRestart, s.Policy.EnableAdapterRestart
-        };
-        if (!Equals(Grants(baseline), Grants(draft)) && !Equals(Grants(baseline), Grants(latest))
-            && !Equals(Grants(draft), Grants(latest)))
+            var original = group(baseline);
+            var mine = group(draft);
+            var theirs = group(latest);
+            return !Equals(original, mine) && !Equals(original, theirs) && !Equals(mine, theirs);
+        }
+
+        if (Conflicts(static s => new
+            {
+                s.EnableComputerRestart, s.DeviceFailureMinutesBeforeRestart,
+                s.Policy.EnableHighRiskRecovery, s.Policy.EnableWlanServiceRestart, s.Policy.EnableAdapterRestart
+            }) || Conflicts(static s => new
+            {
+                s.Policy.EnableMaintenanceWindow, s.Policy.MaintenanceStartTime, s.Policy.MaintenanceEndTime
+            }))
             throw new SettingsConflictException();
 
         MergeFields(baseline, draft, latest);

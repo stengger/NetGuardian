@@ -793,6 +793,35 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         Assert.True(s.Restart.Latest!.CommandAccepted);
     }
 
+    [Fact]
+    public async Task 维护窗口交错修改不得在故障门槛解除保护并请求重启()
+    {
+        using var s = new Scenario(_dir.FullName);
+        await s.BeforeThreshold();
+        var now = s.Clock.GetLocalNow().AddSeconds(1);
+        string At(int minutes) => now.AddMinutes(minutes).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        s.ChangeDisk(x =>
+        {
+            x.Policy.MaintenanceStartTime = At(-30);
+            x.Policy.MaintenanceEndTime = At(60);
+        });
+        var other = new SettingsStore(s.Store.Path);
+        var a = s.Store.Load();
+        var b = other.Load();
+        a.Policy.EnableMaintenanceWindow = b.Policy.EnableMaintenanceWindow = true;
+        a.Policy.MaintenanceStartTime = b.Policy.MaintenanceEndTime = At(-60);
+        Assert.True(a.Policy.IsRecoverySuppressed(now, out _));
+        Assert.True(b.Policy.IsRecoverySuppressed(now, out _));
+        s.Store.Save(a);
+        var conflict = Record.Exception(() => other.Save(b));
+
+        // 内存仍允许恢复，必须由磁盘上的最新维护窗口阻断预算和命令。
+        await s.Check(1);
+        Assert.DoesNotContain("Restart", s.Commands.Calls);
+        Assert.DoesNotContain("ComputerRestart", File.ReadAllText(s.BudgetFile));
+        Assert.IsType<SettingsConflictException>(conflict);
+    }
+
     [Theory]
     [InlineData("manual-control.lock")]
     [InlineData("settings.json.write.lock")]
