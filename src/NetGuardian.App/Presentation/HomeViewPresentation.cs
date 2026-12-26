@@ -21,16 +21,15 @@ public sealed class NonEmptyContentVisibilityConverter : IValueConverter
 internal static class HomeViewPresentation
 {
     internal static void Initialize(Window window, AppSettings settings,
-        Localizer localizer, Action save)
+        Localizer localizer, Func<Action<AppSettings>, bool> trySave)
     {
         foreach (var name in new[] { "HomeViewStandardButton", "HomeViewMinimalButton", "MinimalStandardLink" })
         {
             var button = (Button)window.FindName(name);
             button.Click += (_, _) =>
             {
-                settings.HomeViewMode = button.Tag as string ?? "standard";
+                trySave(draft => draft.HomeViewMode = button.Tag as string ?? "standard");
                 Apply(window, settings.HomeViewMode, localizer);
-                save();
             };
         }
         Apply(window, settings.HomeViewMode, localizer);

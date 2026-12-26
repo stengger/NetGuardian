@@ -20,6 +20,49 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class PortalAuthDialogTests
 {
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "zh-CN")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "en-US")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "en-US")]
+    public void 替换门户凭据使用独立标识避免配置写入失败污染旧密码(Wpf.Ui.Appearance.ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var original = Guid.NewGuid().ToString("N");
+            var saved = new PortalAuthConfig
+            {
+                AllowedOrigin = "https://portal.invalid", CredentialId = original,
+                SubmitSelector = "#go", UsernameSelector = "#u", PasswordSelector = "#p"
+            };
+            var text = new Localizer();
+            text.SetLanguage(language);
+            var dialog = new PortalAuthDialog(text, "Campus", saved, "demo", true)
+            { Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
+            foreach (var dictionary in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(dictionary);
+            dialog.Dispatcher.BeginInvoke(() =>
+            {
+                DesktopFixture.Descendants(dialog).OfType<TextBox>().Single(b => b.Name == "PortalAccountInput").Text = "changed";
+                DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalSavePendingButton")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!dialog.IsVisible) return;
+                var password = DesktopFixture.Descendants(dialog).OfType<PasswordBox>().Single(b => b.Name == "PortalPasswordInput");
+                password.BringIntoView();
+                dialog.UpdateLayout();
+                DesktopFixture.Save(dialog, $"portal-edit-{theme}-{language}.png");
+                password.Password = "demo-new";
+                DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalSavePendingButton")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (dialog.IsVisible) dialog.Close();
+            }, DispatcherPriority.ContextIdle);
+            Assert.True(TestDesktopWindow.ShowDialog(dialog));
+            Assert.True(PortalAuthConfig.IsValidCredentialId(dialog.ResultConfig?.CredentialId));
+            Assert.NotEqual(original, dialog.ResultConfig!.CredentialId);
+            Assert.Equal("changed", dialog.ResultCredential?.Username);
+            Assert.Equal(original, saved.CredentialId);
+        }, theme);
+    }
+
     [Fact]
     public void 非Https入口未确认信任时阻止保存且保存待验证不标记就绪()
     {

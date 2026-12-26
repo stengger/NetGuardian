@@ -7,6 +7,7 @@ namespace NetGuardian.Core.Settings;
 public sealed class AppSettings
 {
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new();
+    internal SettingsSource? Source { get; set; }
 
     public int SchemaVersion { get; set; } = 1;
     public string Language { get; set; } = "zh-CN";
@@ -47,6 +48,7 @@ public sealed class AppSettings
         var json = JsonSerializer.Serialize(this, SnapshotJsonOptions);
         var snapshot = JsonSerializer.Deserialize<AppSettings>(json, SnapshotJsonOptions)
             ?? throw new JsonException("无法创建应用配置快照。");
+        snapshot.Source = Source;
         if (Notifications is not null && snapshot.Notifications is not null)
         {
             snapshot.Notifications.WebhookSecretUnreadable = Notifications.WebhookSecretUnreadable;
@@ -64,6 +66,10 @@ public sealed class AppSettings
         }
         return snapshot;
     }
+
+    /// <summary>在独立编辑快照保存成功后，一并接收锁内合并的最新设置和下次编辑基线。</summary>
+    public void AcceptSavedSnapshot(AppSettings saved, bool acceptWifiModes = true) =>
+        SettingsMerge.Publish(this, saved, acceptWifiModes);
 }
 
 public sealed class WatchedRemoteAppConfig

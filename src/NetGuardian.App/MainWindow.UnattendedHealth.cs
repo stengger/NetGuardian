@@ -77,19 +77,10 @@ public partial class MainWindow
 
     private void SaveWatchedRemoteApps(IReadOnlyList<WatchedRemoteAppConfig> apps)
     {
-        var previous = _settings.WatchedRemoteApps.ToList();
-        _settings.WatchedRemoteApps = apps.ToList();
-        try
-        {
-            SaveSettings();
+        if (TrySaveEdit(s => s.WatchedRemoteApps = apps.ToList()))
             UnattendedHealthView.ShowFooterFeedback(_localizer.T("HealthRemoteAppsSaved"));
-        }
-        catch (Exception ex)
-        {
-            _settings.WatchedRemoteApps = previous;
-            UnattendedHealthView.SetWatchedRemoteApps(previous);
-            UnattendedHealthView.ShowFooterFeedback(ex.Message);
-        }
+        else
+            UnattendedHealthView.SetWatchedRemoteApps(_settings.WatchedRemoteApps);
     }
 
     private void CopyUnattendedHealthSummary()

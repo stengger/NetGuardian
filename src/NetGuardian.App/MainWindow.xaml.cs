@@ -150,7 +150,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _isFirstRun = !File.Exists(_store.Path);
         _settings = _store.Load();
         _localizer.SetLanguage(_settings.Language);
-        HomeViewPresentation.Initialize(this, _settings, _localizer, SaveSettings);
+        HomeViewPresentation.Initialize(this, _settings, _localizer, TrySaveEdit);
 
         var dataDirectory = Path.GetDirectoryName(_store.Path)!;
         InitializeOperationsServices(dataDirectory);
@@ -374,16 +374,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         var removedIndex = _profiles.IndexOf(profile);
-        if (!_settings.ExcludedWifiSsids.Contains(profile.Ssid, StringComparer.Ordinal))
-            _settings.ExcludedWifiSsids.Add(profile.Ssid);
-        _profiles.Remove(profile);
-        RenumberProfiles();
-        UpdateEmptyStates();
-        SaveSettings();
-        RefreshNearbyPriorityMarkers();
-        UpdateWifiSelectionUi();
-
-        ShowUndoDeleteSnackbar(profile, removedIndex);
+        if (removedIndex >= 0 && TryEditProfiles(draft =>
+        {
+            if (!draft.ExcludedWifiSsids.Contains(profile.Ssid, StringComparer.Ordinal))
+                draft.ExcludedWifiSsids.Add(profile.Ssid);
+            draft.Profiles.RemoveAt(removedIndex);
+        })) ShowUndoDeleteSnackbar(profile, removedIndex);
     }
 
     /// <summary>Shows a Snackbar offering to restore a just-deleted Wi-Fi profile at its original position.</summary>
@@ -396,14 +392,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (!_isNetworkActionRunning && !_profiles.Any(p => SsidEquals(p.Ssid, removed.Ssid)))
             {
                 var insertAt = Math.Clamp(originalIndex, 0, _profiles.Count);
-                _settings.ExcludedWifiSsids.RemoveAll(ssid => SsidEquals(ssid, removed.Ssid));
-                _profiles.Insert(insertAt, removed);
-                RenumberProfiles();
-                UpdateEmptyStates();
-                SaveSettings();
-                RefreshNearbyPriorityMarkers();
-                ProfileGrid.SelectedItem = removed;
-                UpdateWifiSelectionUi();
+                if (TryEditProfiles(draft =>
+                {
+                    draft.ExcludedWifiSsids.RemoveAll(ssid => SsidEquals(ssid, removed.Ssid));
+                    draft.Profiles.Insert(insertAt, removed);
+                })) ProfileGrid.SelectedItem = _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, removed.Ssid));
             }
 
         }, Guid.NewGuid().ToString());
@@ -527,49 +520,21 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (feedback is not null) ShowWifiFeedback(feedback, "Connect");
     }
 
-    private void ApplySavedWifiSettingsSnapshot(AppSettings snapshot, string targetSsid, string? replacedSsid = null)
-    {
-        _settings.ExcludedWifiSsids = snapshot.ExcludedWifiSsids.ToList();
-        var savedTarget = snapshot.Profiles.FirstOrDefault(p => SsidEquals(p.Ssid, targetSsid));
-        if (savedTarget is not null)
-        {
-            var existing = _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, targetSsid))
-                ?? (!string.IsNullOrWhiteSpace(replacedSsid)
-                    ? _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, replacedSsid))
-                    : null);
-            if (existing is null)
-            {
-                _profiles.Add(savedTarget);
-            }
-            else
-            {
-                if (replacedSsid is not null) existing.PortalAuth = savedTarget.PortalAuth;
-                existing.Ssid = savedTarget.Ssid;
-                existing.CredentialSaved = savedTarget.CredentialSaved;
-                existing.Security = savedTarget.Security;
-                existing.WindowsProfileName = savedTarget.WindowsProfileName;
-                existing.WindowsAutoConnect = savedTarget.WindowsAutoConnect;
-                existing.Enabled = savedTarget.Enabled;
-                existing.AutoConnect = savedTarget.AutoConnect;
-                existing.Priority = savedTarget.Priority;
-            }
-        }
-        RenumberProfiles();
-        _settings.Profiles = _profiles.ToList();
-        _nearbySavedWifi.View.Refresh();
-        ProfileGrid.Items.Refresh();
-        RefreshNearbyPriorityMarkers();
-        UpdateEmptyStates();
-        UpdateWifiSelectionUi();
-    }
-
     private void SavePolicy_Click(object sender, RoutedEventArgs e)
     {
-        var candidate = ReadPolicyFromUi();
-        _settings.Profiles = _profiles.ToList();
-        PolicySaveTransaction.Commit(_settings, candidate, snapshot => _store.Save(snapshot));
+        // 保留开始编辑时的基线，避免其他设置保存后，尚未提交的旧表单重新勾选已撤销的授权。
+        var form = _policyFormSnapshot ?? _settings.CreateSnapshot(_profiles);
+        try
+        {
+            PolicySaveTransaction.Commit(form, ReadPolicyFromUi(), _store.Save);
+            PublishSavedSettings(form);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReportSettingsFailure(ex, policyEdit: true);
+            return;
+        }
         ApplySettingsToUi();
-        _engine.UpdateSchedule();
         var status = string.Format(
             _localizer.T("PolicySavedDetails"),
             FormatDuration(TimeSpan.FromSeconds(_settings.Policy.CheckIntervalSeconds)),
@@ -739,9 +704,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void IpInfoAutoQuery_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
-        _settings.AutoQueryPublicIpOnOpen = IpInfoAutoQueryCheckBox.IsChecked == true;
-        SaveSettings();
+        if (_syncingPreferences || !IsLoaded) return;
+        if (!TrySaveEdit(s => s.AutoQueryPublicIpOnOpen = IpInfoAutoQueryCheckBox.IsChecked == true))
+        {
+            ApplyPreferencesToUi();
+            return;
+        }
         if (_settings.AutoQueryPublicIpOnOpen && ResolveActiveWorkspacePage() == WorkspacePageKind.IpInfo
             && !_ipSession.IsBusy && _publicIpInfo.PeekCached() is null)
         {
@@ -766,7 +734,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || ThemeComboBox.SelectedItem is not ComboBoxItem item || item.Tag is not string themeMode)
+        if (_syncingPreferences || !IsLoaded || ThemeComboBox.SelectedItem is not ComboBoxItem item || item.Tag is not string themeMode)
         {
             return;
         }
@@ -776,43 +744,35 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        _settings.Theme = themeMode;
-        SaveSettings();
-        App.ApplyConfiguredTheme(themeMode);
+        if (!TrySaveEdit(s => s.Theme = themeMode)) ApplyPreferencesToUi();
     }
 
     private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LanguageComboBox.SelectedItem is not ComboBoxItem item || item.Tag is not string language)
+        if (_syncingPreferences || LanguageComboBox.SelectedItem is not ComboBoxItem item || item.Tag is not string language)
         {
             return;
         }
 
-        _settings.Language = language;
-        _localizer.SetLanguage(language);
-        ApplyLanguage();
-        SaveSettings();
+        if (_settings.Language == language) return;
+        if (!TrySaveEdit(s => s.Language = language)) ApplyPreferencesToUi();
     }
 
     private void CloseBehaviorComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (CloseBehaviorComboBox.SelectedItem is ComboBoxItem item && item.Tag is string behavior)
-        {
-            _settings.CloseBehavior = behavior;
-            SaveSettings();
-        }
+        if (!_syncingPreferences && CloseBehaviorComboBox.SelectedItem is ComboBoxItem item
+            && item.Tag is string behavior && behavior != _settings.CloseBehavior
+            && !TrySaveEdit(s => s.CloseBehavior = behavior)) ApplyPreferencesToUi();
     }
 
     private void SettingsCheckBox_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded)
+        if (_syncingPreferences || !IsLoaded) return;
+        if (!TrySaveEdit(s =>
         {
-            return;
-        }
-
-        _settings.StartMonitoringOnLaunch = StartMonitoringOnLaunchCheckBox.IsChecked == true;
-        _settings.StartMinimizedToTray = StartMinimizedToTrayCheckBox.IsChecked == true;
-        SaveSettings();
+            if (sender == StartMonitoringOnLaunchCheckBox) s.StartMonitoringOnLaunch = StartMonitoringOnLaunchCheckBox.IsChecked == true;
+            if (sender == StartMinimizedToTrayCheckBox) s.StartMinimizedToTray = StartMinimizedToTrayCheckBox.IsChecked == true;
+        })) ApplyPreferencesToUi();
     }
 
     private async Task RefreshUserLogonStartupAsync()
@@ -1164,13 +1124,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 var pausedMessage = string.Format(_localizer.T("RecoveryPortalAuthPaused"), pausedSsid, reason);
                 Log(pausedMessage, UiLogLevel.Warning, UiLogSource.Recovery);
                 var targetProfile = _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, pausedSsid));
-                if (targetProfile?.PortalAuth is not null)
+                if (targetProfile?.PortalAuth is not null
+                    && (args.ElementAtOrDefault(2) is not string id || string.IsNullOrEmpty(id)
+                        || string.Equals(id, targetProfile.PortalAuth.CredentialId, StringComparison.OrdinalIgnoreCase)))
                 {
-                    targetProfile.PortalAuth.Paused = true;
-                    targetProfile.PortalAuth.PauseReason = reason;
-                    targetProfile.PortalAuth.LastFailureSummary = reason;
-                    SaveSettings();
-                    ProfileGrid.Items.Refresh();
+                    TrySaveEdit(draft =>
+                    {
+                        var portal = draft.Profiles.First(p => SsidEquals(p.Ssid, pausedSsid)).PortalAuth!;
+                        portal.Paused = true;
+                        portal.PauseReason = reason;
+                        portal.LastFailureSummary = reason;
+                    });
                 }
                 if (!IsVisible || WindowState == WindowState.Minimized)
                     ShowTrayBalloon(pausedMessage, Forms.ToolTipIcon.Warning);
@@ -1197,7 +1161,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     ShowTrayBalloon(connectedMessage, Forms.ToolTipIcon.Info);
                 }
 
-                SaveSettings();
                 UpdateWeeklySummary();
                 break;
             }
@@ -1210,7 +1173,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             case EngineEventKind.RecoveryFailed:
             {
                 _journal.RecordRecoveryResult(false, null);
-                SaveSettings();
                 var failedMessage = _localizer.T("RecoveryFailed");
                 EngineLog(failedMessage, UiLogLevel.Warning);
                 if (!IsVisible || WindowState == WindowState.Minimized)
@@ -1387,15 +1349,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        if (succeeded)
+        TrySaveEdit(draft =>
         {
-            profile.LastSuccessAt = DateTimeOffset.Now;
-            return;
-        }
-
-        profile.LastFailureAt = DateTimeOffset.Now;
-        profile.FailureCount++;
-        ProfileGrid.Items.Refresh();
+            var row = draft.Profiles.First(p => SsidEquals(p.Ssid, ssid));
+            if (succeeded) row.LastSuccessAt = DateTimeOffset.Now;
+            else
+            {
+                row.LastFailureAt = DateTimeOffset.Now;
+                row.FailureCount++;
+            }
+        });
     }
 
     private async Task AddWifiProfileAsync(NearbyWifiRow? network, string? initialPassword = null)
@@ -1531,7 +1494,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         WifiDirectConnectResult result;
         try
         {
-            result = await tx.ExecuteAsync(request, _settings, _profiles, snapshot => _store.Save(snapshot),
+            result = await tx.ExecuteAsync(request, _settings, _profiles, snapshot =>
+                {
+                    SaveWifiDraft(snapshot);
+                    PublishSavedSettings(snapshot, acceptWifiModes: true);
+                },
                 (current, target) => ConfirmWifiValidationAsync(current, target, request.ReplaceProfileSsid),
                 token, onWarning: warning => NetworkLog(warning, UiLogLevel.Warning),
                 onStage: stage => ShowWifiStage(stage, request.Ssid, cancel), cancelVerification: cancel.Token);
@@ -1545,9 +1512,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (_resourcesCleaned) return (result.Connected, null);
 
         var ssid = request.Ssid;
-        if (result.SavedSettingsSnapshot is { } snapshot)
+        if (result.SavedSettingsSnapshot is not null)
         {
-            ApplySavedWifiSettingsSnapshot(snapshot, ssid, request.ReplaceProfileSsid);
+            // 已在提交时发布快照，异步回切结束后只刷新显示，避免覆盖期间发生的新保存。
+            _nearbySavedWifi.View.Refresh();
+            ProfileGrid.Items.Refresh();
+            RefreshNearbyPriorityMarkers();
+            UpdateEmptyStates();
+            UpdateWifiSelectionUi();
             if (validate && !request.ExistingInRecoveryList)
                 ProfileGrid.SelectedItem = _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, ssid));
             UpdateFirstRunGuide();
@@ -1624,12 +1596,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        _profiles.Move(_profiles.IndexOf(profile), _profiles.IndexOf(visible[visibleIndex]));
-        RenumberProfiles();
-        ProfileGrid.SelectedItem = profile;
-        SaveSettings();
-        RefreshNearbyPriorityMarkers();
-        UpdateWifiSelectionUi();
+        MoveProfile(profile, _profiles.IndexOf(visible[visibleIndex]));
     }
 
     private void ProfileGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1674,12 +1641,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
 
-        _profiles.Move(sourceIndex, targetIndex);
-        RenumberProfiles();
-        ProfileGrid.SelectedItem = source;
-        SaveSettings();
-        RefreshNearbyPriorityMarkers();
-        UpdateWifiSelectionUi();
+        MoveProfile(source, targetIndex);
     }
 
     private WifiProfile? GetRowItemAtPoint(Point point)
@@ -1696,16 +1658,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         return element is DataGridRow row ? row.Item as T : null;
-    }
-
-    private void RenumberProfiles()
-    {
-        for (var index = 0; index < _profiles.Count; index++)
-        {
-            _profiles[index].Priority = index + 1;
-        }
-
-        ProfileGrid.Items.Refresh();
     }
 
     private NearbyWifiRow CreateNearbyWifiRow(WifiNetwork network)
@@ -2042,6 +1994,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void ApplyPolicyToUi()
     {
+        _policyFormSnapshot = _settings.CreateSnapshot(_profiles);
         using var policyLoading = _policyFeedback?.SuppressChanges();
         SetTimeFields(_settings.Policy.CheckIntervalSeconds, IntervalTextBox, IntervalUnitComboBox);
         SetTimeFields(_settings.Policy.RecoveryCooldownSeconds, CooldownTextBox, CooldownUnitComboBox);
@@ -2061,14 +2014,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void ApplySettingsToUi()
     {
         ApplyPolicyToUi();
-        StartMonitoringOnLaunchCheckBox.IsChecked = _settings.StartMonitoringOnLaunch;
-        StartMinimizedToTrayCheckBox.IsChecked = _settings.StartMinimizedToTray;
-        IpInfoAutoQueryCheckBox.IsChecked = _settings.AutoQueryPublicIpOnOpen;
-        MultiTargetView.SetAutoRun(_settings.AutoRunMultiTargetOnOpen);
-        AutoScanWifiMenuItem.IsChecked = _settings.AutoScanWifiOnOpen;
-        SelectComboByTag(LanguageComboBox, _settings.Language);
-        SelectComboByTag(ThemeComboBox, _settings.Theme);
-        SelectComboByTag(CloseBehaviorComboBox, _settings.CloseBehavior);
+        ApplyPreferencesToUi();
     }
 
     private static void SetTimeFields(int seconds, Wpf.Ui.Controls.NumberBox numberBox, ComboBox comboBox)
@@ -2081,7 +2027,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private MonitorPolicy ReadPolicyFromUi()
     {
         // 在独立候选上编辑，磁盘写入成功前不改变引擎正在读取的策略对象。
-        var policy = System.Text.Json.JsonSerializer.Deserialize<MonitorPolicy>(System.Text.Json.JsonSerializer.Serialize(_settings.Policy))!;
+        var policy = (_policyFormSnapshot ?? _settings).CreateSnapshot().Policy;
         policy.CheckIntervalSeconds = ReadTimeSeconds(IntervalTextBox, IntervalUnitComboBox, policy.CheckIntervalSeconds);
         policy.RecoveryCooldownSeconds = ReadTimeSeconds(CooldownTextBox, CooldownUnitComboBox, policy.RecoveryCooldownSeconds);
 
@@ -2151,12 +2097,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             comboBox.SelectedIndex = 0;
         }
-    }
-
-    private void SaveSettings()
-    {
-        _settings.Profiles = _profiles.ToList();
-        _store.Save(_settings);
     }
 
     private void ApplyLanguage()
@@ -2658,6 +2598,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         try
         {
             await action();
+        }
+        catch (SettingsConflictException ex)
+        {
+            ReportSettingsFailure(ex);
         }
         catch (Exception ex)
         {

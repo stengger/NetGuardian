@@ -88,21 +88,9 @@ public partial class MainWindow
     private void AutoScanWifi_Click(object sender, RoutedEventArgs e)
     {
         if (_resourcesCleaned) return;
-        var previous = _settings.AutoScanWifiOnOpen;
-        var desired = AutoScanWifiMenuItem.IsChecked;
-        _settings.AutoScanWifiOnOpen = desired;
-        try
+        if (!TrySaveEdit(s => s.AutoScanWifiOnOpen = AutoScanWifiMenuItem.IsChecked))
         {
-            SaveSettings();
-        }
-        catch (Exception ex)
-        {
-            // 写盘失败时回滚内存设置与勾选状态，防止界面与磁盘配置偏离。
-            _settings.AutoScanWifiOnOpen = previous;
-            AutoScanWifiMenuItem.IsChecked = previous;
-            var msg = string.Format(_localizer.T("WifiAutoScanSaveFailed"), ex.Message);
-            Log(msg, UiLogLevel.Warning);
-            ShowFeedback(_localizer.T("ActionFailedTitle"), msg, FeedbackSeverity.Warning);
+            AutoScanWifiMenuItem.IsChecked = _settings.AutoScanWifiOnOpen;
             return;
         }
         if (_settings.AutoScanWifiOnOpen && ResolveActiveWorkspacePage() == WorkspacePageKind.Wifi && !_wifiScan.IsBusy && !_isNetworkActionRunning)

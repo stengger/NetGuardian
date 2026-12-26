@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Data;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Portal;
 using NetGuardian.Core.Wifi;
 using WifiDialogResult = Wpf.Ui.Controls.MessageBoxResult;
 
@@ -41,7 +42,8 @@ public partial class MainWindow
         {
             if (!_profiles.Contains(profile)) return false;
             _wifiEditVersion++;
-            await WifiProfileEditTransaction.SetModeAsync(_savedWifiEditor, profile, automatic, SaveSettings, token);
+            await WifiProfileEditTransaction.SetModeAsync(_savedWifiEditor, profile, automatic,
+                () => SaveDraft(_settings.CreateSnapshot(_profiles)), token);
             ShowFeedback(_localizer.T(automatic ? "WifiAllowAuto" : "WifiManualOnly"), DisplaySsid(profile.Ssid), FeedbackSeverity.Success);
             return true;
         }));
@@ -66,12 +68,12 @@ public partial class MainWindow
             _wifiEditVersion++;
             await WifiProfileEditTransaction.ForgetAsync(_savedWifiEditor, _profiles, profile, () =>
             {
-                RenumberProfiles();
-                SaveSettings();
+                var draft = _settings.CreateSnapshot(_profiles);
+                for (var i = 0; i < draft.Profiles.Count; i++) draft.Profiles[i].Priority = i + 1;
+                SaveDraft(draft);
             }, token);
-            if (profile.PortalAuth?.CredentialId is { Length: > 0 } id && !_profiles.Any(other =>
-                string.Equals(other.PortalAuth?.CredentialId, id, StringComparison.OrdinalIgnoreCase)))
-                _portalCredentials.Delete(id);
+            if (profile.PortalAuth?.CredentialId is { Length: > 0 } id)
+                PortalSettingsTransaction.DeleteIfUnreferenced(_store.Path, _portalCredentials, id);
             ShowFeedback(_localizer.T("WifiForgotten"), DisplaySsid(ssid), FeedbackSeverity.Success);
             return true;
         }));

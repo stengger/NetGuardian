@@ -168,7 +168,7 @@ public sealed class AutoUpdateScheduleTests
         var checks = 0;
         var downloads = 0;
         var coordinator = new AutoUpdateCoordinator(settings, () => true, () => true, () => UpdatePhase.Available,
-            () => false, () => { }, () =>
+            () => false, (_, next) => next.Apply(settings), () =>
             {
                 checks++;
                 enabled = false;
@@ -195,6 +195,40 @@ public sealed class AutoUpdateScheduleTests
         Assert.Equal(1, run.Checks);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 其他实例已占用冷却时只冲突一次且不覆盖退避(bool sameTime)
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory("NetGuardian-auto-schedule-");
+        try
+        {
+            var store = new SettingsStore(System.IO.Path.Combine(directory.FullName, "settings.json"));
+            store.Save(new AppSettings());
+            var run = new Scenario { Settings = store.Load() };
+            var other = new SettingsStore(store.Path);
+            var occupied = new AutoUpdateSchedule(sameTime ? run.Now : run.Now.AddSeconds(-2), 1, true);
+            Assert.True(other.TryUpdatePrimary(s => { occupied.Apply(s); return true; }, out _));
+
+            var coordinator = new AutoUpdateCoordinator(run.Settings, () => true, () => true, () => UpdatePhase.Available,
+                () => false, (previous, next) =>
+                {
+                    run.Saves++;
+                    next.Commit(store, run.Settings.CreateSnapshot(), previous, saved => run.Settings.AcceptSavedSnapshot(saved));
+                }, () => { run.Checks++; return Task.FromResult<UpdatePhase?>(UpdatePhase.NoUpdate); },
+                () => throw new InvalidOperationException(), () => null, run.Errors.Add, run);
+            await coordinator.TryRunAsync();
+            run.Now = run.Now.AddMinutes(1);
+            await coordinator.TryRunAsync();
+            Assert.Equal(occupied, AutoUpdateSchedule.Read(run.Settings));
+            Assert.Equal(occupied, AutoUpdateSchedule.Read(store.Load()));
+            Assert.Equal(1, run.Saves);
+            Assert.Equal(0, run.Checks);
+            Assert.Single(run.Errors);
+        }
+        finally { directory.Delete(true); }
+    }
+
     private sealed class Scenario : TimeProvider
     {
         public DateTimeOffset Now = new(2026, 12, 16, 1, 0, 0, TimeSpan.Zero);
@@ -211,7 +245,11 @@ public sealed class AutoUpdateScheduleTests
         public int FailSave;
         public TaskCompletionSource<UpdatePhase?>? Pending;
         public AutoUpdateCoordinator Create() => new(Settings, () => true, () => Active,
-            () => UpdatePhase.Available, () => Busy, () => { if (++Saves == FailSave) throw new System.IO.IOException(); },
+            () => UpdatePhase.Available, () => Busy, (_, next) =>
+            {
+                if (++Saves == FailSave) throw new System.IO.IOException();
+                next.Apply(Settings);
+            },
             () =>
             {
                 Checks++;

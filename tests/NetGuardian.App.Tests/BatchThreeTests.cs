@@ -66,7 +66,7 @@ public sealed class BatchThreeTests
         {
             var settings = new AppSettings();
             var saves = 0;
-            HomeViewPresentation.Initialize(window, settings, new Localizer(), () => saves++);
+            HomeViewPresentation.Initialize(window, settings, new Localizer(), edit => { saves++; edit(settings); return true; });
             foreach (var (name, mode) in new[] { ("HomeViewMinimalButton", "minimal"), ("MinimalStandardLink", "standard"), ("HomeViewMinimalButton", "minimal"), ("HomeViewStandardButton", "standard") })
             {
                 ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -207,7 +207,7 @@ public sealed class BatchThreeTests
             var incident = new NetGuardian.App.Views.IncidentTimelineView(); incident.SetLanguage(language == "en-US");
             ((ContentControl)window.FindName("IncidentViewHost")).Content = incident;
             var settings = new AppSettings();
-            HomeViewPresentation.Initialize(window, settings, localizer, () => { });
+            HomeViewPresentation.Initialize(window, settings, localizer, edit => { edit(settings); return true; });
             void Text(string name, string value) => ((TextBlock)window.FindName(name)).Text = value;
             Text("HealthStateText", localizer.T("Healthy")); Text("SummaryText", localizer.T("NetworkHealthySummary")); Text("CurrentSsidText", "Lab Wi-Fi");
             Text("MonitorStateText", localizer.T("BackgroundMonitoring"));

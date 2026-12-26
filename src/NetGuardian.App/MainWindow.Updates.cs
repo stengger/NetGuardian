@@ -41,7 +41,7 @@ public partial class MainWindow
     {
         _pendingReleaseNotes = new(_updateStorage);
         _updateSettingsControls = new(AutoDownloadUpdatesCheckBox, ShowReleaseNotesAfterUpdateCheckBox,
-            AutoDownloadUpdatesDescription, _settings, SaveSettings);
+            AutoDownloadUpdatesDescription, _settings, TrySaveEdit);
         _updateHttp = UpdateClient.CreateOfficial(_updateStorage.PrepareRoot, UpdateStorage.AssertProtected,
             UpdateStorage.CreatePartial, UpdateProxyPolicy.AllowMirrorDirect);
         _updateSession = new UpdateSession(_updateHttp.Service, CurrentAppVersion, async (release, token) =>
@@ -71,18 +71,8 @@ public partial class MainWindow
         bool Enabled() => _store.TryLoadPrimary(out var latest) ? latest.AutoDownloadUpdates
             : _isFirstRun && !File.Exists(_store.Path);
 
-        void SaveSchedule()
-        {
-            // 只合并调度进度，避免常驻窗口用启动时的配置覆盖其他设置。
-            if (_store.TryLoadPrimary(out var latest))
-            {
-                if (!latest.AutoDownloadUpdates) throw new OperationCanceledException();
-                AutoUpdateSchedule.Read(_settings).Apply(latest);
-                _store.Save(latest);
-            }
-            else if (_isFirstRun && !File.Exists(_store.Path)) SaveSettings();
-            else throw new IOException();
-        }
+        void SaveSchedule(AutoUpdateSchedule previous, AutoUpdateSchedule next) =>
+            next.Commit(_store, _settings.CreateSnapshot(_profiles), previous, saved => PublishSavedSettings(saved));
 
         var coordinator = new AutoUpdateCoordinator(_settings,
             () => UpdateInstallLauncher.IsInstalledDirectory(AppContext.BaseDirectory),
@@ -162,17 +152,8 @@ public partial class MainWindow
         _releaseNotesEvaluated = true;
         try
         {
-            if (decision.ShouldPersistLastSeen)
-            {
-                var previous = _settings.LastSeenReleaseNotesVersion;
-                _settings.LastSeenReleaseNotesVersion = version.ToString();
-                try { SaveSettings(); }
-                catch
-                {
-                    _settings.LastSeenReleaseNotesVersion = previous;
-                    throw;
-                }
-            }
+            if (decision.ShouldPersistLastSeen && !TrySaveEdit(s => s.LastSeenReleaseNotesVersion = version.ToString()))
+                return;
             if (decision.ShouldClearPending) _pendingReleaseNotes.Clear();
             if (decision.ShouldShow)
                 new ReleaseNotesDialog(_localizer, version, decision.NotesBody) { Owner = this }.ShowDialog();

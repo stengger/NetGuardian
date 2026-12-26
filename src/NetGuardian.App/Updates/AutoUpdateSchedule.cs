@@ -28,6 +28,19 @@ internal readonly record struct AutoUpdateSchedule(DateTimeOffset? Last, int Fai
     public static AutoUpdateSchedule Read(AppSettings settings) =>
         new(settings.LastAutoUpdateCheckUtc, settings.AutoUpdateNetworkFailures, settings.AutoUpdateRecoveryUsed);
 
+    public void Commit(SettingsStore store, AppSettings draft, AutoUpdateSchedule previous, Action<AppSettings> publish)
+    {
+        // 冷却和退避是同一笔预留。即使时间戳相同也不能重复占用，或拼接两次检查的状态。
+        Apply(draft);
+        try { store.Save(draft, current => current.AutoDownloadUpdates && Read(current) == previous); }
+        catch (Exception ex) when (ex is SettingsConflictException or OperationCanceledException)
+        {
+            if (store.TryLoadPrimary(out var latest)) publish(latest);
+            throw;
+        }
+        publish(draft);
+    }
+
     public void Apply(AppSettings settings)
     {
         settings.LastAutoUpdateCheckUtc = Last;

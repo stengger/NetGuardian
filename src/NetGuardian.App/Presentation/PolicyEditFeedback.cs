@@ -52,6 +52,12 @@ internal sealed class PolicyEditFeedback
         UpdateColor();
     }
 
+    public void SyncPublishedPolicy(bool changed, bool conflict, Action restore)
+    {
+        // 其他页面保存时保留正在编辑的策略。只有本表单冲突且成功读回时才放弃旧基线。
+        if (conflict || changed && !IsDirty) Revert(restore);
+    }
+
     public void Revert(Action restore)
     {
         using (SuppressChanges()) restore();

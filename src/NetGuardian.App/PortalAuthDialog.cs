@@ -30,6 +30,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private readonly string _ssid;
     private readonly PortalAuthConfig? _initialConfig;
     private readonly bool _hasExistingCredential;
+    private readonly string? _existingAccount;
     private readonly Func<CancellationToken, Task<PortalDetectionFeedback>>? _detectHandler;
     private readonly Func<PortalAuthConfig, PortalCredential?, Uri?, CancellationToken, Task<PortalTestFeedback>>? _testHandler;
 
@@ -73,6 +74,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _ssid = ssid;
         _initialConfig = existingConfig;
         _hasExistingCredential = hasExistingCredential;
+        _existingAccount = existingAccount;
         _detectHandler = detectHandler;
         _testHandler = testHandler;
 
@@ -343,7 +345,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
             if (string.IsNullOrEmpty(password))
             {
-                if (!_hasExistingCredential || !PortalAuthConfig.IsValidCredentialId(credId))
+                if (!_hasExistingCredential || !PortalAuthConfig.IsValidCredentialId(credId)
+                    || !string.Equals(account, _existingAccount, StringComparison.Ordinal))
                 {
                     ShowBanner(_localizer.T("PortalValidationFieldsRequired"), isError: true);
                     return false;
@@ -351,7 +354,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
             }
             else
             {
-                credId = PortalAuthConfig.IsValidCredentialId(credId) ? credId : Guid.NewGuid().ToString("N");
+                // 新凭据先写入独立文件，主配置提交失败时旧文件仍可用。
+                credId = Guid.NewGuid().ToString("N");
                 credential = new PortalCredential(account, password);
             }
         }

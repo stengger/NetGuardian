@@ -34,7 +34,19 @@ public sealed class SettingsStore
     {
         lock (_syncRoot)
             return TryRead(Path, out settings, out var unavailable)
-                || (unavailable is null && TryRead(BackupPath, out settings, out _));
+                || (unavailable is null && TryReadBackup(out settings));
+    }
+
+    private bool TryReadBackup(out AppSettings settings)
+    {
+        if (!TryRead(BackupPath, out settings, out _)) return false;
+        // 备份无法证明主文件最近一次授权或暂停状态。普通偏好和无线配置仍可恢复。
+        settings.Source = new(null, ReadOnly: true);
+        settings.EnableComputerRestart = false;
+        settings.Policy.EnableHighRiskRecovery = false;
+        foreach (var profile in settings.Profiles)
+            if (profile.PortalAuth is { } portal) portal.Ready = false;
+        return true;
     }
 
     public AppSettings Load()
@@ -42,17 +54,22 @@ public sealed class SettingsStore
         lock (_syncRoot)
         {
             if (TryRead(Path, out var settings, out var unavailable)) return settings;
-            if (!TryRead(BackupPath, out var backup, out _) || unavailable is not null) return backup;
+            if (!TryReadBackup(out var backup))
+            {
+                settings.Source = new(null, ReadOnly: unavailable is not null || File.Exists(Path) || File.Exists(BackupPath));
+                return settings;
+            }
+            if (unavailable is not null) return backup;
 
             try
             {
                 using var lease = AtomicStateFile.Acquire(Path);
                 // 等待写锁期间另一实例可能已保存了新配置。
                 if (TryRead(Path, out settings, out unavailable)) return settings;
-                if (unavailable is null && TryRead(BackupPath, out var latest, out _))
+                if (unavailable is null && TryReadBackup(out var latest))
                 {
                     backup = latest;
-                    AtomicStateFile.Write(Path, SerializeForStorage(backup));
+                    WriteAndConfirm(backup, keepBackup: false);
                 }
             }
             catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
@@ -64,24 +81,49 @@ public sealed class SettingsStore
         }
     }
 
-    public void Save(AppSettings settings)
+    public void Save(AppSettings settings) => Save(settings, null);
+
+    /// <summary>写锁内复核业务条件，再把本次编辑合并到最新主配置。未读过文件的新实例表示显式完整写入。</summary>
+    public void Save(AppSettings settings, Func<AppSettings, bool>? allow)
     {
         lock (_syncRoot)
         {
-            Normalize(settings);
-            var json = SerializeForStorage(settings);
+            var draft = settings.CreateSnapshot();
+            Normalize(draft);
             try
             {
                 using var lease = AtomicStateFile.Acquire(Path);
-                var valid = TryRead(Path, out _, out var unavailable);
+                var valid = TryRead(Path, out var current, out var unavailable);
                 if (unavailable is not null) throw unavailable;
-                AtomicStateFile.Write(Path, json, valid ? BackupPath : null);
+                if (draft.Source is { } source)
+                {
+                    if (source.ReadOnly || !valid && (source.Document is not null || File.Exists(Path) || File.Exists(BackupPath)))
+                        throw new SettingsConflictException();
+                    if (valid && source.Document != current.Source!.Document)
+                    {
+                        var original = source.Document is null ? new AppSettings() : DeserializeFromStorage(source.Document)!;
+                        Normalize(original);
+                        SettingsMerge.Merge(original, draft, current);
+                        Normalize(draft);
+                    }
+                }
+                if (allow is not null && !allow(current)) throw new OperationCanceledException();
+                WriteAndConfirm(draft, valid);
+                settings.AcceptSavedSnapshot(draft, acceptWifiModes: false);
             }
-            catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+            catch (Exception ex) when (ex is not SettingsConflictException && AtomicStateFile.IsStorageError(ex))
             {
                 throw AtomicStateFile.WriteError(Path, ex);
             }
         }
+    }
+
+    private void WriteAndConfirm(AppSettings draft, bool keepBackup)
+    {
+        var json = SerializeForStorage(draft);
+        AtomicStateFile.Write(Path, json, keepBackup ? BackupPath : null);
+        if (AtomicStateFile.Read(Path) != json) throw new IOException("无法确认已保存的配置。");
+        draft.Source = new(json);
     }
 
     /// <summary>
@@ -102,8 +144,7 @@ public sealed class SettingsStore
                 if (!mutator(current))
                     return false;
                 Normalize(current);
-                var json = SerializeForStorage(current);
-                AtomicStateFile.Write(Path, json, BackupPath);
+                WriteAndConfirm(current, keepBackup: true);
                 updatedSettings = current;
                 return true;
             }
@@ -158,9 +199,11 @@ public sealed class SettingsStore
         unavailable = null;
         try
         {
-            var loaded = DeserializeFromStorage(AtomicStateFile.Read(path));
+            var json = AtomicStateFile.Read(path);
+            var loaded = DeserializeFromStorage(json);
             if (loaded?.Policy is null || loaded.Profiles is null || loaded.Profiles.Any(profile => profile is null)) return false;
             Normalize(loaded);
+            loaded.Source = new(json);
             settings = loaded;
             return true;
         }

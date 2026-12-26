@@ -39,12 +39,9 @@ public partial class MainWindow
     private void OnMultiTargetAutoRunChanged(bool enabled)
     {
         if (_resourcesCleaned) return;
-        var previous = _settings.AutoRunMultiTargetOnOpen;
-        _settings.AutoRunMultiTargetOnOpen = enabled;
-        if (!TrySaveSettingsWithFeedback())
+        if (!TrySaveEdit(s => s.AutoRunMultiTargetOnOpen = enabled))
         {
-            _settings.AutoRunMultiTargetOnOpen = previous;
-            MultiTargetView.SetAutoRun(previous);
+            MultiTargetView.SetAutoRun(_settings.AutoRunMultiTargetOnOpen);
             return;
         }
         if (enabled && ResolveActiveWorkspacePage() == WorkspacePageKind.MultiTarget && !_multiTargetSession.IsBusy)
@@ -131,49 +128,21 @@ public partial class MainWindow
             return;
         }
 
-        _settings.CustomDiagnosticTargets.Add(spec.RawTarget);
-        if (TrySaveSettingsWithFeedback())
+        if (TrySaveEdit(s => s.CustomDiagnosticTargets.Add(spec.RawTarget)))
         {
             _multiTargetCompletedAt = null;
             MultiTargetView.ShowValidationMessage(null);
             MultiTargetView.ClearCustomInput();
-            MultiTargetView.SetCustomTargets(_settings.CustomDiagnosticTargets);
-        }
-        else
-        {
-            _settings.CustomDiagnosticTargets.Remove(spec.RawTarget);
         }
     }
 
     private void RemoveCustomDiagnosticTarget(string target)
     {
-        var previous = _settings.CustomDiagnosticTargets.ToList();
-        if (_settings.CustomDiagnosticTargets.RemoveAll(item => item.Equals(target, StringComparison.OrdinalIgnoreCase)) > 0)
+        if (!_settings.CustomDiagnosticTargets.Contains(target, StringComparer.OrdinalIgnoreCase)) return;
+        if (TrySaveEdit(s => s.CustomDiagnosticTargets.RemoveAll(item => item.Equals(target, StringComparison.OrdinalIgnoreCase))))
         {
-            if (TrySaveSettingsWithFeedback())
-            {
-                _multiTargetCompletedAt = null;
-                MultiTargetView.SetCustomTargets(_settings.CustomDiagnosticTargets);
-                MultiTargetView.ShowValidationMessage(null);
-            }
-            else
-            {
-                _settings.CustomDiagnosticTargets = previous;
-            }
-        }
-    }
-
-    private bool TrySaveSettingsWithFeedback()
-    {
-        try
-        {
-            SaveSettings();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            MultiTargetView.ShowValidationMessage(ex.Message);
-            return false;
+            _multiTargetCompletedAt = null;
+            MultiTargetView.ShowValidationMessage(null);
         }
     }
 

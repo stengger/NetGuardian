@@ -45,7 +45,8 @@ public sealed class WriteSafetyTests : IDisposable
             Assert.False(rejected.EnableComputerRestart);
             Assert.Equal(invalid, File.ReadAllText(store.Path));
             Assert.True(store.TryLoad(out var fallback));
-            Assert.True(fallback.EnableComputerRestart);
+            // 备份仍可读取普通字段，但在热加载内部也不能重新授予已撤销的重启权限。
+            Assert.False(fallback.EnableComputerRestart);
         }
         File.Delete(store.Path);
         Assert.False(store.TryLoadPrimary(out _));

@@ -12,31 +12,40 @@ internal sealed class UpdateSettingsControls
     private readonly ToggleSwitch _autoDownload;
     private readonly ToggleSwitch _showReleaseNotes;
     private readonly TextBlock _description;
+    private bool _syncing;
 
     public UpdateSettingsControls(ToggleSwitch autoDownload, ToggleSwitch showReleaseNotes, TextBlock description,
-        AppSettings settings, Action save)
+        AppSettings settings, Func<Action<AppSettings>, bool> trySave)
     {
         _autoDownload = autoDownload;
         _showReleaseNotes = showReleaseNotes;
         _description = description;
-        _autoDownload.IsChecked = settings.AutoDownloadUpdates;
-        _showReleaseNotes.IsChecked = settings.ShowReleaseNotesAfterUpdate;
-        _autoDownload.Checked += (_, _) => SaveAutoDownload();
-        _autoDownload.Unchecked += (_, _) => SaveAutoDownload();
-        _showReleaseNotes.Checked += (_, _) => SaveShowReleaseNotes();
-        _showReleaseNotes.Unchecked += (_, _) => SaveShowReleaseNotes();
+        Sync(settings);
+        _autoDownload.Checked += Save;
+        _autoDownload.Unchecked += Save;
+        _showReleaseNotes.Checked += Save;
+        _showReleaseNotes.Unchecked += Save;
 
-        void SaveAutoDownload()
+        void Save(object sender, System.Windows.RoutedEventArgs args)
         {
-            settings.AutoDownloadUpdates = _autoDownload.IsChecked == true;
-            save();
+            if (_syncing) return;
+            if (!trySave(draft =>
+            {
+                if (sender == _autoDownload) draft.AutoDownloadUpdates = _autoDownload.IsChecked == true;
+                else draft.ShowReleaseNotesAfterUpdate = _showReleaseNotes.IsChecked == true;
+            })) Sync(settings);
         }
+    }
 
-        void SaveShowReleaseNotes()
+    public void Sync(AppSettings settings)
+    {
+        _syncing = true;
+        try
         {
-            settings.ShowReleaseNotesAfterUpdate = _showReleaseNotes.IsChecked == true;
-            save();
+            _autoDownload.IsChecked = settings.AutoDownloadUpdates;
+            _showReleaseNotes.IsChecked = settings.ShowReleaseNotesAfterUpdate;
         }
+        finally { _syncing = false; }
     }
 
     public void ApplyLanguage(Localizer localizer)

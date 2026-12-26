@@ -1,9 +1,9 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Settings;
 using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.App;
@@ -62,22 +62,9 @@ public partial class MainWindow
         if (_isNetworkActionRunning || version != _wifiEditVersion) return;
         // 先保存独立快照，再发布给界面和监控，避免写入失败仍显示导入成功。
         var (snapshot, result) = WifiProfileImportTransaction.PrepareAndSave(
-            _settings, _profiles, inventory, currentSsid, _store.Save);
-        // 仅系统连接模式变化时也要刷新，不需要写入本地配置。
-        // 保留已有行的对象，避免正在编辑的弹窗持有被替换的网络记录。
-        foreach (var imported in snapshot.Profiles.OrderBy(profile => profile.Priority))
-        {
-            var existing = _profiles.FirstOrDefault(profile => SsidEquals(profile.Ssid, imported.Ssid));
-            if (existing is null) _profiles.Add(imported);
-            else
-            {
-                existing.WindowsAutoConnect = imported.WindowsAutoConnect;
-                existing.WindowsProfileName = imported.WindowsProfileName;
-                existing.CredentialSaved = imported.CredentialSaved;
-                existing.Security = imported.Security;
-            }
-        }
-        _settings.Profiles = _profiles.ToList();
+            _settings, _profiles, inventory, currentSsid, SaveWifiDraft);
+        // 仅系统模式变化时也要发布运行时标记，无需写盘。
+        PublishSavedSettings(snapshot, acceptWifiModes: true);
         _nearbySavedWifi.View.Refresh();
         ProfileGrid.Items.Refresh();
         UpdateEmptyStates();

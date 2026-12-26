@@ -336,10 +336,8 @@ public partial class MainWindow
     private void PauseRecovery_Click(object sender, RoutedEventArgs e)
     {
         var currentlyPaused = _settings.Policy.PauseRecoveryUntilUtc is { } u && u > DateTimeOffset.UtcNow;
-        _settings.Policy.PauseRecoveryUntilUtc = currentlyPaused
-            ? null
-            : DateTimeOffset.UtcNow.AddHours(1);
-        SaveSettings();
+        if (!TrySaveEdit(s => s.Policy.PauseRecoveryUntilUtc = currentlyPaused
+                ? null : DateTimeOffset.UtcNow.AddHours(1))) return;
         UpdatePauseRecoveryBannerUi();
         ShowFeedback(_localizer.T("PolicyOpsTitle"), PauseRecoveryStatusText.Text, FeedbackSeverity.Info);
     }
@@ -395,15 +393,15 @@ public partial class MainWindow
     private void ConfigureAlerts_Click(object sender, RoutedEventArgs e)
     {
         var svc = _notificationService ?? new AlertNotificationService(Path.GetDirectoryName(_store.Path), _fileLog);
-        var previousTarget = _settings.Notifications.ComputeTargetFingerprint();
+        var original = _settings.CreateSnapshot(_profiles);
+        var previousTarget = original.Notifications.ComputeTargetFingerprint();
         var dialog = new NotificationSettingsDialog(_settings.Notifications, _localizer, svc, _currentWifiInfo?.Ssid)
         {
             Owner = this
         };
         if (dialog.ShowDialog() == true)
         {
-            _settings.Notifications = dialog.ResultSettings;
-            SaveSettings();
+            if (!TrySaveDraft(original, s => s.Notifications = dialog.ResultSettings)) return;
             var nextTarget = _settings.Notifications.ComputeTargetFingerprint();
             if (!_settings.Notifications.Enabled
                 || !string.Equals(previousTarget, nextTarget, StringComparison.OrdinalIgnoreCase))

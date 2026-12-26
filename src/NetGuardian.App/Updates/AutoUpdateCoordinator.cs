@@ -15,7 +15,7 @@ internal sealed class AutoUpdateCoordinator(
     Func<bool> isActive,
     Func<UpdatePhase> getPhase,
     Func<bool> isBusy,
-    Action saveSettings,
+    Action<AutoUpdateSchedule, AutoUpdateSchedule> saveSchedule,
     Func<Task<UpdatePhase?>> checkAsync,
     Func<Task<UpdatePhase?>> downloadAsync,
     Func<Exception?> getError,
@@ -44,7 +44,7 @@ internal sealed class AutoUpdateCoordinator(
 
             // 先占用正常冷却，只有明确的网络失败才缩短下一次等待。
             var reserved = new AutoUpdateSchedule(now, 0, false);
-            Save(reserved, previous);
+            saveSchedule(previous, reserved);
 
             UpdatePhase? phase;
             bool downloading = false;
@@ -83,7 +83,7 @@ internal sealed class AutoUpdateCoordinator(
                     (timeout || error is UpdateException { Error: UpdateError.Network or UpdateError.RateLimited }
                         or HttpRequestException or SocketException or TimeoutException))
                 {
-                    Save(retry with { Last = _clock.GetUtcNow() }, reserved);
+                    saveSchedule(reserved, retry with { Last = _clock.GetUtcNow() });
                 }
             }
             return downloading && phase == UpdatePhase.Ready && settings.AutoDownloadUpdates && isActive();
@@ -94,17 +94,6 @@ internal sealed class AutoUpdateCoordinator(
             return false;
         }
         finally { Volatile.Write(ref _running, 0); }
-    }
-
-    private void Save(AutoUpdateSchedule next, AutoUpdateSchedule previous)
-    {
-        next.Apply(settings);
-        try { saveSettings(); }
-        catch
-        {
-            previous.Apply(settings);
-            throw;
-        }
     }
 
     internal static string DescribeFailure(Exception error, UpdateRouteStatus? status)

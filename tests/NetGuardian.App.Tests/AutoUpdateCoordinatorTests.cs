@@ -142,7 +142,7 @@ public sealed class AutoUpdateCoordinatorTests
                 (_, _) => Task.FromResult(new UpdateCacheState(Cached ? Downloaded : null, null)));
             Coordinator = new(Settings, () => Installed, () => Active, () => PhaseOverride ?? Session.Phase,
                 () => PhaseOverride is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Installing or UpdatePhase.WaitingForExit || Session.IsBusy,
-                () => SavedCheckTime = Settings.LastAutoUpdateCheckUtc, Session.CheckAsync,
+                (_, next) => { next.Apply(Settings); SavedCheckTime = Settings.LastAutoUpdateCheckUtc; }, Session.CheckAsync,
                 () => DownloadCallbackFailure is null ? Session.DownloadAsync("缓存") : Task.FromException<UpdatePhase?>(DownloadCallbackFailure),
                 () => Session.Error, Errors.Add, Clock);
         }

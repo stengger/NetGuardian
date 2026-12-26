@@ -28,7 +28,8 @@ public sealed class UpdateLayoutTests
                 var releaseNotes = Assert.IsType<Wpf.Ui.Controls.ToggleSwitch>(window.FindName("ShowReleaseNotesAfterUpdateCheckBox"));
                 var description = Assert.IsType<TextBlock>(window.FindName("AutoDownloadUpdatesDescription"));
                 var settings = store.Load();
-                var controls = new UpdateSettingsControls(auto, releaseNotes, description, settings, () => store.Save(settings));
+                var controls = new UpdateSettingsControls(auto, releaseNotes, description, settings,
+                    edit => { edit(settings); store.Save(settings); return true; });
                 Assert.False(auto.IsChecked);
                 Assert.True(releaseNotes.IsChecked);
                 var localizer = new Localizer();

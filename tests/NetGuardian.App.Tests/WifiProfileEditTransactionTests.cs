@@ -60,8 +60,10 @@ public sealed class WifiProfileEditTransactionTests
     {
         List<WifiProfile> profiles = [new(), _profile];
         _editor.Reject = systemFailure;
+        var writes = 0;
         await Assert.ThrowsAsync<IOException>(() => WifiProfileEditTransaction.ForgetAsync(_editor, profiles, _profile,
-            () => { if (!systemFailure && profiles.Count == 1) throw new IOException(); }, default));
+            () => { writes++; if (!systemFailure && profiles.Count == 1) throw new IOException(); }, default));
+        Assert.Equal(systemFailure ? 2 : 1, writes);
         Assert.Same(_profile, profiles[1]);
         Assert.Equal(systemFailure ? 1 : 0, _editor.Calls);
     }

@@ -34,6 +34,7 @@ public partial class MainWindow
 
     private void ConfigureProfilePortalAuth(WifiProfile profile)
     {
+        var original = _settings.CreateSnapshot(_profiles);
         var existing = profile.PortalAuth;
         string? existingAccount = null;
         PortalCredential? loadedCred = null;
@@ -54,36 +55,18 @@ public partial class MainWindow
 
         if (dialog.ShowDialog() != true) return;
 
-        if (dialog.ClearRequested)
+        if (!dialog.ClearRequested && dialog.ResultConfig is null) return;
+        var saved = PortalSettingsTransaction.Commit(_store, _portalCredentials, original, profile.Ssid,
+            dialog.ResultConfig, dialog.ResultCredential);
+        PublishSavedSettings(saved);
+        _engine.ClearPortalAuthPause(profile.Ssid);
+        ProfileGrid.Items.Refresh();
+        UpdateWifiSelectionUi();
+        if (profile.PortalAuth is null)
         {
-            if (existing?.CredentialId is { } oldId) _portalCredentials.Delete(oldId);
-            profile.PortalAuth = null;
-            _engine.ClearPortalAuthPause(profile.Ssid);
-            SaveSettings();
-            ProfileGrid.Items.Refresh();
-            UpdateWifiSelectionUi();
             Log($"{DisplaySsid(profile.Ssid)}：{_localizer.T("PortalStatusUnconfigured")}");
             return;
         }
-
-        if (dialog.ResultConfig is null) return;
-
-        if (dialog.ResultCredential is not null && !string.IsNullOrWhiteSpace(dialog.ResultConfig.CredentialId))
-        {
-            _portalCredentials.Save(dialog.ResultConfig.CredentialId, dialog.ResultCredential);
-        }
-        else if (existing?.Mode == PortalAuthMode.CredentialsForm
-            && dialog.ResultConfig.Mode == PortalAuthMode.OneClickConsent
-            && existing.CredentialId is { } staleId)
-        {
-            _portalCredentials.Delete(staleId);
-        }
-
-        profile.PortalAuth = dialog.ResultConfig;
-        _engine.ClearPortalAuthPause(profile.Ssid);
-        SaveSettings();
-        ProfileGrid.Items.Refresh();
-        UpdateWifiSelectionUi();
 
         var summary = profile.PortalAuth.CanAutoAuthenticate
             ? string.Format(_localizer.T("PortalStatusReady"), profile.PortalAuth.AllowedOrigin)
