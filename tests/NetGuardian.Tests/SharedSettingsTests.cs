@@ -158,6 +158,73 @@ public sealed class SharedSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"enableComputerRestart":false,"enableComputerRestart":true}""")]
+    [InlineData("""{"policy":{"enableHighRiskRecovery":false,"enableHighRiskRecovery":true}}""")]
+    [InlineData("""{"policy":{"enableHighRiskRecovery":false,"\u0065nableHighRiskRecovery":true}}""")]
+    [InlineData("""{"profiles":[{"ssid":"Campus","portalAuth":{"paused":true,"paused":false}}]}""")]
+    [InlineData("""{"notifications":{"webhookUrl":"dpapi:v1:not-a-secret","webhookUrl":""}}""")]
+    public void 重复字段不能覆盖已有授权决定或使配置加载异常退出(string ambiguous)
+    {
+        Store.Save(Initial());
+        Assert.True(Store.TryUpdatePrimary(Revoke, out var stale));
+        File.WriteAllText(Store.Path, ambiguous);
+        Assert.False(Store.TryLoadPrimary(out _));
+        Assert.False(Store.TryUpdatePrimary(_ => true, out _));
+        Assert.Throws<SettingsConflictException>(() => Store.Save(stale!));
+        Assert.Equal(ambiguous, File.ReadAllText(Store.Path));
+        Assert.True(Store.TryLoad(out var hot));
+        Assert.False(hot.EnableComputerRestart);
+        Assert.False(hot.Policy.EnableHighRiskRecovery);
+        Assert.False(hot.Profiles[0].PortalAuth!.Ready);
+        Assert.Equal(ambiguous, File.ReadAllText(Store.Path));
+        var restored = Store.Load();
+        Assert.Equal(2, restored.Profiles.Count);
+        Assert.True(Store.TryLoadPrimary(out var latest));
+        Assert.False(latest.EnableComputerRestart);
+        Assert.False(latest.Policy.EnableHighRiskRecovery);
+        Assert.False(latest.Profiles[0].PortalAuth!.Ready);
+    }
+
+    [Fact]
+    public void 主配置和备份均有歧义时禁止自动修复或保存默认值()
+    {
+        Store.Save(Initial());
+        const string primary = """{"enableComputerRestart":false,"enableComputerRestart":true}""";
+        const string backup = """{"policy":{"enableHighRiskRecovery":false,"enableHighRiskRecovery":true}}""";
+        File.WriteAllText(Store.Path, primary);
+        File.WriteAllText(Store.Path + ".bak", backup);
+        Assert.False(Store.TryLoad(out _));
+        var defaults = Store.Load();
+        Assert.False(defaults.EnableComputerRestart);
+        Assert.False(defaults.Policy.EnableHighRiskRecovery);
+        Assert.Null(Store.InitializePrimaryIfNew(defaults));
+        Assert.Throws<SettingsConflictException>(() => Store.Save(defaults));
+        Assert.Equal(primary, File.ReadAllText(Store.Path));
+        Assert.Equal(backup, File.ReadAllText(Store.Path + ".bak"));
+    }
+
+    [Fact]
+    public void 不同对象可有同名字段且保留原有区分大小写行为()
+    {
+        Store.Save(Initial());
+        const string json = """
+            {
+              "enableComputerRestart": false, "EnableComputerRestart": true,
+              "profiles": [
+                {"ssid":"A","portalAuth":{"paused":true}},
+                {"ssid":"B","portalAuth":{"paused":false}}
+              ]
+            }
+            """;
+        File.WriteAllText(Store.Path, json);
+        Assert.True(Store.TryLoadPrimary(out var settings));
+        Assert.False(settings.EnableComputerRestart);
+        Assert.True(settings.Profiles[0].PortalAuth!.Paused);
+        Assert.False(settings.Profiles[1].PortalAuth!.Paused);
+        Assert.Equal(json, File.ReadAllText(Store.Path));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void 旧窗口不能覆盖已损坏或已删除的主文件(bool missing)

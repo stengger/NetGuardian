@@ -260,42 +260,42 @@ public sealed class SettingsStore
 
     private static AppSettings? DeserializeFromStorage(string json)
     {
-        if (JsonNode.Parse(json) is not JsonObject node) return null;
-        string? preservedProtectedWebhook = null;
-        var webhookSecretUnreadable = false;
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || HasDuplicateProperties(root)) return null;
 
-        if (node.TryGetPropertyValue("notifications", out var notificationsNode) && notificationsNode is not null)
+        var loaded = root.Deserialize<AppSettings>(JsonOptions);
+        if (loaded?.Notifications is { WebhookUrl: { Length: > 0 } storedWebhook } notifications)
         {
-            if (notificationsNode is not JsonObject notifications)
-                throw new JsonException("notifications 字段必须为 JSON 对象。");
-            if (notifications.TryGetPropertyValue("webhookUrl", out var webhookNode) && webhookNode is not null)
+            try
             {
-                if (webhookNode is not JsonValue value || !value.TryGetValue<string>(out var storedWebhook))
-                    throw new JsonException("notifications.webhookUrl 必须为字符串。");
-
-                try
-                {
-                    notifications["webhookUrl"] = DpapiSecretProtection.Unprotect(storedWebhook);
-                }
-                catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
-                {
-                    // 单字段密文不可解密时隔离处理，避免整份配置判定损坏或回退旧备份恢复已撤销的授权。
-                    notifications["webhookUrl"] = string.Empty;
-                    webhookSecretUnreadable = true;
-                    preservedProtectedWebhook = storedWebhook;
-                }
+                notifications.WebhookUrl = DpapiSecretProtection.Unprotect(storedWebhook);
+            }
+            catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
+            {
+                // 单字段密文不可解密时隔离处理，避免回退旧备份恢复已撤销的授权。
+                notifications.WebhookUrl = string.Empty;
+                notifications.WebhookSecretUnreadable = true;
+                notifications.PreservedProtectedWebhookUrl = storedWebhook;
             }
         }
-
-        var loaded = node.Deserialize<AppSettings>(JsonOptions);
-        if (loaded is not null && webhookSecretUnreadable)
-        {
-            loaded.Notifications ??= new();
-            loaded.Notifications.WebhookUrl = string.Empty;
-            loaded.Notifications.WebhookSecretUnreadable = true;
-            loaded.Notifications.PreservedProtectedWebhookUrl = preservedProtectedWebhook;
-        }
-
         return loaded;
+    }
+
+    // 按解码后的属性名在当前对象内判重，避免重复授权字段被静默覆盖。
+    private static bool HasDuplicateProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+                if (!names.Add(property.Name) || HasDuplicateProperties(property.Value)) return true;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (HasDuplicateProperties(item)) return true;
+        }
+        return false;
     }
 }
