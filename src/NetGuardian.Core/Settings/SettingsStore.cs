@@ -260,11 +260,7 @@ public sealed class SettingsStore
 
     private static AppSettings? DeserializeFromStorage(string json)
     {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || HasDuplicateProperties(root)) return null;
-
-        var loaded = root.Deserialize<AppSettings>(JsonOptions);
+        var loaded = StateJson.DeserializeObject<AppSettings>(json, JsonOptions);
         if (loaded?.Notifications is { WebhookUrl: { Length: > 0 } storedWebhook } notifications)
         {
             try
@@ -280,22 +276,5 @@ public sealed class SettingsStore
             }
         }
         return loaded;
-    }
-
-    // 按解码后的属性名在当前对象内判重，避免重复授权字段被静默覆盖。
-    private static bool HasDuplicateProperties(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in element.EnumerateObject())
-                if (!names.Add(property.Name) || HasDuplicateProperties(property.Value)) return true;
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-                if (HasDuplicateProperties(item)) return true;
-        }
-        return false;
     }
 }

@@ -59,9 +59,10 @@ public sealed class RecoveryBudget(string directory)
             var history = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
             foreach (var property in json.RootElement.EnumerateObject())
             {
-                if (string.IsNullOrWhiteSpace(property.Name) || property.Value.ValueKind != JsonValueKind.String
+                var name = StateJson.PropertyName(property);
+                if (string.IsNullOrWhiteSpace(name) || property.Value.ValueKind != JsonValueKind.String
                     || !property.Value.TryGetDateTimeOffset(out var timestamp) || timestamp == default
-                    || !history.TryAdd(property.Name, timestamp)) return null;
+                    || !history.TryAdd(name, timestamp)) return null;
             }
             // 首次运行没有预算文件。正常预留和损坏重建都至少写一项，空对象无法证明冷却已过。
             return history.Count == 0 ? null : history;

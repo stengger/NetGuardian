@@ -13,7 +13,7 @@ public static class ManualControlRequestStore
     {
         try
         {
-            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
+            var request = StateJson.DeserializeObject<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
             return request is not null && request.Id != Guid.Empty && request.ExpiresAt > now
                 && request.ExpiresAt <= now.AddMinutes(1) ? request : null;
         }
@@ -27,7 +27,7 @@ public static class ManualControlRequestStore
         {
             try { _ = File.GetAttributes(Path.Combine(directory, "stop.request")); return true; }
             catch (FileNotFoundException) { }
-            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
+            var request = StateJson.DeserializeObject<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
             // 缺失到期字段会被反序列化为默认时间，不能把不完整的请求当作已经过期。
             return request is null || request.Id == Guid.Empty || request.ExpiresAt == default || request.ExpiresAt > now;
         }
@@ -56,7 +56,7 @@ public static class ManualControlRequestStore
             var path = PathFor(directory);
             if (!File.Exists(path)) return;
             using var lease = AtomicStateFile.Acquire(path);
-            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(path));
+            var request = StateJson.DeserializeObject<ManualControlRequest>(AtomicStateFile.Read(path));
             if (request?.Id == id) AtomicStateFile.Delete(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }

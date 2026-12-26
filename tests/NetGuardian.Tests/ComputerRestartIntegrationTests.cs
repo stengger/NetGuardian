@@ -387,6 +387,11 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
                 ManualControlRequestStore.Write(s.Directory, new(Guid.NewGuid(), s.Clock.Now.AddSeconds(30)));
                 break;
             case "unknownRequest": File.WriteAllText(Path.Combine(s.Directory, "manual-control.json"), "{"); break;
+            case "duplicateExpiry":
+                var now = s.Clock.Now;
+                File.WriteAllText(Path.Combine(s.Directory, "manual-control.json"),
+                    $$"""{"Id":"{{Guid.NewGuid()}}","ExpiresAt":"{{now.AddSeconds(30):O}}","ExpiresAt":"{{now.AddSeconds(-1):O}}"}""");
+                break;
             case "missingExpiry":
                 File.WriteAllText(Path.Combine(s.Directory, "manual-control.json"), JsonSerializer.Serialize(new { Id = Guid.NewGuid() }));
                 break;
@@ -415,6 +420,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     [InlineData("manual")]
     [InlineData("unknownRequest")]
     [InlineData("missingExpiry")]
+    [InlineData("duplicateExpiry")]
     [InlineData("stopRequest")]
     [InlineData("corrupt")]
     [InlineData("ethernet")]
@@ -439,6 +445,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     [InlineData("maintenance")]
     [InlineData("manual")]
     [InlineData("unknownRequest")]
+    [InlineData("duplicateExpiry")]
     [InlineData("missingExpiry")]
     [InlineData("stopRequest")]
     [InlineData("corrupt")]
@@ -475,6 +482,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     [InlineData("off")]
     [InlineData("paused")]
     [InlineData("manual")]
+    [InlineData("duplicateExpiry")]
     public async Task 最终设备查询期间修改主配置或人工接管会被重新核实(string reason)
     {
         using var s = new Scenario(_dir.FullName);
@@ -501,6 +509,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     [InlineData("paused")]
     [InlineData("maintenance")]
     [InlineData("manual")]
+    [InlineData("duplicateExpiry")]
     [InlineData("corrupt")]
     public async Task 设备预算写入后复核期间撤销授权不能触发任何设备命令(string reason)
     {
@@ -563,6 +572,8 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     [Theory]
     [InlineData("corrupt")]
     [InlineData("empty")]
+    [InlineData("badName")]
+    [InlineData("duplicateReservation")]
     [InlineData("unwritable")]
     [InlineData("competing")]
     public async Task 最终预算损坏被占用或被其他进程抢先预留时零请求(string reason)
@@ -570,7 +581,14 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         using var s = new Scenario(_dir.FullName);
         await s.BeforeThreshold();
         var original = File.ReadAllText(s.BudgetFile);
-        var corrupt = reason switch { "corrupt" => "{断写", "empty" => "{}", _ => null };
+        var corrupt = reason switch
+        {
+            "corrupt" => "{断写",
+            "empty" => "{}",
+            "badName" => """{"\uD800":"2026-12-25T03:30:00Z"}""",
+            "duplicateReservation" => """{"ComputerRestart":"2026-12-25T03:30:00Z","computerrestart":"2026-12-20T03:30:00Z"}""",
+            _ => null
+        };
         if (corrupt is not null) File.WriteAllText(s.BudgetFile, corrupt);
         if (reason == "competing")
             Assert.True(new RecoveryBudget(s.Directory).TryReserve("ComputerRestart", s.Clock.Now, TimeSpan.FromHours(24)));

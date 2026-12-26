@@ -140,6 +140,32 @@ public sealed class ManualNetworkAccessTests : IDisposable
         Assert.False(guardian.IsManualControl);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 接管期限冲突时不交权也不放行恢复或删除请求(bool expiredLast)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var id = Guid.NewGuid();
+        var first = now.AddSeconds(expiredLast ? 20 : -20);
+        var last = now.AddSeconds(expiredLast ? -20 : 20);
+        var json = $$"""{"Id":"{{id}}","ExpiresAt":"{{first:O}}","ExpiresAt":"{{last:O}}"}""";
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "manual-control.json");
+        File.WriteAllText(path, json);
+        Assert.Null(ManualControlRequestStore.Read(_directory, now));
+        Assert.True(ManualControlRequestStore.BlocksRecovery(_directory, now));
+        ManualControlRequestStore.Remove(_directory, id);
+        Assert.Equal(json, File.ReadAllText(path));
+
+        // 合法请求会覆盖无效文件，到期后应正常解除阻止并按所有者清理。
+        ManualControlRequestStore.Write(_directory, new(id, now.AddSeconds(10)));
+        Assert.True(ManualControlRequestStore.BlocksRecovery(_directory, now));
+        Assert.False(ManualControlRequestStore.BlocksRecovery(_directory, now.AddSeconds(10)));
+        ManualControlRequestStore.Remove(_directory, id);
+        Assert.False(File.Exists(path));
+    }
+
     [Fact]
     public async Task 已取消请求不创建任何控制文件()
     {

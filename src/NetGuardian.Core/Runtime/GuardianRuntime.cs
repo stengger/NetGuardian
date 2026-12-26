@@ -74,7 +74,7 @@ public static class GuardianStatusStore
 
     public static GuardianStatus? Read(string directory)
     {
-        try { return JsonSerializer.Deserialize<GuardianStatus>(AtomicStateFile.Read(Path.Combine(directory, "guardian-status.json"))); }
+        try { return StateJson.DeserializeObject<GuardianStatus>(AtomicStateFile.Read(Path.Combine(directory, "guardian-status.json"))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 }

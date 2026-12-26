@@ -85,6 +85,20 @@ public sealed class GuardianRuntimeTests : IDisposable
         Assert.Null(GuardianStatusStore.Read(_directory));
     }
 
+    [Theory]
+    [InlineData("""{"RunAccountKind":"StandardUser","RunAccountKind":"SYSTEM"}""")]
+    [InlineData("""{"WifiInventory":{"Success":false,"\u0053uccess":true}}""")]
+    [InlineData("""{"ComputerRestart":{"Stage":"Rejected","Stage":"Accepted"}}""")]
+    [InlineData("""{"State":"Running","\uD800":false}""")]
+    public void 心跳身份盘点和重启结果存在歧义或名称无效时拒绝采信(string json)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "guardian-status.json");
+        File.WriteAllText(path, json);
+        Assert.Null(GuardianStatusStore.Read(_directory));
+        Assert.Equal(json, File.ReadAllText(path));
+    }
+
     [Fact]
     public void 自定义配置路径使用其所在目录作为守护运行目录()
     {
