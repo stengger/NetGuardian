@@ -20,8 +20,7 @@ public sealed record GuardianWifiInventory(
         return settings.Profiles.GroupBy(p => p.Ssid, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .Where(p => p.ParticipatesInRecovery && !string.IsNullOrWhiteSpace(p.Ssid) && !excluded.Contains(p.Ssid)
-                && !string.IsNullOrWhiteSpace(p.ConnectionProfileName)
-                && !SavedWifiProfileImporter.IsTemporaryVerifyProfileName(p.ConnectionProfileName))
+                && WifiClient.IsRecoveryProfileName(p.ConnectionProfileName))
             .GroupBy(p => p.ConnectionProfileName, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
     }

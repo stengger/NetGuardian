@@ -28,6 +28,23 @@ public sealed partial class UnattendedHealthCheckTests
         (await Inspect(env)).Items.Single(i => i.Id == "system-wifi");
 
     [Theory]
+    [InlineData("Lab-*", true)]
+    [InlineData("Lab-?", true)]
+    [InlineData("Lab-\"B\"", true)]
+    [InlineData("Lab-\0B", false)]
+    [InlineData("NetGuardian-Verify-123456781234123412341234567890ab", false)]
+    public async Task 盘点采用原生连接的配置名资格而非命令行回退限制(string profileName, bool allowed)
+    {
+        var settings = Networks();
+        settings.Profiles[1].WindowsProfileName = profileName;
+        var env = WithInventory(settings, ["Lab-A", profileName]);
+        var inventory = env.MachineStatus.Status!.WifiInventory!;
+        Assert.Equal(2, inventory.ReadableProfiles);
+        Assert.Equal(allowed ? 2 : 1, inventory.Candidates);
+        Assert.Equal(allowed ? HealthCheckSeverity.Healthy : HealthCheckSeverity.Error, (await Wifi(env)).Severity);
+    }
+
+    [Theory]
     [InlineData(1, true, HealthCheckSeverity.Error)]
     [InlineData(2, false, HealthCheckSeverity.Healthy)]
     public async Task 机器盘点优先于旧标记且不会回写配置(int available, bool old, HealthCheckSeverity expected)
@@ -189,6 +206,58 @@ public sealed partial class UnattendedHealthCheckTests
                 Assert.Equal(PortalCredentialFileState.Unavailable, store.InspectFile(id));
             Assert.Equal(PortalCredentialFileState.Present, store.InspectFile(id));
             Assert.Equal("isolated-test-data", File.ReadAllText(path));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("更新", true, null)]
+    [InlineData("未来", false, "HealthWifiSystemUnverified")]
+    [InlineData("缺失", true, "MachineSettingsMissing")]
+    [InlineData("不可读", true, "HealthWifiMachineSettingsUnreadable")]
+    [InlineData("用户目录", false, "OutsideMachineDirectory")]
+    public void 导出先读取同一份机器证据再判定心跳时间(string scenario, bool verified, string? reason)
+    {
+        var dir = Directory.CreateTempSubdirectory("NetGuardian-health-clock-");
+        try
+        {
+            var settings = Networks();
+            var env = WithInventory(settings);
+            if (scenario == "缺失") env.MachineSettings = new(false, true, null);
+            if (scenario == "不可读") env.MachineSettings = new(true, false, null);
+            var status = env.MachineStatus.Status! with
+            {
+                HeartbeatAt = scenario == "未来" ? Now.AddMilliseconds(1) : Now.AddMilliseconds(-1)
+            };
+            GuardianStatusStore.Write(dir.FullName, status);
+            var zip = Path.Combine(dir.FullName, "audit.zip");
+            var proxy = new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], Now.AddSeconds(-1));
+            var reads = 0;
+            DateTimeOffset Clock()
+            {
+                // 取时间时模拟下一次写入。它和热加载后的配置都不能混入已经读取的证据。
+                reads++;
+                GuardianStatusStore.Write(dir.FullName, status with { RunAccountKind = "StandardUser", HeartbeatAt = Now });
+                env.MachineSettings = new(true, false, null);
+                return Now;
+            }
+            DiagnosticBundleExporter.ExportCore(zip, settings, dir.FullName, proxy, 3, DiagnosticExportMode.Privacy,
+                Clock, scenario == "用户目录" ? null : env);
+            Assert.Equal(1, reads);
+            using var archive = ZipFile.OpenRead(zip);
+            using var statusStream = archive.GetEntry("runtime/guardian-status.json")!.Open();
+            using var original = JsonDocument.Parse(statusStream);
+            Assert.Equal(status.HeartbeatAt, original.RootElement.GetProperty("HeartbeatAt").GetDateTimeOffset());
+            using var summaryStream = archive.GetEntry("runtime/recovery-summary.json")!.Open();
+            using var summary = JsonDocument.Parse(summaryStream);
+            var guardian = summary.RootElement.GetProperty("guardian");
+            Assert.Equal(status.HeartbeatAt, guardian.GetProperty("heartbeatAtUtc").GetDateTimeOffset());
+            Assert.Equal("SYSTEM", guardian.GetProperty("runAccountKind").GetString());
+            Assert.Equal(verified, guardian.GetProperty("machineHeartbeatVerified").GetBoolean());
+            var wifi = guardian.GetProperty("systemWifi");
+            Assert.Equal(reason, wifi.GetProperty("reason").GetString());
+            Assert.Equal(reason is null, wifi.GetProperty("evidenceVerified").GetBoolean());
+            Assert.Equal(reason is null ? "Healthy" : "Unknown", wifi.GetProperty("severity").GetString());
         }
         finally { dir.Delete(true); }
     }

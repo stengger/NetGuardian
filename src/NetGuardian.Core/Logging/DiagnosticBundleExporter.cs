@@ -40,11 +40,17 @@ public static class DiagnosticBundleExporter
         ProxyAndVpnSnapshot? proxySnapshotOverride = null,
         int recentDays = DefaultRecentDays,
         DiagnosticExportMode mode = DiagnosticExportMode.Privacy) =>
-        ExportAt(outputZipPath, settings, dataDirectory, proxySnapshotOverride, recentDays, mode, DateTimeOffset.UtcNow);
+        ExportCore(outputZipPath, settings, dataDirectory, proxySnapshotOverride, recentDays, mode, static () => DateTimeOffset.UtcNow);
 
     internal static DiagnosticBundleResult ExportAt(
         string outputZipPath, AppSettings settings, string? dataDirectory, ProxyAndVpnSnapshot? proxySnapshotOverride,
         int recentDays, DiagnosticExportMode mode, DateTimeOffset nowUtc,
+        IUnattendedHealthEnvironment? machineEnvironment = null) =>
+        ExportCore(outputZipPath, settings, dataDirectory, proxySnapshotOverride, recentDays, mode, () => nowUtc, machineEnvironment);
+
+    internal static DiagnosticBundleResult ExportCore(
+        string outputZipPath, AppSettings settings, string? dataDirectory, ProxyAndVpnSnapshot? proxySnapshotOverride,
+        int recentDays, DiagnosticExportMode mode, Func<DateTimeOffset> clock,
         IUnattendedHealthEnvironment? machineEnvironment = null)
     {
         if (string.IsNullOrWhiteSpace(outputZipPath))
@@ -55,8 +61,6 @@ public static class DiagnosticBundleExporter
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         var baseDir = string.IsNullOrWhiteSpace(dataDirectory) ? GuardianPaths.DefaultDirectory : dataDirectory;
         var days = Math.Clamp(recentDays, 1, 30);
-        var today = DateOnly.FromDateTime(nowUtc.LocalDateTime);
-        var cutoffLocalDate = today.AddDays(1 - days);
 
         var outputDir = Path.GetDirectoryName(outputZipPath);
         if (!string.IsNullOrWhiteSpace(outputDir))
@@ -78,6 +82,11 @@ public static class DiagnosticBundleExporter
         if (machineEnvironment is null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),
                 GuardianPaths.MachineDirectory, StringComparison.OrdinalIgnoreCase))
             machineEnvironment = new WindowsUnattendedHealthEnvironment();
+        var machine = machineEnvironment?.ReadMachineSettings() ?? new MachineSettingsReadResult(false, false, null);
+        // 和体检一样先读取证据再取时，避免把代理探测期间正常刷新的心跳判为未来时间。
+        var nowUtc = clock();
+        var today = DateOnly.FromDateTime(nowUtc.LocalDateTime);
+        var cutoffLocalDate = today.AddDays(1 - days);
 
         var files = new List<(string Source, string Entry)>
         {
@@ -132,7 +141,7 @@ public static class DiagnosticBundleExporter
                 Write(new FileDetail("settings.redacted.json"), settingsJson);
                 Write(new FileDetail("environment/proxy-vpn.json"), proxyJson);
                 var recoverySummaryJson = JsonSerializer.Serialize(
-                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc, statusText, machineEnvironment),
+                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc, statusText, machineEnvironment, machine),
                     new JsonSerializerOptions(JsonOptions) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 Write(new FileDetail("runtime/recovery-summary.json"), recoverySummaryJson);
                 if (statusText is not null) Write(statusDetail, statusText);
@@ -185,7 +194,7 @@ public static class DiagnosticBundleExporter
     }
 
     private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc,
-        string? statusText, IUnattendedHealthEnvironment? machineEnvironment)
+        string? statusText, IUnattendedHealthEnvironment? machineEnvironment, MachineSettingsReadResult machine)
     {
         var budgetPath = Path.Combine(baseDir, "recovery-budget.json");
         var budgetCorruptPath = budgetPath + ".corrupt";
@@ -197,7 +206,6 @@ public static class DiagnosticBundleExporter
             try { guardian = JsonSerializer.Deserialize<GuardianStatus>(statusText); }
             catch (JsonException) { }
         }
-        var machine = machineEnvironment?.ReadMachineSettings() ?? new MachineSettingsReadResult(false, false, null);
         var verified = machineEnvironment is not null && UnattendedHealthCheckService.EvaluateGuardianHeartbeat(
             nowUtc, machine.FileExists, new(guardian, true, statusText is not null), machineEnvironment).Severity == HealthCheckSeverity.Healthy;
         var wifi = SystemWifiAssessment.Evaluate(machine, verified ? guardian : null, nowUtc);
@@ -280,7 +288,8 @@ public static class DiagnosticBundleExporter
                 systemWifi = new
                 {
                     severity = wifi.Severity.ToString(),
-                    reason = machineEnvironment is null ? "OutsideMachineDirectory" : wifi.UnverifiedReason,
+                    reason = machineEnvironment is null ? "OutsideMachineDirectory"
+                        : !machine.FileExists && machine.ReadSucceeded ? "MachineSettingsMissing" : wifi.UnverifiedReason,
                     configuredCandidates = wifi.Configured,
                     lastAttemptUtc = guardian?.WifiInventory?.CheckedAtUtc,
                     lastAttemptSucceeded = guardian?.WifiInventory?.Success,
