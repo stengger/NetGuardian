@@ -10,6 +10,13 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
     private const uint RadioOff = 2;
     public string? LastRadioFailure { get; private set; }
 
+    private static bool TryGetInterfaceGuid(string adapterName, out Guid interfaceGuid)
+    {
+        var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(item =>
+            item.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && item.Name == adapterName);
+        return Guid.TryParse(adapter?.Id, out interfaceGuid);
+    }
+
     public bool TryEnableSoftwareRadio(string adapterName, CancellationToken cancellationToken = default) =>
         TryEnableSoftwareRadio(adapterName, static () => true, cancellationToken);
 
@@ -17,9 +24,7 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
     {
         LastRadioFailure = null;
         cancellationToken.ThrowIfCancellationRequested();
-        var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(item =>
-            item.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && item.Name == adapterName);
-        if (adapter is null || !Guid.TryParse(adapter.Id, out var interfaceGuid))
+        if (!TryGetInterfaceGuid(adapterName, out var interfaceGuid))
         {
             LastRadioFailure = $"找不到无线接口“{adapterName}”的 GUID，未修改其他接口。";
             return false;

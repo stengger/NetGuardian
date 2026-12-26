@@ -6,6 +6,6 @@ public interface INativeWifiConnector
     bool ConnectionFailureIsFinal => false;
     string? LastConnectionFailure => null;
     bool TryConnectProfile(string profileName, CancellationToken cancellationToken = default);
-    bool TryConnectProfile(string profileName, Func<bool> beforeWrite, CancellationToken token) =>
-        beforeWrite() && TryConnectProfile(profileName, token);
+    bool TryConnectProfile(string profileName, string? adapterName, Func<bool> beforeWrite, CancellationToken token) =>
+        adapterName is null && beforeWrite() && TryConnectProfile(profileName, token);
 }

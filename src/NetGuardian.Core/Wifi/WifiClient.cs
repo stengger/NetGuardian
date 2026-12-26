@@ -193,28 +193,38 @@ public sealed class WifiClient : IWifiClient
     }
 
     public Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default) =>
-        ConnectCoreAsync(profileName, ssid, null, null, cancellationToken);
+        ConnectCoreAsync(profileName, ssid, null, null, null, cancellationToken);
 
-    public Task<bool> ConnectForRecoveryAsync(string profileName, string ssid, Func<bool> beforeWrite,
-        Func<CancellationToken, Task<bool>> confirmFallback, CancellationToken token) =>
-        ConnectCoreAsync(profileName, ssid, beforeWrite, confirmFallback, token);
+    public Task<bool> ConnectForRecoveryAsync(string adapterName, string profileName, string ssid, Func<bool> beforeWrite,
+        Func<CancellationToken, Task<bool>> confirmRoute, CancellationToken token) =>
+        ConnectCoreAsync(profileName, ssid, adapterName, beforeWrite, confirmRoute, token);
 
-    private async Task<bool> ConnectCoreAsync(string profileName, string ssid, Func<bool>? beforeWrite,
-        Func<CancellationToken, Task<bool>>? confirmFallback, CancellationToken cancellationToken)
+    private async Task<bool> ConnectCoreAsync(string profileName, string ssid, string? adapterName, Func<bool>? beforeWrite,
+        Func<CancellationToken, Task<bool>>? confirmRoute, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LastConnectionFailure = null;
+        if (beforeWrite is not null && (!NetshWifiClient.IsExactName(adapterName)
+            || !NetshWifiClient.IsExactName(profileName) || SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName)))
+        {
+            LastConnectionFailure = "无法确认原无线接口或配置，未发出自动连接请求。";
+            return false;
+        }
         string nativeFailure;
         var denied = false;
-        bool Authorize()
+        async Task<bool> AuthorizeAsync()
         {
             denied = true;
+            if (confirmRoute is not null && !await confirmRoute(cancellationToken).ConfigureAwait(false)) return false;
+            cancellationToken.ThrowIfCancellationRequested();
             denied = beforeWrite?.Invoke() == false;
             return !denied;
         }
         try
         {
-            var accepted = await Task.Run(() => _nativeConnector.TryConnectProfile(profileName, Authorize, cancellationToken), cancellationToken);
+            // 原生接口同步提交，在工作线程内完成有界出口复核，不能在排队前预先授权。
+            var accepted = await Task.Run(() => _nativeConnector.TryConnectProfile(profileName, adapterName,
+                () => AuthorizeAsync().GetAwaiter().GetResult(), cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (denied) return false;
             if (accepted) return true;
@@ -246,9 +256,11 @@ public sealed class WifiClient : IWifiClient
             LastConnectionFailure = nativeFailure;
             return false;
         }
-        if (confirmFallback is not null && (!await confirmFallback(cancellationToken) || !Authorize())) return false;
+        if (confirmRoute is not null && !await AuthorizeAsync()) return false;
         cancellationToken.ThrowIfCancellationRequested();
-        var connected = await _netsh.ConnectProfileAsync(profileName, ssid, cancellationToken);
+        var connected = adapterName is null
+            ? await _netsh.ConnectProfileAsync(profileName, ssid, cancellationToken)
+            : await _netsh.ConnectOnInterfaceAsync(adapterName, profileName, ssid, cancellationToken);
         if (!connected) LastConnectionFailure = $"{nativeFailure}；{_netsh.LastConnectionFailure ?? "回退连接请求未接受。"}";
         return connected;
     }

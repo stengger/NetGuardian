@@ -7,6 +7,10 @@ public sealed class WifiConnectionAttempt(Guid interfaceId, string profileName)
 {
     private readonly TaskCompletionSource<WifiConnectionOutcome> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task<WifiConnectionOutcome> Completion => _completion.Task;
+    private volatile bool _started;
+    private volatile bool _superseded;
+    internal bool Started => _started;
+    internal bool Superseded => _superseded;
 
     public async Task<WifiConnectionOutcome?> WaitAsync(TimeSpan timeout, Func<Task> settle, CancellationToken cancellationToken)
     {
@@ -26,8 +30,14 @@ public sealed class WifiConnectionAttempt(Guid interfaceId, string profileName)
 
     public void Observe(uint source, uint code, Guid notificationInterface, string notificationProfile, uint reasonCode)
     {
-        if ((source & 8) == 0 || code is not (10 or 11) || notificationInterface != interfaceId
-            || !string.Equals(notificationProfile, profileName, StringComparison.Ordinal)) return;
+        if ((source & 8) == 0 || code is not (9 or 10 or 11) || notificationInterface != interfaceId) return;
+        if (!string.Equals(notificationProfile, profileName, StringComparison.Ordinal))
+        {
+            // 其他配置接管同一接口时，迟到的原请求不能再断开这个接口。
+            if (code == 9 || code == 10 && reasonCode == 0) _superseded = true;
+            return;
+        }
+        if (code == 9) { _started = true; return; }
         _completion.TrySetResult(new(code == 10 && reasonCode == 0, reasonCode));
     }
 }

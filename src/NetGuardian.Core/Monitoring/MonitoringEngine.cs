@@ -926,6 +926,10 @@ public sealed partial class MonitoringEngine : IDisposable
             var accepted = alreadyRequested;
             if (!alreadyRequested)
             {
+                var adapter = round.Route?.AdapterName;
+                if (!NetshWifiClient.IsExactName(adapter) || !NetshWifiClient.IsExactName(target.ProfileName)
+                    || SavedWifiProfileImporter.IsTemporaryVerifyProfileName(target.ProfileName))
+                    return StopRecovery(round, "无法确认原无线接口或系统配置，未切换网络。");
                 var issued = false;
                 bool BeforeWrite()
                 {
@@ -940,7 +944,7 @@ public sealed partial class MonitoringEngine : IDisposable
                     if (attempt is not null) attempt.Issued = true;
                     return true;
                 }
-                async Task<bool> ConfirmFallback(CancellationToken ct)
+                async Task<bool> ConfirmConnection(CancellationToken ct)
                 {
                     // 没有被原生接口接受的请求不能作为出口已变化的依据。
                     round.Requested = null;
@@ -948,8 +952,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 }
                 try
                 {
-                    accepted = await _wifi.ConnectForRecoveryAsync(target.ProfileName, ssid, BeforeWrite,
-                        ConfirmFallback, validationToken);
+                    accepted = await _wifi.ConnectForRecoveryAsync(adapter!, target.ProfileName, ssid, BeforeWrite,
+                        ConfirmConnection, validationToken);
                 }
                 finally
                 {

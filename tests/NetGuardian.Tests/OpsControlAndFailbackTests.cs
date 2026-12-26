@@ -468,6 +468,10 @@ public sealed class OpsControlAndFailbackTests
             return Task.FromResult(true);
         }
 
+        public Task<bool> ConnectOnInterfaceAsync(string adapterName, string profileName, string ssid,
+            CancellationToken cancellationToken = default) =>
+            adapterName == "WLAN" ? ConnectProfileAsync(profileName, ssid, cancellationToken) : Task.FromResult(false);
+
         public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
         {
             CurrentSsid = null;

@@ -397,6 +397,35 @@ public sealed class RecoveryActionGuardTests
         Assert.Equal(rounds, engine.FailedRecoveryRounds);
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, "无线*")]
+    [InlineData(false, "无线 2")]
+    [InlineData(true, "无线 2")]
+    public async Task 备用与回切只能对原接口发出请求(bool failback, string? adapter)
+    {
+        _policy.EnableCurrentWifiReconnect = false;
+        _policy.EnableAutoSwitch = true;
+        _policy.EnablePrimaryFailback = failback;
+        if (failback) _tester.NextState = NetworkState.Healthy;
+        _wifi.ConnectedAdapterName = adapter;
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+        _wifi.ConnectSucceedsFor.Add("B");
+        _tester.HealthySsids.Add("B");
+        _profiles.Add(new() { Ssid = "B", WindowsProfileName = "保存的 B", Priority = 1, CredentialSaved = true });
+        using var engine = Create();
+        await engine.CheckNowAsync();
+        Assert.Contains(failback ? EngineEventKind.PrimaryFailbackStarted : EngineEventKind.RecoverySwitchWifi, _events);
+        if (adapter != "无线 2")
+        {
+            AssertNotStarted(engine);
+            return;
+        }
+        Assert.Equal(["无线 2"], _wifi.TargetedConnectAdapters);
+        Assert.Equal([("保存的 B", "B")], _wifi.ProfileConnectAttempts);
+        Assert.True(Assert.Single(_results).Succeeded);
+    }
+
     [Fact]
     public async Task 原关联未入表时仍能按原接口完成软重连()
     {

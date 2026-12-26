@@ -23,6 +23,20 @@ public sealed class NativeWifiConnectionTests
     }
 
     [Fact]
+    public async Task 驱动就绪时出口已经变化不提交原生连接或回退()
+    {
+        var native = new FakeNativeConnector { Accepted = true };
+        var fallback = new FakeWifiClient { CurrentSsid = "用户主动连接", ConnectedAdapterName = "无线 2" };
+        var client = new WifiClient(native, fallback);
+        var issued = 0;
+        Assert.False(await client.ConnectForRecoveryAsync("无线 2", "保存的 B", "B", () => { issued++; return true; },
+            async token => (await fallback.GetConnectionInfoAsync(token)).Ssid == "原网络", CancellationToken.None));
+        Assert.Equal(0, issued);
+        Assert.Null(native.LastProfile);
+        Assert.Empty(fallback.ConnectAttempts);
+    }
+
+    [Fact]
     public async Task 原生连接运行中取消须传递令牌并等待收尾且不回退()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -124,7 +138,7 @@ public sealed class NativeWifiConnectionTests
             }
         };
         var client = new WifiClient(native, fallback);
-        Assert.False(await client.ConnectForRecoveryAsync("保存的 B", "B", () => allowed,
+        Assert.False(await client.ConnectForRecoveryAsync("Wi-Fi", "保存的 B", "B", () => allowed,
             async token => await fallback.GetConnectionInfoAsync(token) == original, CancellationToken.None));
         Assert.Equal("保存的 B", native.LastProfile);
         Assert.Empty(fallback.ConnectAttempts);
@@ -135,11 +149,12 @@ public sealed class NativeWifiConnectionTests
     [Fact]
     public async Task 自动连接回退复核后才再次检查策略且允许正常连接()
     {
-        var fallback = new FakeWifiClient();
+        var fallback = new FakeWifiClient { ConnectedAdapterName = "无线 2" };
         fallback.ConnectSucceedsFor.Add("B");
-        var client = new WifiClient(new FakeNativeConnector(), fallback);
+        var native = new FakeNativeConnector();
+        var client = new WifiClient(native, fallback);
         var order = new List<string>();
-        Assert.True(await client.ConnectForRecoveryAsync("保存的 B", "B", () =>
+        Assert.True(await client.ConnectForRecoveryAsync("无线 2", "保存的 B", "B", () =>
         {
             order.Add("授权");
             return true;
@@ -148,12 +163,21 @@ public sealed class NativeWifiConnectionTests
             order.Add("出口");
             return Task.FromResult(true);
         }, CancellationToken.None));
-        Assert.Equal(["授权", "出口", "授权"], order);
+        Assert.Equal(["出口", "授权", "出口", "授权"], order);
+        Assert.Equal("无线 2", native.RequestedAdapter);
         Assert.Equal([("保存的 B", "B")], fallback.ProfileConnectAttempts);
+        Assert.Equal(["无线 2"], fallback.TargetedConnectAdapters);
     }
 
     private sealed class FakeNativeConnector : INativeWifiConnector
     {
+        public string? RequestedAdapter { get; private set; }
+        public bool TryConnectProfile(string profileName, string? adapterName, Func<bool> beforeWrite, CancellationToken token)
+        {
+            RequestedAdapter = adapterName;
+            return beforeWrite() && TryConnectProfile(profileName, token);
+        }
+
         public bool ConnectionFailureIsFinal { get; set; }
         public string? LastConnectionFailure { get; set; }
         public bool Accepted { get; set; }

@@ -45,11 +45,10 @@ public interface IWifiClient
     Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default);
     Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default);
 
-    // 每次提交新请求前检查授权。原生连接失败后若要回退，先异步复核出口。
-    Task<bool> ConnectForRecoveryAsync(string profileName, string ssid, Func<bool> beforeWrite,
-        Func<CancellationToken, Task<bool>> confirmFallback, CancellationToken token) =>
-        !beforeWrite() ? Task.FromResult(false) : profileName == ssid
-            ? ConnectAsync(ssid, token) : ConnectProfileAsync(profileName, ssid, token);
+    // 自动连接限定原接口。异步准备驱动或回退时还须再次复核出口。
+    Task<bool> ConnectForRecoveryAsync(string adapterName, string profileName, string ssid, Func<bool> beforeWrite,
+        Func<CancellationToken, Task<bool>> confirmRoute, CancellationToken token) =>
+        beforeWrite() ? ConnectOnInterfaceAsync(adapterName, profileName, ssid, token) : Task.FromResult(false);
     /// <summary>按精确接口与配置句柄删除配置并核实归属，不使用通配符。</summary>
     Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default);
     /// <summary>覆盖既有系统配置后若事务失败，按备份还原原始配置并回读核验。</summary>
