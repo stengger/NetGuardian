@@ -10,7 +10,6 @@ public sealed partial class MonitoringEngine
 {
     private DateTimeOffset? _lastPrimaryFailbackAttemptAt;
     private DateTimeOffset? _lastPrimaryFailbackCheckAt;
-    private ConnectivityReport? _lastValidationReport;
     private readonly Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? _wiredInternetProbe;
 
     /// <summary>因主 Wi-Fi 故障切换离开时刷新回切冷却，避免网络变化后立即回切到刚失败的主网。</summary>
@@ -200,7 +199,7 @@ public sealed partial class MonitoringEngine
         }
 
         var budget = WifiValidationTimeout > TimeSpan.Zero ? WifiValidationTimeout : TimeSpan.FromSeconds(20);
-        var switched = await TryRecoveryStepAsync(
+        var switched = await TryRecoveryStepAsync(round,
             () => ConnectAndValidateAsync(round, _policyProvider(), target, budget, cancellationToken, confirmPrimary: Allowed),
             cancellationToken);
         if (!round.Issued)
@@ -213,7 +212,7 @@ public sealed partial class MonitoringEngine
         if (switched)
         {
             RememberVerifiedWifi(target.Ssid);
-            PublishFailbackReport(target.Ssid, true);
+            PublishFailbackReport(round, target.Ssid, true);
             Raise(EngineEventKind.PrimaryFailbackSucceeded, target.Ssid);
             return;
         }
@@ -221,23 +220,25 @@ public sealed partial class MonitoringEngine
         // 回滚也不能夺回已被用户接管的连接。原关联仍在时只复测，不重新发连接命令。
         var rolledBack = !round.Stopped && await ConfirmRouteAsync(round, cancellationToken)
             && ActionAllowed(round, cancellationToken, p => p.EnablePrimaryFailback, origin)
-            && await TryRecoveryStepAsync(
+            && await TryRecoveryStepAsync(round,
                 () => ConnectAndValidateAsync(round, _policyProvider(), origin, budget, cancellationToken,
                     alreadyRequested: round.Route is { Connected: true } active && active.Ssid == effectiveSsid),
                 cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        PublishFailbackReport(effectiveSsid, rolledBack);
+        PublishFailbackReport(round, effectiveSsid, rolledBack);
         Raise(rolledBack ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackRollbackFailed,
             target.Ssid, effectiveSsid);
     }
 
-    private void PublishFailbackReport(string ssid, bool healthy)
+    private void PublishFailbackReport(RecoveryRound round, string ssid, bool healthy)
     {
-        // 连接命令失败或出口改变时，不得继续公布切换前的健康报告。
-        var report = _lastValidationReport;
-        if (report is null || report.Ok != healthy)
-            report = new ConnectivityReport { State = healthy ? NetworkState.Healthy : NetworkState.Failed,
-                CurrentSsid = ssid, Summary = healthy ? "公网验证通过" : "主网回切与备用网回滚均未确认联网" };
+        // 只发布最后一条可信样本。命令被拒或出口改变时不能沿用回切前的健康状态。
+        var report = round.Latest;
+        if (report is null || report.Ok != healthy || round.Stopped)
+            report = new ConnectivityReport { State = NetworkState.Failed, CurrentSsid = ssid,
+                Summary = "主网回切与备用网回滚均未确认联网" };
+        healthy = report.Ok;
+        if (healthy) PublishProfileResult(_policyProvider(), ssid, true);
         lock (_lifecycle)
         {
             _lastCheckHealthy = healthy;

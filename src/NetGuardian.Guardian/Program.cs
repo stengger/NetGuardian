@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Security.Principal;
+using NetGuardian.Core.Localization;
 using NetGuardian.Core.Connectivity;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Models;
@@ -77,7 +78,8 @@ using var log = new FileLogSink(Path.Combine(directory, "logs"), initialSettings
 var journal = new EventJournal(Path.Combine(directory, "logs"));
 var baselineStore = new QualityBaselineStore(Path.Combine(directory, "logs"));
 var notifier = new AlertNotificationService(directory, log);
-var offlineAlertSentInEpisode = 0;
+var monitoringNotifications = new MonitoringNotifications();
+var notificationText = new Localizer();
 var flushInFlight = 0;
 var notificationClosing = 0;
 long nextNotificationId = 0;
@@ -90,7 +92,7 @@ bool QueueNotification(Func<CancellationToken, Task> operation)
     var id = Interlocked.Increment(ref nextNotificationId);
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     notificationTasks[id] = completion.Task;
-    _ = Task.Run(async () =>
+    _ = monitoringNotifications.InOrderAsync(async () =>
     {
         try
         {
@@ -201,6 +203,23 @@ using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), c
     isExcluded: ssid => Volatile.Read(ref settings).ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal),
     recoverySettings: ReadRecoverySettings);
 journal.ObserveIncidents(engine, "后台守护");
+void Notify(NotificationSettings cfg, AlertNotificationMessage? message)
+{
+    if (message is null) return;
+    QueueNotification(token =>
+    {
+        var latest = Volatile.Read(ref settings).Notifications;
+        return latest.ComputeTargetFingerprint() == cfg.ComputeTargetFingerprint()
+            ? notifier.NotifyAsync(latest, message, token) : Task.CompletedTask;
+    });
+}
+
+engine.RecoveryCompleted += (_, result) =>
+{
+    log.Write($"恢复结果={result.Outcome}，已发出动作={result.Issued}，冷却续试={result.Retry}，最近检测={result.Report.State}");
+    var cfg = Volatile.Read(ref settings).Notifications;
+    Notify(cfg, MonitoringNotifications.Round(result, cfg, notificationText));
+};
 engine.CheckCompleted += (_, e) =>
 {
     Volatile.Write(ref state, e.Report.State.ToString());
@@ -212,16 +231,17 @@ engine.CheckCompleted += (_, e) =>
     log.Write($"{(e.Report.IsLightweight ? "轻量检测" : "完整诊断")}：{e.Report.State}，{e.Report.Summary}");
 
     var currentCfg = Volatile.Read(ref settings);
+    Notify(currentCfg.Notifications, monitoringNotifications.Check(e,
+        currentCfg.Policy.ConsecutiveFailuresBeforeRecovery, currentCfg.Notifications, notificationText));
     if (e.Report.Ok)
     {
-        Interlocked.Exchange(ref offlineAlertSentInEpisode, 0);
         if (currentCfg.Notifications.IsConfigured()
-            && notifier.GetPendingSnapshot().Count > 0
+            && (monitoringNotifications.HasPending || notifier.GetPendingSnapshot().Count > 0)
             && Interlocked.CompareExchange(ref flushInFlight, 1, 0) == 0)
         {
             if (!QueueNotification(async notificationToken =>
             {
-                try { await notifier.FlushPendingAsync(currentCfg.Notifications, notificationToken); }
+                try { await notifier.FlushPendingAsync(Volatile.Read(ref settings).Notifications, notificationToken); }
                 finally { Interlocked.Exchange(ref flushInFlight, 0); }
             }))
             {
@@ -229,61 +249,14 @@ engine.CheckCompleted += (_, e) =>
             }
         }
     }
-    else if (Volatile.Read(ref offlineAlertSentInEpisode) == 0
-        && e.FailureStreak >= currentCfg.Policy.ConsecutiveFailuresBeforeRecovery
-        && currentCfg.Notifications.ShouldNotify(AlertEventKind.OfflineDetected))
-    {
-        if (Interlocked.CompareExchange(ref offlineAlertSentInEpisode, 1, 0) == 0)
-        {
-            var alertMsg = new AlertNotificationMessage(
-                Guid.NewGuid().ToString("N"),
-                AlertEventKind.OfflineDetected,
-                "NetGuardian 断网告警",
-                $"连续 {e.FailureStreak} 次探测异常（{e.Report.State}）：{e.Report.Summary}",
-                e.Report.CurrentSsid,
-                DateTimeOffset.UtcNow);
-            QueueNotification(notificationToken => notifier.NotifyAsync(currentCfg.Notifications, alertMsg, notificationToken));
-        }
-    }
 };
 engine.EngineEvent += (_, e) =>
 {
-    log.Write($"{e.Kind}：{string.Join(" | ", e.Args.Select(value => value?.ToString()))}");
+    var publicArgs = e.Kind == EngineEventKind.RecoveryPortalAuthPaused ? e.Args.Take(2)
+        : e.Kind == EngineEventKind.HighRiskActionCompleted ? e.Args.Take(5) : e.Args;
+    log.Write($"{e.Kind}：{string.Join(" | ", publicArgs.Select(value => value?.ToString()))}");
     var currentNotifyCfg = Volatile.Read(ref settings).Notifications;
-    if (e.Kind == EngineEventKind.RecoveryStarted) journal.RecordRecoveryStarted(engine.FailureStreak);
-    if (e.Kind == EngineEventKind.RecoveryWifiConnected)
-    {
-        Interlocked.Exchange(ref offlineAlertSentInEpisode, 0);
-        var ssid = e.Args[0]?.ToString();
-        journal.RecordRecoveryResult(true, ssid);
-        deviceFailures.Record(NetworkState.Healthy, DateTimeOffset.UtcNow);
-        Volatile.Write(ref state, NetworkState.Healthy.ToString());
-        Volatile.Write(ref lastReport, new ConnectivityReport { State = NetworkState.Healthy, CurrentSsid = ssid, Summary = "恢复后的互联网连接已验证。" });
-        if (currentNotifyCfg.ShouldNotify(AlertEventKind.RecoverySucceeded))
-        {
-            var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.RecoverySucceeded,
-                "NetGuardian 网络已恢复", $"已自动恢复连接并验证公网可达（{ssid ?? "-"}）。", ssid, DateTimeOffset.UtcNow);
-            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
-        }
-    }
-    if (e.Kind == EngineEventKind.RecoveryFailed)
-    {
-        journal.RecordRecoveryResult(false, null);
-        if (currentNotifyCfg.ShouldNotify(AlertEventKind.RecoveryFailed))
-        {
-            var reportNow = Volatile.Read(ref lastReport);
-            var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.RecoveryFailed,
-                "NetGuardian 自动恢复失败", $"本轮恢复结束但公网尚未恢复（当前状态：{reportNow?.State}）。", reportNow?.CurrentSsid, DateTimeOffset.UtcNow);
-            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
-        }
-    }
-    if (e.Kind == EngineEventKind.PrimaryFailbackSucceeded && currentNotifyCfg.ShouldNotify(AlertEventKind.PrimaryFailbackSucceeded))
-    {
-        var ssid = e.Args[0]?.ToString();
-        var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.PrimaryFailbackSucceeded,
-            "NetGuardian 已回切主 Wi-Fi", $"已自动切回主网络 {ssid ?? "-"} 并验证公网可达。", ssid, DateTimeOffset.UtcNow);
-        QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
-    }
+    Notify(currentNotifyCfg, MonitoringNotifications.Action(e, currentNotifyCfg, notificationText));
     if (e.Kind == EngineEventKind.RecoveryPortalAuthPaused && e.Args.Count >= 2 && e.Args[0] is string pausedSsid)
     {
         var pauseReason = e.Args[1]?.ToString();
@@ -318,22 +291,8 @@ engine.EngineEvent += (_, e) =>
     {
         var commandOk = e.Args[1] is true;
         var networkOk = e.Args[2] is true;
-        if (Enum.TryParse<NetworkState>(e.Args[4]?.ToString(), out var finalState))
-        {
-            deviceFailures.Record(finalState, DateTimeOffset.UtcNow);
-            Volatile.Write(ref state, finalState.ToString());
-            Volatile.Write(ref lastReport, new ConnectivityReport { State = finalState, Summary = "设备恢复动作后的检测结果。" });
-        }
-        journal.RecordHighRisk(e.Args[0]?.ToString() ?? "", commandOk, networkOk);
         HighRiskAlertWriter.Write(new HighRiskAlert(DateTimeOffset.Now, e.Args[0]?.ToString() ?? "", commandOk,
             networkOk, e.Args[3]?.ToString(), e.Args[4]?.ToString()), Path.Combine(directory, "alerts"));
-        if (currentNotifyCfg.ShouldNotify(AlertEventKind.HighRiskActionTriggered))
-        {
-            var actionName = e.Args[0]?.ToString() ?? "Unknown";
-            var msg = new AlertNotificationMessage(Guid.NewGuid().ToString("N"), AlertEventKind.HighRiskActionTriggered,
-                "NetGuardian 已执行高风险设备恢复", $"动作：{actionName}，命令执行：{commandOk}，公网恢复：{networkOk}。", Volatile.Read(ref lastReport)?.CurrentSsid, DateTimeOffset.UtcNow);
-            QueueNotification(notificationToken => notifier.NotifyAsync(currentNotifyCfg, msg, notificationToken));
-        }
     }
 };
 engine.StateChanged += (_, _) => Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);

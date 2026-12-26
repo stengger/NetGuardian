@@ -191,6 +191,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _journal.ObserveIncidents(_engine, "前台");
         _engine.EngineEvent += Engine_Event;
         _engine.CheckCompleted += Engine_CheckCompleted;
+        _engine.RecoveryCompleted += (_, result) => Dispatcher.BeginInvoke(() => HandleRecoveryCompleted(result));
         _engine.ProfileRecoveryResult += Engine_ProfileRecoveryResult;
         _engine.StateChanged += Engine_StateChanged;
 
@@ -1042,7 +1043,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Dispatcher.BeginInvoke(() =>
         {
             ApplyReport(e.Report);
-            RecordCheckObservability(e.Report);
+            RecordCheckObservability(e);
             UpdateWeeklySummary();
             EngineLog($"{e.Report.CheckedAt:yyyy-MM-dd HH:mm:ss}  {_localizer.T(e.Report.IsLightweight ? "LightweightCheck" : "FullDiagnosticCheck")} · {StateText(e.Report.State)}: {LocalizeSummary(e.Report.Summary)}", e.Report.Ok ? UiLogLevel.Information : UiLogLevel.Warning);
             SetToolOutput($"{StateText(e.Report.State)}{Environment.NewLine}{LocalizeSummary(e.Report.Summary)}");
@@ -1095,7 +1096,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 }
                 break;
             case EngineEventKind.RecoveryStarted:
-                _journal.RecordRecoveryStarted(args[0] is int streak ? streak : 0);
                 EngineLog(string.Format(_localizer.T("RecoveryStarted"), args[0]));
                 break;
             case EngineEventKind.RecoveryDnsFlush:
@@ -1155,38 +1155,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     ? summary.Format(_localizer.T("RecoveryWifiSwitchDetails"), _localizer.T(summary.Retry ? "BackupRetry" : "BackupSwitch"))
                     : string.Format(_localizer.T("RecoveryWifiSwitchSummary"), args[0], args[1], args[2], args[3], args[4], args[5]));
                 break;
-            case EngineEventKind.RecoveryWifiConnected:
-            {
-                _journal.RecordRecoveryResult(true, args[0]?.ToString());
-                var connectedMessage = string.Format(_localizer.T("RecoveryWifiConnected"), args[0]);
-                EngineLog(connectedMessage);
-                if (!IsVisible || WindowState == WindowState.Minimized)
-                {
-                    ShowTrayBalloon(connectedMessage, Forms.ToolTipIcon.Info);
-                }
-
-                UpdateWeeklySummary();
-                break;
-            }
             case EngineEventKind.RecoveryNoActionsEnabled:
                 if (args.Count > 0 && args[0] is string noActionReason && !string.IsNullOrWhiteSpace(noActionReason))
                     EngineLog(string.Format(_localizer.T("RecoveryNoActionsEnabledWithReason"), noActionReason));
                 else
                     EngineLog(_localizer.T("RecoveryNoActionsEnabled"));
                 break;
-            case EngineEventKind.RecoveryFailed:
-            {
-                _journal.RecordRecoveryResult(false, null);
-                var failedMessage = _localizer.T("RecoveryFailed");
-                EngineLog(failedMessage, UiLogLevel.Warning);
-                if (!IsVisible || WindowState == WindowState.Minimized)
-                {
-                    ShowTrayBalloon(failedMessage, Forms.ToolTipIcon.Error);
-                }
-
-                UpdateWeeklySummary();
-                break;
-            }
             case EngineEventKind.HighRiskCooldownActive:
                 EngineLog(string.Format(_localizer.T("HighRiskCooldownActive"), FormatDuration((TimeSpan)args[0]!)));
                 break;
@@ -1194,7 +1168,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 var message = string.Format(_localizer.T("HighRiskActionStarted"), args[0]);
                 EngineLog(message, UiLogLevel.Warning);
-                ShowTrayBalloon(message);
                 break;
             }
             case EngineEventKind.HighRiskActionCompleted:
@@ -1202,7 +1175,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 var action = args[0]?.ToString() ?? "";
                 var commandOk = args[1] is true;
                 var networkOk = args[2] is true;
-                _journal.RecordHighRisk(action, commandOk, networkOk);
                 HighRiskAlertWriter.Write(new HighRiskAlert(
                     DateTimeOffset.Now, action, commandOk, networkOk,
                     args[3]?.ToString(), args[4]?.ToString()));
@@ -1210,7 +1182,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     _localizer.T("HighRiskActionDone"),
                     action,
                     _localizer.T(commandOk ? "HighRiskCmdOk" : "HighRiskCmdFailed"),
-                    _localizer.T(networkOk ? "HighRiskNetRecovered" : "HighRiskNetStillDown"));
+                    _localizer.T(args[4] is null ? "HighRiskNetUnknown" : networkOk ? "HighRiskNetRecovered" : "HighRiskNetStillDown"));
                 EngineLog(message, commandOk && networkOk ? UiLogLevel.Information : UiLogLevel.Warning);
                 ShowTrayBalloon(message);
                 UpdateWeeklySummary();

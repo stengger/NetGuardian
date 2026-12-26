@@ -28,6 +28,12 @@ public sealed partial class MonitoringEngine
         public WifiConnectionInfo? Route { get; set; } = connection;
         public WifiTarget? Origin { get; } = origin;
         public DateTimeOffset? PreviousAttempt { get; } = previous;
+        public bool Started { get; set; }
+        public bool AwaitingDeviceThreshold { get; set; }
+        public bool ActionLogged { get; set; }
+        public RecoveryOutcome? Outcome { get; set; }
+        public ConnectivityReport? Latest { get; set; }
+        public string? WifiSuccess { get; set; }
         public bool Retry { get; set; }
         public bool Failback { get; set; }
         public bool Issued { get; set; }
@@ -76,9 +82,10 @@ public sealed partial class MonitoringEngine
         && (!expected.Connected || RecoveryPlanner.SsidEquals(expected.Ssid, current.Ssid)
             && expected.WindowsProfileName == current.WindowsProfileName);
 
-    private bool StopRecovery(RecoveryRound round, string reason)
+    private bool StopRecovery(RecoveryRound round, string reason, RecoveryOutcome outcome = RecoveryOutcome.Inconclusive)
     {
         if (!round.Stopped) Observe(IncidentStepKind.Inconclusive, null, reason);
+        if (!round.Stopped) round.Outcome = outcome;
         round.Stopped = true;
         return false;
     }
@@ -130,7 +137,7 @@ public sealed partial class MonitoringEngine
                 && Check(saved.Policy, saved.Profiles, ssid => saved.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal)))
             && Check(_policyProvider(), _profilesProvider(), _isExcluded);
         token.ThrowIfCancellationRequested();
-        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。");
+        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。", RecoveryOutcome.Suppressed);
     }
 
     private void MarkAction(RecoveryRound round)
@@ -171,6 +178,7 @@ public sealed partial class MonitoringEngine
                 // 超时、取消或退出码读取异常都不能证明 Windows 未执行；仍以实际关联状态决定是否补偿。
                 Observe(IncidentStepKind.Inconclusive, target.Ssid, $"断开命令或等待未确认（{ex.GetType().Name}），复核原接口。");
             }
+            finally { RecordIssued(round, IncidentStepKind.ReconnectAttempt, target.Ssid, "尝试重连当前网络"); }
         }
         using var cleanup = new CancellationTokenSource(WifiRestoreTimeout);
         try

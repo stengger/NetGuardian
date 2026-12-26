@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Models;
@@ -20,7 +21,7 @@ public partial class MainWindow
 {
     private QualityBaselineStore? _baselineStore;
     private AlertNotificationService? _notificationService;
-    private bool _offlineAlertSentInEpisode;
+    private readonly MonitoringNotifications _monitoringNotifications = new();
     private int _notifyFlushInFlight;
     private int _proxyBannerRefreshId;
     private int _proxyBannerRunning;
@@ -33,8 +34,9 @@ public partial class MainWindow
         _notificationService = new AlertNotificationService(dataDirectory, _fileLog);
     }
 
-    private void RecordCheckObservability(ConnectivityReport report)
+    private void RecordCheckObservability(CheckCompletedEventArgs check)
     {
+        var report = check.Report;
         var signal = _currentWifiInfo is { ReadSucceeded: true, Connected: true }
             ? _currentWifiInfo.SignalPercent
             : null;
@@ -46,18 +48,20 @@ public partial class MainWindow
         }
 
         var notifyCfg = _settings.Notifications;
+        var message = _monitoringNotifications.Check(check, _settings.Policy.ConsecutiveFailuresBeforeRecovery,
+            notifyCfg, _localizer, LocalizeSummary);
+        if (message is not null) _ = DispatchNotificationAsync(notifyCfg, message);
         if (report.Ok)
         {
-            _offlineAlertSentInEpisode = false;
             if (notifyCfg.IsConfigured()
-                && _notificationService.GetPendingSnapshot().Count > 0
+                && (_monitoringNotifications.HasPending || _notificationService.GetPendingSnapshot().Count > 0)
                 && Interlocked.CompareExchange(ref _notifyFlushInFlight, 1, 0) == 0)
             {
-                _ = Task.Run(async () =>
+                _ = _monitoringNotifications.InOrderAsync(async () =>
                 {
                     try
                     {
-                        var flushed = await _notificationService.FlushPendingAsync(notifyCfg);
+                        var flushed = await _notificationService.FlushPendingAsync(_settings.Notifications);
                         if (flushed > 0 && !_resourcesCleaned)
                         {
                             _ = Dispatcher.BeginInvoke(UpdateOperationsSupportUi);
@@ -69,29 +73,37 @@ public partial class MainWindow
                     }
                 });
             }
-            return;
         }
+    }
 
-        if (!_offlineAlertSentInEpisode
-            && _engine.FailureStreak >= _settings.Policy.ConsecutiveFailuresBeforeRecovery
-            && notifyCfg.ShouldNotify(AlertEventKind.OfflineDetected))
+    private void HandleRecoveryCompleted(RecoveryCompletedEventArgs result)
+    {
+        if (_resourcesCleaned) return;
+        var cfg = _settings.Notifications;
+        var message = MonitoringNotifications.Round(result, cfg, _localizer);
+        if (_engine.IsMonitoring && message is not null) _ = DispatchNotificationAsync(cfg, message);
+
+        if (result.ReportSuccess || result.ReportFailure)
         {
-            _offlineAlertSentInEpisode = true;
-            var msg = new AlertNotificationMessage(
-                Guid.NewGuid().ToString("N"),
-                AlertEventKind.OfflineDetected,
-                _localizer.T("AlertOfflineTitle"),
-                string.Format(_localizer.T("AlertOfflineMessage"), _engine.FailureStreak, StateText(report.State), LocalizeSummary(report.Summary)),
-                report.CurrentSsid,
-                DateTimeOffset.UtcNow);
-            _ = DispatchNotificationAsync(notifyCfg, msg);
+            var text = result.ReportFailure ? _localizer.T("RecoveryFailed")
+                : result.WifiSuccess is { } ssid ? string.Format(_localizer.T("RecoveryWifiConnected"), ssid)
+                : _localizer.T("LogConnectivityRestored");
+            EngineLog(text, result.ReportSuccess ? UiLogLevel.Information : UiLogLevel.Warning);
+            if (!IsVisible || WindowState == WindowState.Minimized)
+                ShowTrayBalloon(text, result.ReportSuccess ? Forms.ToolTipIcon.Info : Forms.ToolTipIcon.Error);
         }
+        UpdateWeeklySummary();
     }
 
     private async Task DispatchNotificationAsync(NotificationSettings cfg, AlertNotificationMessage msg)
     {
         if (_notificationService is null) return;
-        await _notificationService.NotifyAsync(cfg, msg);
+        await _monitoringNotifications.InOrderAsync(() =>
+        {
+            var current = _settings.Notifications;
+            return current.ComputeTargetFingerprint() == cfg.ComputeTargetFingerprint()
+                ? _notificationService.NotifyAsync(current, msg) : Task.CompletedTask;
+        });
         if (!_resourcesCleaned)
         {
             _ = Dispatcher.BeginInvoke(UpdateOperationsSupportUi);
@@ -100,6 +112,9 @@ public partial class MainWindow
 
     private void HandleOperationsEngineEvent(EngineEventArgs e)
     {
+        var cfg = _settings.Notifications;
+        var message = MonitoringNotifications.Action(e, cfg, _localizer);
+        if (message is not null) _ = DispatchNotificationAsync(cfg, message);
         var args = e.Args;
         switch (e.Kind)
         {
@@ -116,16 +131,6 @@ public partial class MainWindow
             {
                 var ssid = args[0]?.ToString() ?? "";
                 Log(string.Format(_localizer.T("PrimaryFailbackSucceededLog"), ssid), source: UiLogSource.Recovery);
-                if (_settings.Notifications.ShouldNotify(AlertEventKind.PrimaryFailbackSucceeded))
-                {
-                    _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
-                        Guid.NewGuid().ToString("N"),
-                        AlertEventKind.PrimaryFailbackSucceeded,
-                        _localizer.T("AlertFailbackTitle"),
-                        string.Format(_localizer.T("AlertFailbackMessage"), ssid),
-                        ssid,
-                        DateTimeOffset.UtcNow));
-                }
                 break;
             }
             case EngineEventKind.PrimaryFailbackRollbackFailed:
@@ -134,54 +139,6 @@ public partial class MainWindow
             case EngineEventKind.PrimaryFailbackRolledBack:
                 Log(string.Format(_localizer.T("PrimaryFailbackRolledBackLog"), args[0], args[1]), UiLogLevel.Warning, UiLogSource.Recovery);
                 break;
-            case EngineEventKind.RecoveryWifiConnected:
-            {
-                _offlineAlertSentInEpisode = false;
-                var ssid = args[0]?.ToString();
-                if (_engine.IsMonitoring && _settings.Notifications.ShouldNotify(AlertEventKind.RecoverySucceeded))
-                {
-                    _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
-                        Guid.NewGuid().ToString("N"),
-                        AlertEventKind.RecoverySucceeded,
-                        _localizer.T("AlertRecoveredTitle"),
-                        string.Format(_localizer.T("AlertRecoveredMessage"), ssid ?? "-"),
-                        ssid,
-                        DateTimeOffset.UtcNow));
-                }
-                break;
-            }
-            case EngineEventKind.RecoveryFailed:
-            {
-                if (_engine.IsMonitoring && _settings.Notifications.ShouldNotify(AlertEventKind.RecoveryFailed))
-                {
-                    var latest = _reportSelection.Report;
-                    _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
-                        Guid.NewGuid().ToString("N"),
-                        AlertEventKind.RecoveryFailed,
-                        _localizer.T("AlertRecoveryFailedTitle"),
-                        string.Format(_localizer.T("AlertRecoveryFailedMessage"), latest is null ? "—" : StateText(latest.State)),
-                        latest?.CurrentSsid,
-                        DateTimeOffset.UtcNow));
-                }
-                break;
-            }
-            case EngineEventKind.HighRiskActionCompleted:
-            {
-                if (_engine.IsMonitoring && _settings.Notifications.ShouldNotify(AlertEventKind.HighRiskActionTriggered))
-                {
-                    var action = args[0]?.ToString() ?? "";
-                    var commandOk = args[1] is true;
-                    var networkOk = args[2] is true;
-                    _ = DispatchNotificationAsync(_settings.Notifications, new AlertNotificationMessage(
-                        Guid.NewGuid().ToString("N"),
-                        AlertEventKind.HighRiskActionTriggered,
-                        _localizer.T("AlertHighRiskTitle"),
-                        string.Format(_localizer.T("AlertHighRiskMessage"), action, commandOk, networkOk),
-                        _reportSelection.Report?.CurrentSsid,
-                        DateTimeOffset.UtcNow));
-                }
-                break;
-            }
         }
     }
 

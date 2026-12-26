@@ -417,6 +417,69 @@ public sealed class PortalRecoveryEngineTests
         Assert.Equal(0, engine.FailedRecoveryRounds);
     }
 
+    [Theory]
+    [InlineData("重连")]
+    [InlineData("回切")]
+    [InlineData("回滚")]
+    public async Task 关联后才出现门户仅发布一次可信结果且回切不重复报恢复(string mode)
+    {
+        var failback = mode != "重连";
+        var rollback = mode == "回滚";
+        var target = rollback ? "备用" : "主网";
+        var current = failback ? "备用" : "主网";
+        var wifi = new FakeWifiClient
+        {
+            CurrentSsid = current,
+            ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("主网", "备用")),
+            ConnectSucceedsFor = { "主网", "备用" }
+        };
+        var policy = Policy(autoSwitch: false, enableHighRisk: false);
+        policy.EnablePrimaryFailback = failback;
+        var creds = new InMemoryPortalCredentialStore();
+        var id = Guid.NewGuid().ToString("N");
+        creds.Save(id, new("test", "test"));
+        var profiles = new[] { CreatePortalProfile("主网", 1, id), CreatePortalProfile("备用", 2, id) };
+        var auth = new FakePortalAuthenticator
+        {
+            OnAuthenticate = _ => Task.FromResult(new PortalAuthResult(PortalAuthOutcome.Submitted, "已提交"))
+        };
+        ConnectivityReport? verified = null;
+        var tester = new ScriptedTester((ssid, _) =>
+        {
+            var initial = wifi.ConnectAttempts.Count == 0;
+            var needsAuth = !initial && target == ssid && auth.AuthCalls == 0;
+            var healthy = initial ? failback : target == ssid && auth.AuthCalls == 1;
+            var sample = new ConnectivityReport
+            {
+                CurrentSsid = ssid, State = healthy ? NetworkState.Healthy : NetworkState.InternetIssue,
+                PortalEvidence = needsAuth ? PortalEvidence.Redirect : PortalEvidence.None,
+                PortalEntryUri = needsAuth ? new Uri("https://portal.campus.invalid/login") : null,
+                Probes = [new("HTTPS portal-test", healthy, 34, "证据")]
+            };
+            if (!initial && healthy) verified = sample;
+            return Task.FromResult(sample);
+        });
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => policy, () => profiles,
+            portalAuthenticator: auth, portalCredentials: creds) { SsidPollInterval = TimeSpan.Zero };
+        var events = new List<EngineEventKind>();
+        var results = new List<ProfileRecoveryResultEventArgs>();
+        var reports = new List<ConnectivityReport>();
+        engine.EngineEvent += (_, e) => events.Add(e.Kind);
+        engine.ProfileRecoveryResult += (_, e) => results.Add(e);
+        engine.CheckCompleted += (_, e) => reports.Add(e.Report);
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.Equal(1, auth.AuthCalls);
+        Assert.Equal(target, Assert.Single(results, e => e.Succeeded).Ssid);
+        Assert.Equal(2, reports.Count);
+        Assert.NotNull(verified);
+        Assert.Same(verified, reports.Last());
+        Assert.Equal(failback ? 0 : 1, events.Count(k => k == EngineEventKind.RecoveryWifiConnected));
+        Assert.Equal(failback ? 1 : 0, events.Count(k => k == (rollback
+            ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackSucceeded)));
+        Assert.DoesNotContain(EngineEventKind.RecoveryFailed, events);
+    }
+
     private sealed class PortalAwareTester : IConnectivityTester
     {
         public Dictionary<string, (NetworkState State, PortalEvidence Evidence, Uri? EntryUri)> NextStateBySsid { get; } = new(StringComparer.Ordinal);

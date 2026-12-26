@@ -104,16 +104,17 @@ public sealed partial class EventJournal
         }
     }
 
-    public void RecordHighRisk(string action, bool commandOk, bool networkOk)
+    public void RecordHighRisk(string action, bool commandOk, bool? networkOk)
     {
         lock (_syncRoot)
         {
             Append(new JournalRecord
             {
                 Timestamp = _time.GetLocalNow(),
-                Type = "recovery",
-                Action = networkOk ? "connected" : "failed",
-                State = $"high-risk:{action}" + (commandOk ? "" : ":command-failed"),
+                Type = "high-risk",
+                Action = action,
+                Ok = networkOk,
+                State = commandOk ? "command-ok" : "command-failed",
                 Severity = "high"
             });
         }

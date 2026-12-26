@@ -173,6 +173,65 @@ public sealed class DesktopLayoutTests
     }
 
     [Theory]
+    [InlineData("zh-CN", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("zh-CN", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("en-US", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("en-US", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 日志视图区分设备动作和整轮恢复(string language, Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        var directory = Directory.CreateTempSubdirectory("NetGuardian-history-");
+        try
+        {
+            var journal = new NetGuardian.Core.Logging.EventJournal(directory.FullName);
+            journal.RecordRecoveryStarted(3);
+            journal.RecordHighRisk("WlanService", true, false);
+            journal.RecordHighRisk("Adapter", true, null);
+            journal.RecordRecoveryResult(true, "Test Wi-Fi");
+            DesktopFixture.Run(window =>
+            {
+                var localizer = new Localizer();
+                localizer.SetLanguage(language);
+                DesktopFixture.SetLabels(window, localizer);
+                PanelNavigationPresenter.Show(window, "LogPanel", localizer);
+                PrepareLogView(window, localizer, 4);
+                var grid = (DataGrid)window.FindName("LogGrid");
+                var store = new EventLogStore(localizer);
+                var reader = new PersistedEventLogReader([directory.FullName], 50, localizer: localizer);
+                EventLogPresentation.CreateView(grid, store);
+                EventLogPresentation.ImportHistory(grid, store, reader.Read().Entries, DateTimeOffset.Now);
+                DesktopFixture.Layout(window, 1040, 660);
+                var rows = grid.Items.Cast<UiLogEntry>().ToArray();
+                Assert.Equal(4, rows.Length);
+                Assert.Single(rows, row => row.Summary.Contains("Test Wi-Fi"));
+                Assert.Single(rows, row => row.Summary.Contains(localizer.T("HighRiskNetUnknown")));
+                Assert.DoesNotContain(rows, row => row.Summary == localizer.T("LogRecoveryFailed"));
+                DesktopFixture.Save(window, $"history-{language}-{theme}.png");
+            }, theme);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private static void PrepareLogView(Window window, Localizer localizer, int count)
+    {
+        foreach (var (name, key) in new[] { ("LogSearchLabel", "LogSearch"), ("LogLevelLabel", "LogLevel"), ("LogSourceLabel", "LogSource"), ("LogEmptyText", "LogNoMatches") })
+            ((TextBlock)window.FindName(name)).Text = localizer.T(key);
+        ((TextBlock)window.FindName("LogScopeText")).Text = string.Format(localizer.T("LogSessionScope"), 500);
+        ((TextBlock)window.FindName("LogCountText")).Text = string.Format(localizer.T("LogVisibleCount"), count, count);
+        ((TextBlock)window.FindName("LogEmptyText")).Visibility = Visibility.Collapsed;
+        ((CheckBox)window.FindName("LogFollowCheckBox")).Content = localizer.T("LogFollowLatest");
+        ((CheckBox)window.FindName("LogFollowCheckBox")).IsChecked = false;
+        ((Button)window.FindName("ExportLogsButton")).Content = localizer.T("ExportLogs");
+        foreach (var (name, key) in new[] { ("LogTimeColumn", "LogTime"), ("LogLevelColumn", "LogLevel"), ("LogSourceColumn", "LogSource"), ("LogMessageColumn", "LogMessage") })
+            ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
+        foreach (ComboBoxItem item in ((ComboBox)window.FindName("LogLevelComboBox")).Items)
+            item.Content = localizer.T(item.Tag?.ToString() == "all" ? "LogAllLevels" : $"LogLevel{item.Tag}");
+        foreach (ComboBoxItem item in ((ComboBox)window.FindName("LogSourceComboBox")).Items)
+            item.Content = localizer.T(item.Tag?.ToString() == "all" ? "LogAllSources" : $"LogSource{item.Tag}");
+        ((Expander)window.FindName("LogDetailsExpander")).Header = localizer.T("LogSelectedDetails");
+        EventLogPresentation.UpdateEmptyActions(window, count, count);
+    }
+
+    [Theory]
     [InlineData("zh-CN", 1040, 660)]
     [InlineData("en-US", 1040, 660)]
     [InlineData("zh-CN", 960, 500)]
@@ -185,27 +244,13 @@ public sealed class DesktopLayoutTests
             window.MinWidth = 960; window.MinHeight = 500;
             var localizer = new Localizer();
             localizer.SetLanguage(language);
-            foreach (var (name, key) in new[] { ("LogSearchLabel", "LogSearch"), ("LogLevelLabel", "LogLevel"), ("LogSourceLabel", "LogSource"), ("LogEmptyText", "LogNoMatches") })
-                ((TextBlock)window.FindName(name)).Text = localizer.T(key);
-            ((TextBlock)window.FindName("LogScopeText")).Text = string.Format(localizer.T("LogSessionScope"), 500);
-            ((TextBlock)window.FindName("LogCountText")).Text = string.Format(localizer.T("LogVisibleCount"), 100, 100);
-            ((TextBlock)window.FindName("LogEmptyText")).Visibility = Visibility.Collapsed;
-            ((CheckBox)window.FindName("LogFollowCheckBox")).Content = localizer.T("LogFollowLatest");
-            ((CheckBox)window.FindName("LogFollowCheckBox")).IsChecked = false;
-            ((Button)window.FindName("ExportLogsButton")).Content = localizer.T("ExportLogs");
-            foreach (var (name, key) in new[] { ("LogTimeColumn", "LogTime"), ("LogLevelColumn", "LogLevel"), ("LogSourceColumn", "LogSource"), ("LogMessageColumn", "LogMessage") })
-                ((DataGridColumn)window.FindName(name)).Header = localizer.T(key);
-            foreach (ComboBoxItem item in ((ComboBox)window.FindName("LogLevelComboBox")).Items)
-                item.Content = localizer.T(item.Tag?.ToString() == "all" ? "LogAllLevels" : $"LogLevel{item.Tag}");
-            foreach (ComboBoxItem item in ((ComboBox)window.FindName("LogSourceComboBox")).Items)
-                item.Content = localizer.T(item.Tag?.ToString() == "all" ? "LogAllSources" : $"LogSource{item.Tag}");
+            PrepareLogView(window, localizer, 100);
             var store = new NetGuardian.App.Presentation.EventLogStore(localizer);
             for (var i = 0; i < 100; i++) store.Add($"DNS 检查记录 {i}\n" + string.Join("\n", Enumerable.Repeat("完整诊断内容与异常原文，不截断记录。", 12)), NetGuardian.App.Presentation.UiLogLevel.Error, NetGuardian.App.Presentation.UiLogSource.Network);
             var grid = (DataGrid)window.FindName("LogGrid");
             grid.ItemsSource = store.Entries;
             grid.SelectedIndex = 0;
             var details = (Expander)window.FindName("LogDetailsExpander");
-            details.Header = localizer.T("LogSelectedDetails");
             details.IsExpanded = true;
             DesktopFixture.Layout(window, width, height);
             UiTransitionWait.Settle(window);

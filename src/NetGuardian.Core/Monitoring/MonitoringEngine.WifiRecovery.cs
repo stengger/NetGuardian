@@ -66,7 +66,6 @@ public sealed partial class MonitoringEngine
         public bool Issued { get; set; }
         public bool Rejected { get; set; }
         public bool BudgetExpired { get; set; }
-        public bool PortalReported { get; set; }
         public string? Error { get; set; }
         public string Probe { get; set; } = "未执行";
     }
@@ -207,6 +206,7 @@ public sealed partial class MonitoringEngine
                 }
                 catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
                 {
+                    round.Outcome = RecoveryOutcome.TimedOut;
                     attempt.Error = _wifi.LastConnectionFailure ?? "切换预算耗尽";
                 }
                 catch (OperationCanceledException)
@@ -216,6 +216,7 @@ public sealed partial class MonitoringEngine
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    round.Outcome = ex is TimeoutException ? RecoveryOutcome.TimedOut : RecoveryOutcome.Inconclusive;
                     attempt.Error = ex.Message;
                     Raise(EngineEventKind.CheckError, ex.Message);
                 }
@@ -240,22 +241,13 @@ public sealed partial class MonitoringEngine
                     if (attempt.BudgetExpired || window.IsCancellationRequested) { limited = true; break; }
                     continue;
                 }
-                // 门户复测通过时认证流程已通知订阅者，避免重复累计成功。
-                if (!attempt.PortalReported)
-                {
-                    RecordProfileResult(policy, ssid, connected);
-                    ProfileRecoveryResult?.Invoke(this, new ProfileRecoveryResultEventArgs(ssid, connected));
-                }
                 if (connected)
                 {
                     reason = "已验证公网恢复";
-                    _failureStreak = _failedRecoveryRounds = 0;
-                    ResetBackupRetry();
-                    _previousSwitchFailures.Clear();
                     RecordSwitchedAwayFromWifi(currentSsid);
-                    if (!attempt.PortalReported) Raise(EngineEventKind.RecoveryWifiConnected, ssid);
                     return (true, true, nearbyNetworks);
                 }
+                PublishProfileResult(policy, ssid, false);
                 failed.Add(ssid);
                 token.ThrowIfCancellationRequested();
                 if (attempt.BudgetExpired || window.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
@@ -268,6 +260,7 @@ public sealed partial class MonitoringEngine
         }
         catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
         {
+            round.Outcome = RecoveryOutcome.TimedOut;
             limited = true;
             reason = "切换预算耗尽";
         }

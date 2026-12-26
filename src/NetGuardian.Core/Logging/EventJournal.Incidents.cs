@@ -43,7 +43,28 @@ public sealed partial class EventJournal
                 Append(new JournalRecord { Timestamp = now, Type = "incident", Incident = step });
             }
         }
-        engine.IncidentObserved += (kind, target, detail, report, afterAction) => Write(kind, target, detail, report, afterAction);
+        engine.IncidentObserved += (kind, target, detail, report, afterAction) =>
+        {
+            if (kind == IncidentStepKind.RoundStarted) RecordRecoveryStarted(engine.FailureStreak);
+            Write(kind, target, detail, report, afterAction);
+        };
+        engine.RecoveryCompleted += (_, result) =>
+        {
+            if (result.ReportSuccess || result.ReportFailure)
+                RecordRecoveryResult(result.ReportSuccess, result.Report.CurrentSsid);
+            if (result.Outcome == RecoveryOutcome.Recovered) return;
+            var detail = result.Outcome switch
+            {
+                RecoveryOutcome.Failed => result.Retry ? "备用续试未恢复公网" : "恢复轮次结束，公网尚未验证恢复",
+                RecoveryOutcome.Suppressed => "本轮恢复受策略或运行环境限制",
+                RecoveryOutcome.BudgetDenied => "恢复预算未放行",
+                RecoveryOutcome.Cancelled => "本轮恢复已取消",
+                RecoveryOutcome.TimedOut => "本轮恢复超时",
+                RecoveryOutcome.NotExecuted => "本轮未执行恢复动作",
+                _ => "本轮恢复结果无法确认"
+            };
+            Write(IncidentStepKind.ActionResult, null, detail, null, false);
+        };
         engine.ProfileRecoveryResult += (_, e) =>
         {
             // 成功在相同接口的公网复测点已经入账，失败仍需记录命令拒绝、超时等结果。
@@ -51,6 +72,8 @@ public sealed partial class EventJournal
         };
         engine.EngineEvent += (_, e) =>
         {
+            if (e.Kind == EngineEventKind.HighRiskActionCompleted)
+                RecordHighRisk(e.Args[0]?.ToString() ?? "", e.Args[1] is true, e.Args[4] is null ? null : e.Args[2] is true);
             if (e.Kind == EngineEventKind.MonitorStarted)
             {
                 lock (_syncRoot) { session = Guid.NewGuid().ToString("N"); healthy = false; Interlocked.Exchange(ref observing, 1); }
@@ -66,27 +89,18 @@ public sealed partial class EventJournal
             {
                 EngineEventKind.MonitorStarted => (IncidentStepKind.Boundary, null, "监控开始"),
                 EngineEventKind.MonitorStopped => (IncidentStepKind.Boundary, null, "监控停止"),
-                EngineEventKind.RecoveryStarted => (IncidentStepKind.RoundStarted, null, $"已达到恢复阈值，连续失败 {Arg(0)} 次"),
                 EngineEventKind.RecoveryWifiSwitchSummary => (IncidentStepKind.ActionResult, null,
                     $"{Arg(0)}，配置 {Arg(1)} 条，候选 {Arg(2)} 条，跳过 {Arg(3)} 条，尝试 {Arg(4)} 次。{Arg(5)}"),
-                EngineEventKind.RecoverySwitchWifi => (IncidentStepKind.SwitchAttempt, Arg(0), "尝试切换 Wi-Fi"),
-                EngineEventKind.RecoveryReconnectCurrent => (IncidentStepKind.ReconnectAttempt, Arg(0), "尝试重连当前网络"),
-                EngineEventKind.RecoveryDnsFlush => (IncidentStepKind.ActionStarted, "DNS", "刷新 DNS 缓存"),
                 EngineEventKind.RecoveryDnsFlushCompleted => (IncidentStepKind.ActionResult, "DNS", $"刷新 DNS，退出码 {Arg(1)}"),
-                EngineEventKind.RecoveryPortalAuthStarted => (IncidentStepKind.ActionStarted, Arg(0), $"尝试 Wi-Fi 网页认证（{Arg(1) ?? "已验证门户"}）"),
                 EngineEventKind.RecoveryPortalAuthCompleted => (IncidentStepKind.ActionResult, Arg(0), $"网页认证结果：{Arg(1)} · {Arg(2)}"),
                 EngineEventKind.RecoveryPortalAuthPaused => (IncidentStepKind.ActionResult, Arg(0), $"已暂停自动认证：{Arg(1)}"),
-                EngineEventKind.TryingEnableWifiAdapter => (IncidentStepKind.ActionStarted, Arg(0), "尝试启用无线网卡"),
                 EngineEventKind.WifiAdapterEnabled => (IncidentStepKind.ActionResult, Arg(0), "已复核无线网卡启用状态"),
                 EngineEventKind.WifiAdapterEnableFailed => (IncidentStepKind.ActionResult, Arg(0), $"启用无线网卡失败，{Arg(1)}"),
-                EngineEventKind.HighRiskActionStarted => (IncidentStepKind.ActionStarted, Arg(0), "尝试重启网络组件"),
                 EngineEventKind.RecoveryNoActionsEnabled => (IncidentStepKind.ActionResult, null,
                     string.IsNullOrWhiteSpace(Arg(0)) ? "本轮没有可执行动作" : $"本轮没有可执行动作：{Arg(0)}"),
-                EngineEventKind.RecoveryFailed => (IncidentStepKind.ActionResult, null, "恢复轮次结束，公网尚未验证恢复"),
                 EngineEventKind.RecoverySuppressedByMaintenanceOrPause => (IncidentStepKind.ActionResult, null, $"处于维护窗口或暂停状态，已跳过自动恢复：{Arg(0)}"),
                 EngineEventKind.RecoverySuppressedByHealthyEthernet => (IncidentStepKind.ActionResult, Arg(0), "有线互联网畅通，已抑制无线设备高风险重启"),
                 EngineEventKind.PrimaryFailbackRollbackFailed => (IncidentStepKind.ActionResult, Arg(1), "主网与备用网均未确认联网，等待快速复查"),
-                EngineEventKind.PrimaryFailbackStarted => (IncidentStepKind.SwitchAttempt, Arg(0), "低频检查并尝试回切主 Wi-Fi"),
                 EngineEventKind.PrimaryFailbackSucceeded => (IncidentStepKind.ActionResult, Arg(0), "已成功回切至主 Wi-Fi"),
                 EngineEventKind.PrimaryFailbackRolledBack => (IncidentStepKind.ActionResult, Arg(1), $"回切主 Wi-Fi“{Arg(0)}”未通过公网校验，已回滚备用网"),
                 _ => ((IncidentStepKind?)null, null, null)

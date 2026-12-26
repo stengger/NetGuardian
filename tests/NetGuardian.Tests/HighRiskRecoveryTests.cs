@@ -147,9 +147,12 @@ public sealed class MonitoringEngineHighRiskTests : IDisposable
     {
         _policy.EnableHighRiskRecovery = false;
         _tester.NextState = NetworkState.WifiDisconnected;
+        // 明确提供可见但连接被拒的候选，验证实际失败后仍不允许升级。
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("Backup"));
         _engine.Start();
         await _engine.CheckNowAsync();
 
+        Assert.Equal("Backup", Assert.Single(_wifi.ConnectAttempts));
         Assert.Contains(EngineEventKind.RecoveryFailed, Kinds);
         Assert.DoesNotContain(EngineEventKind.HighRiskActionStarted, Kinds);
         Assert.DoesNotContain(_commands.Invocations, invocation => invocation.FileName == "net.exe");

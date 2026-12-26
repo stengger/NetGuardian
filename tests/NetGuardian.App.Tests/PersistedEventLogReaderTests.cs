@@ -16,6 +16,23 @@ public sealed class PersistedEventLogReaderTests : IDisposable
     private void Append(string name, string text) => File.AppendAllText(FilePath(name), text, new UTF8Encoding(false));
 
     [Fact]
+    public void 新旧设备动作单独显示不能被解读为整轮失败()
+    {
+        Write("events-202611.jsonl", """
+{"ts":"2026-11-15T09:00:11+08:00","type":"recovery","action":"failed","severity":"high","state":"high-risk:WlanService"}
+{"ts":"2026-11-15T09:00:15+08:00","type":"high-risk","action":"Adapter","ok":null,"state":"command-ok","severity":"high"}
+{"ts":"2026-11-15T09:00:16+08:00","type":"recovery","action":"connected","ssid":"备用网络"}
+""" + "\n");
+        var rows = Reader().Read().Entries;
+        Assert.Equal(3, rows.Count);
+        Assert.Contains("WlanService", rows[0].DisplayMessage);
+        Assert.DoesNotContain("自动恢复未成功", rows[0].DisplayMessage);
+        Assert.Contains("Adapter", rows[1].DisplayMessage);
+        Assert.Contains("确认", rows[1].DisplayMessage);
+        Assert.Contains("备用网络", rows[2].DisplayMessage);
+    }
+
+    [Fact]
     public void 历史切换与重连尝试在大量例行检测后仍可从恢复历史读取()
     {
         Write("app-20261116.log", "2026-11-16 18:30:00 +08:00  RecoverySwitchWifi：办公网络\n" +

@@ -49,6 +49,26 @@ public sealed class EngineEventArgs : EventArgs
     public IReadOnlyList<object?> Args { get; }
 }
 
+/// <summary>一轮自动恢复的唯一结论。冷却期复扫不重复报告上轮失败。</summary>
+public enum RecoveryOutcome
+{
+    Recovered, Failed, Suppressed, BudgetDenied, NotExecuted, Cancelled, TimedOut, Inconclusive
+}
+
+public sealed class RecoveryCompletedEventArgs(
+    RecoveryOutcome outcome, ConnectivityReport report, bool issued, bool retry, string? wifiSuccess) : EventArgs
+{
+    public RecoveryOutcome Outcome { get; } = outcome;
+    public ConnectivityReport Report { get; } = report;
+    public bool Issued { get; } = issued;
+    public bool Retry { get; } = retry;
+    public string? WifiSuccess { get; } = wifiSuccess;
+
+    // 公网自行恢复时更新检测状态，但不把结果归功于未执行的操作。
+    public bool ReportSuccess => Issued && Outcome == RecoveryOutcome.Recovered;
+    public bool ReportFailure => Issued && !Retry && Outcome == RecoveryOutcome.Failed;
+}
+
 public sealed class CheckCompletedEventArgs : EventArgs
 {
     public CheckCompletedEventArgs(ConnectivityReport report, int failureStreak)
