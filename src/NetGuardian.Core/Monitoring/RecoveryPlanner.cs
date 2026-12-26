@@ -90,8 +90,8 @@ public static class RecoveryPlanner
     public static IReadOnlyList<WifiProfile> OrderSwitchCandidates(IEnumerable<WifiProfile> profiles, string? currentSsid,
         IReadOnlySet<string>? nearbySsids = null)
     {
-        return profiles
-            .Where(profile => profile.IsRecoveryCandidate)
+        return WifiProfileAvailability.ConfiguredForRecovery(profiles)
+            .Where(profile => profile.CredentialSaved)
             .Where(profile => !SsidEquals(profile.Ssid, currentSsid))
             .Where(profile => nearbySsids is null || nearbySsids.Contains(profile.Ssid))
             .OrderBy(profile => profile.Priority)
@@ -106,10 +106,7 @@ public static class RecoveryPlanner
             return null;
         }
 
-        var ordered = profiles
-            .Where(profile => profile.IsRecoveryCandidate)
-            .OrderBy(profile => profile.Priority)
-            .ToList();
+        var ordered = OrderSwitchCandidates(profiles, currentSsid: null);
         if (ordered.Count == 0)
         {
             return null;

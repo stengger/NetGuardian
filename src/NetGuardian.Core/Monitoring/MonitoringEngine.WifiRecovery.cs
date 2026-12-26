@@ -142,8 +142,7 @@ public sealed partial class MonitoringEngine
             if (!string.IsNullOrWhiteSpace(currentSsid)) _handledBackupSsids.Add(currentSsid);
             var candidates = RecoveryPlanner.OrderSwitchCandidates(profiles, currentSsid,
                     completed ? signals.Keys.ToHashSet(StringComparer.Ordinal) : null)
-                .Where(p => _isExcluded?.Invoke(p.Ssid) != true)
-                .DistinctBy(p => p.Ssid, StringComparer.Ordinal);
+                .Where(p => _isExcluded?.Invoke(p.Ssid) != true);
             // 复扫失败不能证明有新热点。续试时只允许上次可见且未试的近期成功项回退。
             if (!completed)
                 candidates = candidates.Where(p => WasRecentlyVerified(p.Ssid) && !IsSsidCoolingDown(p.Ssid)

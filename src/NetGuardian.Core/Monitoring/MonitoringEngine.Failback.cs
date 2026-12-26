@@ -16,10 +16,7 @@ public sealed partial class MonitoringEngine
     private void RecordSwitchedAwayFromWifi(string? previousSsid)
     {
         if (string.IsNullOrWhiteSpace(previousSsid)) return;
-        var primary = _profilesProvider()
-            .Where(profile => profile.IsRecoveryCandidate)
-            .OrderBy(profile => profile.Priority)
-            .FirstOrDefault();
+        var primary = RecoveryPlanner.OrderSwitchCandidates(_profilesProvider(), currentSsid: null).FirstOrDefault();
         if (primary is not null && RecoveryPlanner.SsidEquals(primary.Ssid, previousSsid))
         {
             var now = _time.GetLocalNow();

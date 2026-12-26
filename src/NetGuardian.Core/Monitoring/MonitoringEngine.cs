@@ -617,7 +617,8 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         if (!skipCurrentReconnect && _policyProvider().EnableCurrentWifiReconnect && !string.IsNullOrWhiteSpace(currentSsid)
-            && round.Origin is { Eligible: true } && AllowsAutomaticConnection(currentSsid) && !IsSsidCoolingDown(currentSsid))
+            && round.Origin is { Eligible: true } origin && NetshWifiClient.IsExactName(origin.ProfileName)
+            && AllowsAutomaticConnection(currentSsid) && !IsSsidCoolingDown(currentSsid))
         {
             attempted = true;
             Raise(EngineEventKind.RecoveryReconnectCurrent, currentSsid);
@@ -931,8 +932,13 @@ public sealed partial class MonitoringEngine : IDisposable
         else _failedSsids[ssid] = _time.GetUtcNow().AddSeconds(Math.Max(0, _policyProvider().RecoveryCooldownSeconds));
     }
 
-    private bool AllowsAutomaticConnection(string ssid) => _isExcluded?.Invoke(ssid) != true
-        && !_profilesProvider().Any(p => RecoveryPlanner.SsidEquals(p.Ssid, ssid) && !p.ParticipatesInRecovery);
+    private bool AllowsAutomaticConnection(string ssid)
+    {
+        if (_isExcluded?.Invoke(ssid) == true) return false;
+        var profiles = _profilesProvider().ToArray();
+        return !profiles.Any(p => p.Ssid == ssid)
+            || WifiProfileAvailability.ConfiguredForRecovery(profiles).Any(p => p.Ssid == ssid);
+    }
 
     private async Task<bool> ConnectAndValidateAsync(
         RecoveryRound round,

@@ -17,12 +17,8 @@ public sealed record GuardianWifiInventory(
     public static IReadOnlyList<WifiProfile> Configured(AppSettings settings)
     {
         var excluded = settings.ExcludedWifiSsids.ToHashSet(StringComparer.Ordinal);
-        return settings.Profiles.GroupBy(p => p.Ssid, StringComparer.Ordinal)
-            .Where(group => group.Count() == 1).Select(group => group.Single())
-            .Where(p => p.ParticipatesInRecovery && !string.IsNullOrWhiteSpace(p.Ssid) && !excluded.Contains(p.Ssid)
-                && WifiClient.IsRecoveryProfileName(p.ConnectionProfileName))
-            .GroupBy(p => p.ConnectionProfileName, StringComparer.Ordinal)
-            .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
+        return WifiProfileAvailability.ConfiguredForRecovery(settings.Profiles)
+            .Where(p => !excluded.Contains(p.Ssid)).ToArray();
     }
 
     // 只对照会影响盘点的配置。CredentialSaved 是磁盘旧标记，Guardian 会按盘点结果覆盖它。

@@ -118,6 +118,74 @@ public sealed class RecoveryActionGuardTests
         Assert.Empty(_results);
     }
 
+    [Theory]
+    [InlineData("原网共用")]
+    [InlineData("备用共用")]
+    [InlineData("冲突项为手动")]
+    [InlineData("重复SSID")]
+    [InlineData("仅能原生连接")]
+    [InlineData("无效名称")]
+    public async Task 跳过不能精确请求的候选后仍可验证独立备用网(string reason)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.EnableCurrentWifiReconnect = reason is "原网共用" or "仅能原生连接";
+        if (reason == "仅能原生连接") _profiles[0].WindowsProfileName = "配置*";
+        else if (reason == "原网共用")
+            _profiles.Add(new() { Ssid = "旧映射", WindowsProfileName = "保存的 A", CredentialSaved = true });
+        else
+        {
+            _profiles.Add(new() { Ssid = "B", WindowsProfileName = reason == "无效名称" ? "损坏\0B" : "配置 B",
+                Priority = 1, CredentialSaved = true });
+            if (reason != "无效名称")
+                _profiles.Add(new() { Ssid = reason == "重复SSID" ? "B" : "旧映射", WindowsProfileName = "配置 B",
+                    AutoConnect = reason != "冲突项为手动", CredentialSaved = true });
+        }
+        _profiles.Add(new() { Ssid = "C", CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B", "C"));
+        _wifi.ConnectSucceedsFor.Add("C");
+        _tester.HealthySsids.Add("C");
+        using var engine = Create();
+        await engine.CheckNowAsync();
+        Assert.Empty(_wifi.DisconnectAttempts);
+        Assert.Equal([("C", "C")], _wifi.ProfileConnectAttempts);
+        Assert.True(Assert.Single(_results).Succeeded);
+        Assert.Equal(0, engine.FailureStreak);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 发令前新增另一网络共用目标配置则停止切换(bool onDisk)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.EnableCurrentWifiReconnect = false;
+        _profiles.Add(new() { Ssid = "B", CredentialSaved = true });
+        var saved = new AppSettings { Policy = _policy, Profiles = _profiles }.CreateSnapshot();
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+        using var engine = Create(() => saved);
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind == EngineEventKind.RecoverySwitchWifi)
+                (onDisk ? saved.Profiles : _profiles).Add(new() { Ssid = "C", WindowsProfileName = "B", CredentialSaved = true });
+        };
+        await engine.CheckNowAsync();
+        Assert.Contains(EngineEventKind.RecoverySwitchWifi, _events);
+        Assert.Empty(_wifi.ConnectAttempts);
+        Assert.Empty(_results);
+        Assert.Null(engine.RecoveryCooldownUntilUtc);
+    }
+
+    [Fact]
+    public async Task 共用配置的主网不触发回切()
+    {
+        PrepareFailback();
+        _profiles.Add(new() { Ssid = "其他", WindowsProfileName = "B", CredentialSaved = true });
+        using var engine = Create();
+        await engine.CheckNowAsync();
+        Assert.Empty(_wifi.ConnectAttempts);
+        Assert.DoesNotContain(EngineEventKind.PrimaryFailbackStarted, _events);
+    }
+
     [Fact]
     public async Task 候选关联后暂停不向下一候选发请求()
     {

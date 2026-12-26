@@ -19,13 +19,9 @@ public sealed partial class MonitoringEngine
             connection is { ReadSucceeded: true, Connected: true } && connection.Ssid == Ssid
             && (connection.WindowsProfileName is null || connection.WindowsProfileName == ProfileName);
 
-        public bool Matches(IEnumerable<WifiProfile> profiles)
-        {
-            var current = profiles.Where(p => p.Ssid == Ssid).Take(2).ToArray();
-            return Eligible && (Configured
-                ? current.Length == 1 && From(current[0]) == this
-                : current.Length == 0);
-        }
+        public bool Matches(IEnumerable<WifiProfile> profiles) => Eligible && (Configured
+            ? WifiProfileAvailability.ConfiguredForRecovery(profiles).Any(p => p.Ssid == Ssid && From(p) == this)
+            : !profiles.Any(p => p.Ssid == Ssid));
     }
 
     private sealed class RecoveryRound(WifiConnectionInfo? connection, WifiTarget? origin, DateTimeOffset? previous)

@@ -45,6 +45,22 @@ public sealed partial class UnattendedHealthCheckTests
     }
 
     [Theory]
+    [InlineData("重复")]
+    [InlineData("手动")]
+    [InlineData("已排除")]
+    public async Task 多个网络共用配置名无法锁定自动连接目标(string reason)
+    {
+        var settings = Networks();
+        settings.Profiles.Add(new() { Ssid = "Lab-C", WindowsProfileName = "Lab-B", AutoConnect = reason != "手动" });
+        if (reason == "已排除") settings.ExcludedWifiSsids.Add("Lab-C");
+        var env = WithInventory(settings);
+        var inventory = env.MachineStatus.Status!.WifiInventory!;
+        Assert.Equal(2, inventory.ReadableProfiles);
+        Assert.Equal(1, inventory.Candidates);
+        Assert.Equal(HealthCheckSeverity.Error, (await Wifi(env)).Severity);
+    }
+
+    [Theory]
     [InlineData(1, true, HealthCheckSeverity.Error)]
     [InlineData(2, false, HealthCheckSeverity.Healthy)]
     public async Task 机器盘点优先于旧标记且不会回写配置(int available, bool old, HealthCheckSeverity expected)
