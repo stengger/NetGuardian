@@ -44,7 +44,8 @@ public static class DiagnosticBundleExporter
 
     internal static DiagnosticBundleResult ExportAt(
         string outputZipPath, AppSettings settings, string? dataDirectory, ProxyAndVpnSnapshot? proxySnapshotOverride,
-        int recentDays, DiagnosticExportMode mode, DateTimeOffset nowUtc)
+        int recentDays, DiagnosticExportMode mode, DateTimeOffset nowUtc,
+        IUnattendedHealthEnvironment? machineEnvironment = null)
     {
         if (string.IsNullOrWhiteSpace(outputZipPath))
         {
@@ -69,9 +70,17 @@ public static class DiagnosticBundleExporter
         var redactor = new DiagnosticBundleRedactor(settings, mode);
         var settingsJson = JsonSerializer.Serialize(BuildRedactedSettingsPayload(settings), JsonOptions);
         var proxyJson = JsonSerializer.Serialize(proxySnapshotOverride ?? ProxyAndVpnInspector.Inspect(), JsonOptions);
+        // 心跳通常每五秒更新，摘要与脱敏原文必须来自同一次读取。
+        var statusDetail = new FileDetail("runtime/guardian-status.json");
+        var statusText = ReadOptionalFile(Path.Combine(baseDir, "guardian-status.json"), statusDetail);
+        if (statusDetail.ReadFailed) details.Add(statusDetail);
+        if (statusText is not null && mode == DiagnosticExportMode.Privacy) redactor.Discover(statusDetail.Entry, statusText);
+        if (machineEnvironment is null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),
+                GuardianPaths.MachineDirectory, StringComparison.OrdinalIgnoreCase))
+            machineEnvironment = new WindowsUnattendedHealthEnvironment();
+
         var files = new List<(string Source, string Entry)>
         {
-            (Path.Combine(baseDir, "guardian-status.json"), "runtime/guardian-status.json"),
             (Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json"),
             (Path.Combine(baseDir, "alerts", "last-high-risk.json"), "alerts/last-high-risk.json"),
             (Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json")
@@ -123,9 +132,10 @@ public static class DiagnosticBundleExporter
                 Write(new FileDetail("settings.redacted.json"), settingsJson);
                 Write(new FileDetail("environment/proxy-vpn.json"), proxyJson);
                 var recoverySummaryJson = JsonSerializer.Serialize(
-                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc),
+                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc, statusText, machineEnvironment),
                     new JsonSerializerOptions(JsonOptions) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 Write(new FileDetail("runtime/recovery-summary.json"), recoverySummaryJson);
+                if (statusText is not null) Write(statusDetail, statusText);
                 foreach (var (source, detail) in sources)
                 {
                     if (mode == DiagnosticExportMode.Privacy && (detail.ReadFailed || detail.OriginalBytes is null))
@@ -174,19 +184,23 @@ public static class DiagnosticBundleExporter
         }
     }
 
-    private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc)
+    private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc,
+        string? statusText, IUnattendedHealthEnvironment? machineEnvironment)
     {
-        var statusPath = Path.Combine(baseDir, "guardian-status.json");
         var budgetPath = Path.Combine(baseDir, "recovery-budget.json");
         var budgetCorruptPath = budgetPath + ".corrupt";
         var alertPath = Path.Combine(baseDir, "alerts", "last-high-risk.json");
 
         GuardianStatus? guardian = null;
-        if (ReadOptionalFile(statusPath, new FileDetail("runtime/guardian-status.json")) is { } statusText)
+        if (statusText is not null)
         {
             try { guardian = JsonSerializer.Deserialize<GuardianStatus>(statusText); }
             catch (JsonException) { }
         }
+        var machine = machineEnvironment?.ReadMachineSettings() ?? new MachineSettingsReadResult(false, false, null);
+        var verified = machineEnvironment is not null && UnattendedHealthCheckService.EvaluateGuardianHeartbeat(
+            nowUtc, machine.FileExists, new(guardian, true, statusText is not null), machineEnvironment).Severity == HealthCheckSeverity.Healthy;
+        var wifi = SystemWifiAssessment.Evaluate(machine, verified ? guardian : null, nowUtc);
 
         var budgetExists = false;
         var budgetCorruptExists = false;
@@ -258,8 +272,26 @@ public static class DiagnosticBundleExporter
             {
                 statusPresent = guardian is not null,
                 processId = guardian?.ProcessId,
-                runAccountKind = string.IsNullOrWhiteSpace(guardian?.RunAccountKind) ? "Unknown" : guardian!.RunAccountKind,
-                state = guardian?.State,
+                runAccountKind = SystemWifiAssessment.Account(guardian?.RunAccountKind),
+                state = guardian is null ? null : SystemWifiAssessment.State(guardian.State),
+                machineHeartbeatVerified = verified,
+                systemWifi = new
+                {
+                    severity = wifi.Severity.ToString(),
+                    reason = machineEnvironment is null ? "OutsideMachineDirectory" : wifi.UnverifiedReason,
+                    configuredCandidates = wifi.Configured,
+                    lastAttemptUtc = guardian?.WifiInventory?.CheckedAtUtc,
+                    lastAttemptSucceeded = guardian?.WifiInventory?.Success,
+                    evidenceVerified = wifi.Inventory is not null,
+                    readableProfiles = wifi.Inventory?.ReadableProfiles,
+                    candidates = wifi.Inventory?.Candidates,
+                    switchingSuppressed = wifi.Inventory is null ? (bool?)null : wifi.SwitchingSuppressed,
+                    missingCredentials = wifi.Inventory?.MissingCredentials,
+                    unavailableCredentials = wifi.Inventory?.UnavailableCredentials,
+                    unverifiedCredentials = wifi.Inventory?.UnverifiedCredentials,
+                    inactivePortals = wifi.Inventory?.InactivePortals,
+                    individualInternetAccessVerified = false
+                },
                 isChecking = guardian?.IsChecking ?? false,
                 heartbeatAtUtc = guardian?.HeartbeatAt,
                 failureStreak = guardian?.FailureStreak ?? 0,

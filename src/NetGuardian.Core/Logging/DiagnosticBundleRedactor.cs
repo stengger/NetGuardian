@@ -135,6 +135,8 @@ internal sealed class DiagnosticBundleRedactor
                 var vpn = field.Equals("ActiveVpnInterfaces", StringComparison.OrdinalIgnoreCase);
                 foreach (var property in element.EnumerateObject())
                 {
+                    // 内部配置对照值与跨包关联无关，两种导出模式均不保留。
+                    if (property.Name.Equals("ConfigurationStamp", StringComparison.OrdinalIgnoreCase)) continue;
                     writer?.WritePropertyName(property.Name);
                     if (DiagnosticTextRedactor.IsSensitiveKey(property.Name))
                         writer?.WriteStringValue("[已脱敏]");

@@ -8,6 +8,8 @@ using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Portal;
 
+public enum PortalCredentialFileState { Missing, Unavailable, Present }
+
 public sealed record PortalCredential(string Username, string Password)
 {
     public override string ToString() => "PortalCredential(***)";
@@ -152,6 +154,26 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
 
     public bool Exists(string credentialId) =>
         PortalAuthConfig.IsValidCredentialId(credentialId) && File.Exists(FilePathFor(credentialId.Trim().ToLowerInvariant()));
+
+    /// <summary>仅核对当前身份能否打开非空文件，不读取内容，不解密或验证登录。</summary>
+    public PortalCredentialFileState InspectFile(string credentialId)
+    {
+        if (!PortalAuthConfig.IsValidCredentialId(credentialId)) return PortalCredentialFileState.Missing;
+        try
+        {
+            var path = FilePathFor(credentialId.Trim().ToLowerInvariant());
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return file.Length > 0 ? PortalCredentialFileState.Present : PortalCredentialFileState.Unavailable;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return PortalCredentialFileState.Missing;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return PortalCredentialFileState.Unavailable;
+        }
+    }
 
     private string FilePathFor(string normalizedId) => Path.Combine(_directory, normalizedId + ".bin");
 

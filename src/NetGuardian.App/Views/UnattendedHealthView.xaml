@@ -13,30 +13,34 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource SpacingCompactCardPadding}" Margin="{DynamicResource SpacingBlockGap}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}" VerticalAlignment="Center">
-                        <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
-                        <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                    </StackPanel>
-                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
-                        <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
-                    </WrapPanel>
-                </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="{DynamicResource SpacingInlineGroupGap}" VerticalAlignment="Center">
+                    <TextBlock x:Name="IntroText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
+                    <Button x:Name="RunButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Run_Click" />
+                </WrapPanel>
+            </Grid>
+        </Border>
 
-                <Expander x:Name="RemoteAppsExpander" Style="{DynamicResource ContentExpanderStyle}" IsExpanded="False" Margin="{DynamicResource SpacingBlockStart}">
+        <ProgressBar x:Name="ActivityBar" Grid.Row="1" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
+
+        <!-- 保留体检与复制操作，短工作区内让配置、摘要和结果共用一个滚动区域。 -->
+        <ScrollViewer x:Name="ResultsScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
+            <StackPanel>
+                <Expander x:Name="RemoteAppsExpander" Style="{DynamicResource ContentExpanderStyle}" IsExpanded="False" Margin="{DynamicResource SpacingBlockGap}">
                     <StackPanel Margin="{DynamicResource SpacingOptionGap}">
                         <TextBlock x:Name="RemoteAppsHintText" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="{DynamicResource SpacingBlockGap}" />
                         <WrapPanel x:Name="RemotePresetsPanel" Margin="{DynamicResource SpacingBlockGap}" />
@@ -69,43 +73,37 @@
                         </ItemsControl>
                     </StackPanel>
                 </Expander>
-            </StackPanel>
-        </Border>
 
-        <ProgressBar x:Name="ActivityBar" Grid.Row="1" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
+                <StackPanel x:Name="SummaryStrip" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}">
+                    <UniformGrid Columns="4">
+                        <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock x:Name="SummaryHealthyLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryHealthyCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock x:Name="SummaryWarningLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryWarningCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock x:Name="SummaryErrorLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryErrorCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusDangerBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8">
+                            <StackPanel>
+                                <TextBlock x:Name="SummaryUnknownLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryUnknownCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+                    <TextBlock x:Name="IdentityContextText" Margin="2,6,0,0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
 
-        <StackPanel x:Name="SummaryStrip" Grid.Row="2" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}">
-            <UniformGrid Columns="4">
-                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
-                    <StackPanel>
-                        <TextBlock x:Name="SummaryHealthyLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="SummaryHealthyCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
-                    <StackPanel>
-                        <TextBlock x:Name="SummaryWarningLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="SummaryWarningCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8" Margin="0,0,8,0">
-                    <StackPanel>
-                        <TextBlock x:Name="SummaryErrorLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="SummaryErrorCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource StatusDangerBrush}" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,8">
-                    <StackPanel>
-                        <TextBlock x:Name="SummaryUnknownLabel" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="SummaryUnknownCount" FontSize="{DynamicResource FontMetric}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
-                </Border>
-            </UniformGrid>
-            <TextBlock x:Name="IdentityContextText" Margin="2,6,0,0" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-        </StackPanel>
-
-        <Grid Grid.Row="3">
-            <ScrollViewer x:Name="ResultsScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Padding="0,0,4,0">
                 <ItemsControl x:Name="ResultsList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -130,15 +128,15 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </ScrollViewer>
-            <Border x:Name="EmptyState" Style="{StaticResource EmptyStateStyle}" Visibility="Visible">
-                <StackPanel>
-                    <ui:SymbolIcon Symbol="Shield24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
-                    <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
-                </StackPanel>
-            </Border>
-        </Grid>
+                <Border x:Name="EmptyState" Style="{StaticResource EmptyStateStyle}" Visibility="Visible">
+                    <StackPanel>
+                        <ui:SymbolIcon Symbol="Shield24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
+                        <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
 
-        <TextBlock x:Name="FooterFeedbackText" Grid.Row="4" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock x:Name="FooterFeedbackText" Grid.Row="3" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>

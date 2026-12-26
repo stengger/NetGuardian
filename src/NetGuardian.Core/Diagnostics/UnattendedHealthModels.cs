@@ -54,11 +54,12 @@ public sealed record UnattendedHealthItem(
     LocalizedMessageRef RecommendationRef,
     IReadOnlyList<LocalizedMessageRef>? RedactedSummaryParts = null)
 {
-    public string FormatSummary(Localizer localizer) =>
-        string.Join("；", SummaryParts.Select(part => part.Format(localizer)));
+    public string FormatSummary(Localizer localizer) => FormatParts(localizer, SummaryParts);
 
-    public string FormatRedactedSummary(Localizer localizer) =>
-        string.Join("；", (RedactedSummaryParts ?? SummaryParts).Select(part => part.Format(localizer)));
+    public string FormatRedactedSummary(Localizer localizer) => FormatParts(localizer, RedactedSummaryParts ?? SummaryParts);
+
+    private static string FormatParts(Localizer localizer, IEnumerable<LocalizedMessageRef> parts) =>
+        string.Join(localizer.Language == "en-US" ? " · " : "；", parts.Select(part => part.Format(localizer)));
 
     public string FormatRecommendation(Localizer localizer) =>
         RecommendationRef.Format(localizer);

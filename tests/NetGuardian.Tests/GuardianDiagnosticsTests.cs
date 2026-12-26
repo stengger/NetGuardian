@@ -23,6 +23,16 @@ public sealed class GuardianDiagnosticsTests
     }
 
     [Fact]
+    public void 两条同名配置不证明存在两个恢复网络()
+    {
+        var duplicate = new DiagnosticProfile("同一网络", true, true, true);
+        var result = new GuardianDiagnosticReport(true, null, [duplicate, duplicate],
+            new WifiAdapterDiagnostics("测试", true, true, true, true, "connected", ""),
+            new ConnectivityReport { State = NetworkState.Healthy });
+        Assert.False(result.ReadyForUnattendedRecovery);
+    }
+
+    [Fact]
     public async Task 部署诊断只读取配置与联网状态且不执行恢复()
     {
         var settings = new AppSettings { Profiles = [new WifiProfile { Ssid = "独立备用", CredentialSaved = false }] };
@@ -32,8 +42,44 @@ public sealed class GuardianDiagnosticsTests
         Assert.Equal(NetworkState.WifiDisabled, result.Connectivity.State);
     }
 
+    [Fact]
+    public async Task 最近盘点失败仅运行候选回退且不额外扫描()
+    {
+        var tracker = new GuardianInventoryTracker();
+        var wifi = new ReadOnlyWifi();
+        var settings = new AppSettings { Profiles = [new() { Ssid = "独立备用" }, new() { Ssid = "旧记录", CredentialSaved = true }] };
+        await tracker.RefreshAsync(settings, wifi, _ => throw new InvalidOperationException(), default);
+        Assert.True(tracker.Latest!.Success);
+        Assert.Equal(1, tracker.Latest.Candidates);
+        wifi.Inventory = new(false, ["旧记录"], "不可读取");
+        await tracker.RefreshAsync(settings, wifi, _ => throw new InvalidOperationException(), default);
+        Assert.False(tracker.Latest!.Success);
+        Assert.Null(tracker.Latest.ConfigurationStamp);
+        Assert.Equal(0, tracker.Latest.Candidates);
+        tracker.Apply(settings);
+        Assert.True(settings.Profiles[0].IsRecoveryCandidate);
+        Assert.False(settings.Profiles[1].IsRecoveryCandidate);
+        Assert.Equal(2, wifi.InventoryCalls);
+        var report = await GuardianDiagnostics.RunAsync(settings, wifi, new FakeConnectivityTester());
+        Assert.Equal(0, report.CandidateCount);
+        Assert.False(report.InventorySuccess);
+        Assert.DoesNotContain(report.Profiles, p => p.Available);
+        wifi.Inventory = new(true, []);
+        await tracker.RefreshAsync(settings, wifi, _ => throw new InvalidOperationException(), default);
+        tracker.Apply(settings);
+        Assert.DoesNotContain(settings.Profiles, p => p.CredentialSaved);
+        Assert.Equal(4, wifi.InventoryCalls);
+    }
+
     private sealed class ReadOnlyWifi : IWifiClient
     {
+        public WifiProfileInventory Inventory { get; set; } = new(true, ["独立备用"]);
+        public int InventoryCalls { get; private set; }
+        public Task<WifiProfileInventory> GetProfileInventoryAsync(CancellationToken cancellationToken = default)
+        {
+            InventoryCalls++;
+            return Task.FromResult(Inventory);
+        }
         public Task<string?> GetCurrentSsidAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
         public Task<WifiAdapterDiagnostics> GetAdapterDiagnosticsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new WifiAdapterDiagnostics("测试", true, false, true, true, "disconnected", ""));
         public Task<IReadOnlyList<string>> GetProfileNamesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>(["独立备用"]);

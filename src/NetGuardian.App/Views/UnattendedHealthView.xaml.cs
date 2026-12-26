@@ -142,6 +142,7 @@ public partial class UnattendedHealthView : UserControl
 
     public void SetReport(UnattendedHealthReport? report, Localizer localizer, string? statusOverride = null)
     {
+        if (!ReferenceEquals(_report, report)) ResultsScrollViewer.ScrollToTop();
         _report = report;
         _localizer = localizer;
         RenderCurrent(statusOverride);
@@ -158,7 +159,7 @@ public partial class UnattendedHealthView : UserControl
             StatusText.Text = statusOverride ?? _localizer.T("HealthIdleStatus");
             SummaryStrip.Visibility = Visibility.Collapsed;
             CopyButton.IsEnabled = false;
-            ResultsScrollViewer.Visibility = Visibility.Collapsed;
+            ResultsList.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
             EmptyText.Text = _localizer.T("HealthEmpty");
             RedactedSummary = "";
@@ -193,7 +194,7 @@ public partial class UnattendedHealthView : UserControl
                 item.Detail));
         }
 
-        ResultsScrollViewer.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ResultsList.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = _localizer.T("HealthEmpty");
         RedactedSummary = BuildRedactedSummary(_report);

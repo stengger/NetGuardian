@@ -21,15 +21,18 @@ var settingsPath = settingsIndex >= 0 && settingsIndex + 1 < args.Length
     ? Path.GetFullPath(args[settingsIndex + 1]) : GuardianPaths.MachineSettingsPath;
 var directory = GuardianPaths.GetDirectoryForSettingsPath(settingsPath);
 var store = new SettingsStore(settingsPath);
-if (!store.TryLoad(out var initialSettings))
+// 部署与诊断必须反映当前主配置。守护本身仍可按原有安全规则使用降权备份。
+var inspectOnly = args.Contains("--validate") || args.Contains("--diagnose");
+var loadedSettings = inspectOnly ? store.TryLoadPrimary(out var initialSettings) : store.TryLoad(out initialSettings);
+if (!loadedSettings)
 {
     Console.Error.WriteLine($"守护配置缺失或损坏：{settingsPath}");
     return 78;
 }
 if (args.Contains("--validate"))
 {
-    var eligible = initialSettings.Profiles.Count(profile => profile.ParticipatesInRecovery);
-    if (eligible < 2) { Console.Error.WriteLine("无人值守切换至少需要两个启用且允许自动连接的 Wi-Fi 配置；请另用 --diagnose 检查 Windows 中的实际可用性。"); return 78; }
+    var eligible = GuardianWifiInventory.Configured(initialSettings).Count;
+    if (eligible < 2) { Console.Error.WriteLine("无人值守切换至少需要两个独立且允许自动连接的 Wi-Fi 配置。请在目标身份下用 --diagnose 检查 Windows 配置可见性。"); return 78; }
     Console.WriteLine(JsonSerializer.Serialize(new { 配置 = settingsPath, 网络数量 = initialSettings.Profiles.Count, 已配置候选数量 = eligible, 检测间隔秒 = initialSettings.Policy.CheckIntervalSeconds }));
     return 0;
 }
@@ -53,6 +56,8 @@ if (args.Contains("--diagnose"))
     {
         Timestamp = DateTimeOffset.UtcNow,
         ProcessId = Environment.ProcessId,
+        RunAccountKind = ResolveRunAccountKind(),
+        Scope = "仅代表本次调用者和当前出口。管理员直接运行不代表 SYSTEM，未逐网验证联网。",
         Account = WindowsIdentity.GetCurrent().Name,
         Sid = WindowsIdentity.GetCurrent().User?.Value,
         Diagnostic = diagnostic,
@@ -171,7 +176,7 @@ static string ResolveRunAccountKind()
 }
 var runAccountKind = ResolveRunAccountKind();
 var wifi = new WifiClient();
-var profileInventory = new WifiProfileInventory(false, []);
+var profileInventory = new GuardianInventoryTracker();
 var nextInventoryCheck = DateTimeOffset.MinValue;
 var useMachineCredentials = string.Equals(
     Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -184,7 +189,7 @@ AppSettings? ReadRecoverySettings()
     var blocked = ManualControlRequestStore.Read(directory, DateTimeOffset.UtcNow) is not null
         || File.Exists(Path.Combine(directory, "stop.request"));
     if (blocked || !store.TryLoadPrimary(out var current)) return null;
-    WifiProfileAvailability.Apply(current.Profiles, Volatile.Read(ref profileInventory));
+    profileInventory.Apply(current);
     return current;
 }
 
@@ -279,7 +284,7 @@ engine.EngineEvent += (_, e) =>
 
         if (saved && updatedSettings is not null)
         {
-            WifiProfileAvailability.Apply(updatedSettings.Profiles, profileInventory);
+            profileInventory.Apply(updatedSettings);
             Volatile.Write(ref settings, updatedSettings);
         }
         else
@@ -308,8 +313,8 @@ try
         webhookUnreadableLogged = true;
         log.Write("配置中的远程告警 Webhook 密文无法在本机解密，已暂时停用远程通知并保留其余配置，请重新保存告警地址。");
     }
-    profileInventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
-    WifiProfileAvailability.Apply(settings.Profiles, profileInventory);
+    await profileInventory.RefreshAsync(settings, wifi, portalCredentials.InspectFile, cancellation.Token);
+    profileInventory.Apply(settings);
     nextInventoryCheck = DateTimeOffset.UtcNow.AddMinutes(1);
     engine.Start();
     // 不阻塞心跳；引擎负责单轮超时，监督负责最终发现假死。
@@ -333,12 +338,11 @@ try
             if (DateTimeOffset.UtcNow >= nextInventoryCheck)
             {
                 operation = "刷新 Windows 无线配置";
-                var inventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
-                if (inventory.Success) Volatile.Write(ref profileInventory, inventory);
-                else log.Write($"Windows 无线配置暂不可读取，保留最近有效候选：{inventory.Error}");
+                await profileInventory.RefreshAsync(loaded, wifi, portalCredentials.InspectFile, cancellation.Token);
+                if (profileInventory.Latest?.Success != true) log.Write("本次 Windows 无线配置盘点未确认，保留最近有效候选。");
                 nextInventoryCheck = DateTimeOffset.UtcNow.AddMinutes(1);
             }
-            WifiProfileAvailability.Apply(loaded.Profiles, profileInventory);
+            profileInventory.Apply(loaded);
             var previousInterval = settings.Policy.CheckIntervalSeconds;
             Volatile.Write(ref settings, loaded);
             if (loaded.Notifications.WebhookSecretUnreadable && !webhookUnreadableLogged)
@@ -360,7 +364,7 @@ try
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : Volatile.Read(ref state), engine.IsChecking,
             Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion,
             runAccountKind, engine.FailedRecoveryRounds, deviceFailures.FailedSince,
-            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc),
+            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc, profileInventory.Latest),
             out var statusWriteError);
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
         else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");

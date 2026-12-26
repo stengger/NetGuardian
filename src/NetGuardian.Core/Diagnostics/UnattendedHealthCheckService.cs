@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Runtime;
 using NetGuardian.Core.Settings;
 
 namespace NetGuardian.Core.Diagnostics;
@@ -11,7 +12,6 @@ public sealed class UnattendedHealthCheckService
     public static readonly string[] CriticalNetworkServices = ["WlanSvc", "Dhcp", "Dnscache", "netprofm", "NlaSvc"];
     private static readonly HashSet<string> OnDemandNetworkServices = new(["netprofm", "NlaSvc"], StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan HeartbeatStaleThreshold = TimeSpan.FromMinutes(3);
-    private static readonly TimeSpan HeartbeatFutureSkewThreshold = TimeSpan.FromMinutes(2);
 
     private readonly IUnattendedHealthEnvironment _env;
     private readonly Func<DateTimeOffset> _clock;
@@ -28,11 +28,7 @@ public sealed class UnattendedHealthCheckService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var now = _clock();
         var isAdmin = _env.IsCurrentProcessAdministrator();
-        var machineSettings = _env.ReadMachineSettings();
-        var isMachineMode = machineSettings.FileExists;
-        var machineHeartbeat = _env.ReadMachineGuardianStatus();
 
         var mainTaskFuture = _env.QueryScheduledTaskAsync(DefaultTaskName, cancellationToken);
         var watchdogTaskFuture = _env.QueryScheduledTaskAsync($"{DefaultTaskName}-Watchdog", cancellationToken);
@@ -42,14 +38,18 @@ public sealed class UnattendedHealthCheckService
         await Task.WhenAll(mainTaskFuture, watchdogTaskFuture, powerFuture, servicesFuture).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var heartbeatEval = EvaluateGuardianHeartbeat(now, isMachineMode, machineHeartbeat);
-        var systemGuardianActive = heartbeatEval.Severity == HealthCheckSeverity.Healthy;
+        var machineHeartbeat = _env.ReadMachineGuardianStatus();
+        var machineSettings = _env.ReadMachineSettings();
+        var now = _clock();
+        var isMachineMode = machineSettings.FileExists;
+        var heartbeatEval = EvaluateGuardianHeartbeat(now, isMachineMode, machineHeartbeat, _env);
+        var verified = heartbeatEval.Severity == HealthCheckSeverity.Healthy ? machineHeartbeat.Status : null;
 
         var items = new List<UnattendedHealthItem>
         {
             EvaluateGuardianTasks(await mainTaskFuture, await watchdogTaskFuture),
             heartbeatEval,
-            EvaluateWifiProfilesForSystem(settings, machineSettings, systemGuardianActive),
+            EvaluateWifiProfilesForSystem(settings, machineSettings, verified, now),
             EvaluatePowerAndSleep(await powerFuture),
             EvaluateCriticalServices(await servicesFuture),
             EvaluatePendingReboot(_env.InspectPendingReboot())
@@ -144,7 +144,9 @@ public sealed class UnattendedHealthCheckService
                 HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
                 issues,
                 detail,
-                Msg("HealthTasksFixRec"));
+                Msg("HealthTasksFixRec"),
+                issues.Select(issue => issue.Key == "HealthTaskNonSystemPrincipal"
+                    ? Msg("HealthTaskNonSystemRedacted") : issue).Distinct().ToArray());
         }
 
         return new UnattendedHealthItem(
@@ -155,10 +157,8 @@ public sealed class UnattendedHealthCheckService
             Msg("NoActionNeeded"));
     }
 
-    private UnattendedHealthItem EvaluateGuardianHeartbeat(
-        DateTimeOffset now,
-        bool isMachineMode,
-        GuardianStatusReadResult read)
+    internal static UnattendedHealthItem EvaluateGuardianHeartbeat(
+        DateTimeOffset now, bool isMachineMode, GuardianStatusReadResult read, IUnattendedHealthEnvironment env)
     {
         if (!read.FileExists)
         {
@@ -171,7 +171,7 @@ public sealed class UnattendedHealthCheckService
                 Msg("HealthHeartbeatMissingRec"));
         }
 
-        if (read.Status is null)
+        if (read.Status is null || !read.FromMachineDirectory || read.Error is not null)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
@@ -184,37 +184,41 @@ public sealed class UnattendedHealthCheckService
 
         var status = read.Status;
         var skew = status.HeartbeatAt - now;
-        if (skew > HeartbeatFutureSkewThreshold)
+        if (skew > TimeSpan.Zero)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
                 HealthCheckSeverity.Warning,
                 HealthCheckIdentityScope.GuardianRuntimeStatus,
-                [Msg("HealthHeartbeatFutureClock", ((int)skew.TotalSeconds).ToString())],
+                [Msg("HealthHeartbeatFutureClock", Math.Ceiling(skew.TotalSeconds).ToString("0"))],
                 $"PID={status.ProcessId}, Heartbeat={status.HeartbeatAt:O}",
                 Msg("HealthHeartbeatStaleRec"));
         }
 
         var age = now - status.HeartbeatAt;
-        var procState = _env.VerifyGuardianProcess(status.ProcessId, status.ProcessStartedAt);
-        var detail = $"PID={status.ProcessId}, Verify={procState}, State={status.State}, Age={Math.Max(0, (int)age.TotalSeconds)}s";
+        var procState = env.VerifyGuardianProcess(status.ProcessId, status.ProcessStartedAt);
+        var state = SystemWifiAssessment.State(status.State);
+        var account = SystemWifiAssessment.Account(status.RunAccountKind);
+        var seconds = Math.Floor(age.TotalSeconds).ToString("0");
+        var detail = $"PID={status.ProcessId}, Verify={procState}, State={state}, Age={seconds}s";
 
-        if (age > HeartbeatStaleThreshold || procState == ProcessVerificationState.NotRunningOrMismatch)
+        if (age > HeartbeatStaleThreshold || procState == ProcessVerificationState.NotRunningOrMismatch
+            || state == "Stopped" || status.ProcessId <= 0 || status.ProcessStartedAt == default || status.ProcessStartedAt > status.HeartbeatAt)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
                 HealthCheckSeverity.Error, HealthCheckIdentityScope.GuardianRuntimeStatus,
-                [Msg("HealthHeartbeatStale", Math.Max(0, (int)age.TotalSeconds).ToString())],
+                [Msg("HealthHeartbeatStale", seconds)],
                 detail,
                 Msg("HealthHeartbeatStaleRec"));
         }
 
-        if (procState == ProcessVerificationState.Inconclusive)
+        if (procState != ProcessVerificationState.Verified)
         {
             return new UnattendedHealthItem(
                 "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
                 HealthCheckSeverity.Unknown, HealthCheckIdentityScope.GuardianRuntimeStatus,
-                [Msg("HealthHeartbeatProcessUnverified", Math.Max(0, (int)age.TotalSeconds).ToString())],
+                [Msg("HealthHeartbeatProcessUnverified", seconds)],
                 detail,
                 Msg("HealthHeartbeatProcessUnverifiedRec"));
         }
@@ -222,77 +226,51 @@ public sealed class UnattendedHealthCheckService
         return new UnattendedHealthItem(
             "guardian-heartbeat", "HealthCatGuardian", "HealthTitleGuardianHeartbeat",
             HealthCheckSeverity.Healthy, HealthCheckIdentityScope.GuardianRuntimeStatus,
-            [Msg("HealthHeartbeatHealthy", status.State)],
+            [Msg("HealthHeartbeatHealthy", state, account)],
             detail,
             Msg("NoActionNeeded"));
     }
 
     private static UnattendedHealthItem EvaluateWifiProfilesForSystem(
-        AppSettings desktopSettings,
-        MachineSettingsReadResult machineSettings,
-        bool systemGuardianVerifiedOnline)
+        AppSettings desktopSettings, MachineSettingsReadResult machineSettings, GuardianStatus? verified, DateTimeOffset now)
     {
-        var desktopReady = desktopSettings.Profiles.Count(p => p.Enabled && p.AutoConnect && p.CredentialSaved);
-        var desktopTotal = desktopSettings.Profiles.Count;
-
         if (!machineSettings.FileExists)
         {
-            var sev = desktopReady < 2 ? HealthCheckSeverity.Error : HealthCheckSeverity.Warning;
-            var msg = desktopReady < 2
-                ? Msg("HealthWifiInsufficient", desktopReady.ToString())
-                : Msg("HealthWifiUserScopeOnly");
-            var rec = desktopReady < 2
-                ? Msg("HealthWifiInsufficientRec")
-                : Msg("HealthWifiUserScopeOnlyRec");
+            var ready = GuardianWifiInventory.Configured(desktopSettings).Count(p => p.CredentialSaved);
             return new UnattendedHealthItem(
                 "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                sev, HealthCheckIdentityScope.CurrentUserSession,
-                [msg],
-                $"UserProfiles: ready={desktopReady}/{desktopTotal}",
-                rec);
+                ready < 2 ? HealthCheckSeverity.Error : HealthCheckSeverity.Warning, HealthCheckIdentityScope.CurrentUserSession,
+                [Msg("HealthWifiUserScopeOnly", ready.ToString())], $"UserProfiles: marked={ready}/{desktopSettings.Profiles.Count}",
+                Msg(ready < 2 ? "HealthWifiInsufficientRec" : "HealthWifiUserScopeOnlyRec"));
         }
 
-        if (!machineSettings.ReadSucceeded || machineSettings.Settings is null)
+        var result = SystemWifiAssessment.Evaluate(machineSettings, verified, now);
+        var summary = new List<LocalizedMessageRef>();
+        if (result.Configured is { } count)
+            summary.Add(Msg(count < 2 ? "HealthWifiInsufficient" : "HealthWifiConfigured", count.ToString()));
+        if (result.UnverifiedReason is { } reason) summary.Add(Msg(reason));
+        if (result.Inventory is { } i)
         {
-            return new UnattendedHealthItem(
-                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                HealthCheckSeverity.Unknown, HealthCheckIdentityScope.CurrentUserSession,
-                [Msg("HealthWifiMachineSettingsUnreadable")],
-                machineSettings.Error ?? "Machine settings unreadable",
-                Msg("HealthWifiSystemUnverifiedRec"));
+            summary.Add(Msg("HealthWifiReady", i.ReadableProfiles.ToString(), i.Candidates.ToString()));
+            if (result.SwitchingSuppressed) summary.Add(Msg("HealthWifiSwitchOff"));
+            if (i.MissingCredentials > 0) summary.Add(Msg("HealthWifiPortalMissing", i.MissingCredentials.ToString()));
+            if (i.UnavailableCredentials > 0) summary.Add(Msg("HealthWifiPortalUnavailable", i.UnavailableCredentials.ToString()));
+            if (i.UnverifiedCredentials > 0) summary.Add(Msg("HealthWifiPortalPresent", i.UnverifiedCredentials.ToString()));
+            if (i.InactivePortals > 0) summary.Add(Msg("HealthWifiPortalInactive", i.InactivePortals.ToString()));
+            summary.Add(Msg("HealthWifiConnectivityUnverified"));
         }
-
-        var machineReady = machineSettings.Settings.Profiles.Count(p => p.Enabled && p.AutoConnect && p.CredentialSaved);
-        var machineEnabled = machineSettings.Settings.Profiles.Count(p => p.Enabled && p.AutoConnect);
-        var machineTotal = machineSettings.Settings.Profiles.Count;
-        var detail = $"MachineProfiles: ready={machineReady}, enabled={machineEnabled}, total={machineTotal}; UserReady={desktopReady}";
-
-        if (machineReady < 2)
+        var rec = result.Severity switch
         {
-            return new UnattendedHealthItem(
-                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                HealthCheckSeverity.Error, HealthCheckIdentityScope.MachineOrSystem,
-                [Msg("HealthWifiInsufficient", machineReady.ToString())],
-                detail,
-                Msg("HealthWifiInsufficientRec"));
-        }
-
-        if (!systemGuardianVerifiedOnline)
-        {
-            return new UnattendedHealthItem(
-                "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-                HealthCheckSeverity.Unknown, HealthCheckIdentityScope.CurrentUserSession,
-                [Msg("HealthWifiSystemUnverified")],
-                detail,
-                Msg("HealthWifiSystemUnverifiedRec"));
-        }
-
+            HealthCheckSeverity.Error => "HealthWifiInsufficientRec",
+            HealthCheckSeverity.Warning => "HealthWifiCheckPolicyRec",
+            HealthCheckSeverity.Healthy => "NoActionNeeded",
+            _ => "HealthWifiSystemUnverifiedRec"
+        };
         return new UnattendedHealthItem(
-            "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi",
-            HealthCheckSeverity.Healthy, HealthCheckIdentityScope.MachineOrSystem,
-            [Msg("HealthWifiReady", machineReady.ToString())],
-            detail,
-            Msg("NoActionNeeded"));
+            "system-wifi", "HealthCatNetwork", "HealthTitleSystemWifi", result.Severity,
+            HealthCheckIdentityScope.MachineOrSystem, summary,
+            result.Inventory is { } evidence ? $"SYSTEM · {evidence.CheckedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : "—",
+            Msg(rec));
     }
 
     private static UnattendedHealthItem EvaluatePowerAndSleep(PowerPolicySnapshot power)

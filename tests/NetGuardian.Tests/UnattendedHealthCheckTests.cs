@@ -7,7 +7,7 @@ using Xunit;
 
 namespace NetGuardian.Tests;
 
-public sealed class UnattendedHealthCheckTests
+public sealed partial class UnattendedHealthCheckTests
 {
     [Fact]
     public void ParsePowerCfgAcHexValue_HandlesChineseAndEnglishOutput()
@@ -105,7 +105,9 @@ public sealed class UnattendedHealthCheckTests
             MachineSettings = new(true, true, machineSettings),
             MainTask = new("NetGuardian", true, true, true, "Running", @"C:\Program Files\NetGuardian\guardian\NetGuardian.Guardian.exe", "--settings", "SYSTEM"),
             WatchdogTask = new("NetGuardian-Watchdog", true, true, true, "Ready", "powershell.exe", """-NoProfile -File "C:\Program Files\NetGuardian\scripts\watch-netguardian.ps1" """, "SYSTEM"),
-            MachineStatus = new(new(4321, now.AddHours(-2), now.AddSeconds(-20), "Monitoring", false), true, true),
+            MachineStatus = new(new(4321, now.AddHours(-2), now.AddSeconds(-20), "Monitoring", false,
+                RunAccountKind: "SYSTEM", WifiInventory: GuardianWifiInventory.Capture(machineSettings,
+                    new(true, ["Lab-A", "Lab-B"]), now.AddSeconds(-30), _ => throw new InvalidOperationException())), true, true),
             ProcessVerification = ProcessVerificationState.Verified,
             Power = new(true, 0, true, 0, true, false, "Wi-Fi"),
             Services =
@@ -277,6 +279,67 @@ public sealed class UnattendedHealthCheckTests
         var result = await runner.RunAsync("powercfg.exe", ["/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE"]);
         Assert.True(result.Ok, result.Output);
         Assert.NotNull(WindowsUnattendedHealthEnvironment.ParsePowerCfgAcHexValue(result.Output));
+    }
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+    private static AppSettings Networks() => new()
+    {
+        Profiles = [new() { Ssid = "Lab-A", CredentialSaved = true }, new() { Ssid = "Lab-B", CredentialSaved = true }]
+    };
+
+    private static FakeHealthEnv Machine(AppSettings settings, string? account = "SYSTEM") => new()
+    {
+        IsAdmin = true,
+        MachineSettings = new(true, true, settings),
+        MachineStatus = new(new(4321, Now.AddHours(-2), Now.AddSeconds(-10), "Monitoring", false, RunAccountKind: account), true, true),
+        ProcessVerification = ProcessVerificationState.Verified
+    };
+
+    private static Task<UnattendedHealthReport> Inspect(FakeHealthEnv env) =>
+        new UnattendedHealthCheckService(env, () => Now).RunAsync(Networks());
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Unknown")]
+    [InlineData("ElevatedAdmin")]
+    [InlineData("StandardUser")]
+    [InlineData("SYSTEM")]
+    public async Task 在线和两条磁盘标志均不能代替当前SYSTEM盘点(string? account)
+    {
+        var report = await Inspect(Machine(Networks(), account));
+        Assert.Equal(HealthCheckSeverity.Healthy, report.Items.Single(i => i.Id == "guardian-heartbeat").Severity);
+        var wifi = report.Items.Single(i => i.Id == "system-wifi");
+        Assert.Equal(HealthCheckSeverity.Unknown, wifi.Severity);
+        Assert.DoesNotContain("管理员 PowerShell", wifi.FormatRecommendation(new Localizer()));
+    }
+
+    [Theory]
+    [InlineData("SSID")]
+    [InlineData("共用配置")]
+    [InlineData("排除")]
+    public async Task 重复或排除的配置不能凑数(string reason)
+    {
+        var settings = Networks();
+        if (reason == "SSID") settings.Profiles[1].Ssid = settings.Profiles[0].Ssid;
+        if (reason == "共用配置") settings.Profiles[1].WindowsProfileName = settings.Profiles[0].Ssid;
+        if (reason == "排除") settings.ExcludedWifiSsids.Add(settings.Profiles[0].Ssid);
+        var report = await Inspect(Machine(settings));
+        Assert.Equal(HealthCheckSeverity.Error, report.Items.Single(i => i.Id == "system-wifi").Severity);
+    }
+
+    [Fact]
+    public void 无法读取的机器文件不能由存在性检查降级为用户模式()
+    {
+        var directory = Directory.CreateTempSubdirectory("NetGuardian-inventory-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "settings.json"));
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "guardian-status.json"));
+            var env = new WindowsUnattendedHealthEnvironment(new FakeCommandRunner(), directory.FullName);
+            Assert.False(env.ReadMachineSettings().ReadSucceeded);
+            Assert.NotNull(env.ReadMachineGuardianStatus().Error);
+        }
+        finally { directory.Delete(true); }
     }
 
     private sealed class FakeHealthEnv : IUnattendedHealthEnvironment

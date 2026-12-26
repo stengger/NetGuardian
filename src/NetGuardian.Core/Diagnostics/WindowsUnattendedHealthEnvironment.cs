@@ -49,17 +49,18 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     public MachineSettingsReadResult ReadMachineSettings()
     {
         var path = Path.Combine(_machineDirectory, "settings.json");
-        if (!File.Exists(path))
-        {
-            return new MachineSettingsReadResult(false, true, null);
-        }
-
         try
         {
+            // File.Exists 会把拒绝访问也报告为不存在。
+            _ = File.GetAttributes(path);
             var store = new SettingsStore(path);
             return store.TryLoadPrimary(out var settings)
                 ? new MachineSettingsReadResult(true, true, settings)
                 : new MachineSettingsReadResult(true, false, null, "无法读取或解析机器级 settings.json");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new MachineSettingsReadResult(false, true, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
         {
@@ -188,17 +189,16 @@ public sealed class WindowsUnattendedHealthEnvironment : IUnattendedHealthEnviro
     public GuardianStatusReadResult ReadMachineGuardianStatus()
     {
         var path = Path.Combine(_machineDirectory, "guardian-status.json");
-        if (!File.Exists(path))
-        {
-            return new GuardianStatusReadResult(null, true, false);
-        }
-
         try
         {
             var status = JsonSerializer.Deserialize<GuardianStatus>(AtomicStateFile.Read(path));
             return status is not null
                 ? new GuardianStatusReadResult(status, true, true)
                 : new GuardianStatusReadResult(null, true, true, "guardian-status.json 内容无效");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new GuardianStatusReadResult(null, true, false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
