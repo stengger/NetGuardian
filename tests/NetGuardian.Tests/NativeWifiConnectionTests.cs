@@ -22,6 +22,20 @@ public sealed class NativeWifiConnectionTests
         Assert.Empty(fallback.ConnectAttempts);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 含星号的系统配置可精确原生连接但不能回退到命令行(bool accepted)
+    {
+        var native = new FakeNativeConnector { Accepted = accepted };
+        var fallback = new FakeWifiClient();
+        var client = new WifiClient(native, fallback);
+        Assert.Equal(accepted, await client.ConnectForRecoveryAsync("无线 2", "Guest*5G", "Guest*5G",
+            () => true, _ => Task.FromResult(true), CancellationToken.None));
+        Assert.Equal("Guest*5G", native.LastProfile);
+        Assert.Empty(fallback.ConnectAttempts);
+    }
+
     [Fact]
     public async Task 驱动就绪时出口已经变化不提交原生连接或回退()
     {

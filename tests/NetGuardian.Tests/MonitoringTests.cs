@@ -328,6 +328,7 @@ internal sealed class FakeConnectivityTester : IConnectivityTester
     public NetworkState NextState { get; set; } = NetworkState.Healthy;
     public bool ThrowOnCheck { get; set; }
     public WifiAdapterDiagnostics? LastDiagnostics { get; private set; }
+    public MonitorPolicy? LastPolicy { get; private set; }
     public HashSet<string> HealthySsids { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<ConnectivityReport> RunFullCheckAsync(
@@ -335,6 +336,7 @@ internal sealed class FakeConnectivityTester : IConnectivityTester
         CancellationToken cancellationToken = default)
     {
         LastDiagnostics = wifiDiagnostics;
+        LastPolicy = policy;
         if (ThrowOnCheck)
         {
             throw new InvalidOperationException("probe failure");

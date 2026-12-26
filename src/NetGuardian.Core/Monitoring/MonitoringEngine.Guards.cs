@@ -213,7 +213,7 @@ public sealed partial class MonitoringEngine
             return StopRecovery(round, "原无线接口收尾超时，当前关联未确认。");
         }
 
-        return await ConnectAndValidateAsync(round, _policyProvider(), target, WifiRestoreTimeout, token,
+        return await ConnectAndValidateAsync(round, target, WifiRestoreTimeout, token,
             portalAttempted, roundDeadline, alreadyRequested: true);
     }
 }

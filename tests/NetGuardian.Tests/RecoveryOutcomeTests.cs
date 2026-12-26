@@ -178,14 +178,42 @@ public sealed class RecoveryOutcomeTests : IDisposable
     }
 
     [Theory]
+    [InlineData("同接口重连")]
+    [InlineData("其他接口接管")]
+    [InlineData("查询异常")]
+    public async Task 设备发令前已有无线关联或无法确认断开时不能重启组件(string change)
+    {
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.WifiDisconnected, ssid)));
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind != EngineEventKind.HighRiskActionStarted) return;
+            if (change == "查询异常") _wifi.ReadConnection = () => throw new IOException();
+            else
+            {
+                _wifi.CurrentSsid = "手动连接";
+                if (change == "其他接口接管") _wifi.ConnectedAdapterName = "无线 3";
+            }
+        };
+        await engine.CheckNowAsync();
+        Assert.Equal(1, Count(EngineEventKind.HighRiskActionStarted));
+        Assert.Empty(_commands.Invocations);
+        Assert.Equal(0, Count(EngineEventKind.HighRiskActionCompleted));
+        Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(_rounds).Outcome);
+        Assert.Equal(0, engine.FailedRecoveryRounds);
+        Assert.Null(engine.HighRiskCooldownUntilUtc);
+    }
+
+    [Theory]
     [InlineData("接口改变")]
     [InlineData("网络改变")]
     [InlineData("查询失败")]
+    [InlineData("查询异常")]
     public async Task 健康探针后出口改变保持快速检测且不发布成功(string change)
     {
         _policy.EnableAutoSwitch = true;
-        _profiles.Add(new() { Ssid = "B", CredentialSaved = true });
-        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+        _profiles.Add(new() { Ssid = "B", Priority = 1, CredentialSaved = true });
+        _profiles.Add(new() { Ssid = "C", Priority = 2, CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B", "C"));
         _wifi.ConnectSucceedsFor.Add("B");
         using var engine = Create((ssid, _) =>
         {
@@ -193,9 +221,16 @@ public sealed class RecoveryOutcomeTests : IDisposable
             if (change == "接口改变") _wifi.ConnectedAdapterName = "其他";
             if (change == "网络改变") _wifi.CurrentSsid = "人工接管";
             if (change == "查询失败") _wifi.ReadConnection = () => new(false, false);
+            if (change == "查询异常") _wifi.ReadConnection = () =>
+            {
+                _wifi.ReadConnection = null;
+                throw new IOException();
+            };
             return Task.FromResult(Sample(NetworkState.Healthy, ssid));
         });
         await engine.CheckNowAsync();
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        Assert.Empty(_profilesRecorded);
         Assert.Equal(10, _clock.Timer.Due.TotalSeconds);
         Assert.DoesNotContain(_checks, c => c.Report.Ok);
         Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(_rounds).Outcome);

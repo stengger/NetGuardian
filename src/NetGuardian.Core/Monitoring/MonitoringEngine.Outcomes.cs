@@ -41,7 +41,7 @@ public sealed partial class MonitoringEngine
                 ResetBackupRetry();
                 _previousSwitchFailures.Clear();
                 RememberVerifiedWifi(report.CurrentSsid);
-                if (round.WifiSuccess is { } ssid) PublishProfileResult(_policyProvider(), ssid, true);
+                if (round.WifiSuccess is { } ssid) PublishProfileResult(ssid, true);
             }
             CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
         }
@@ -52,17 +52,17 @@ public sealed partial class MonitoringEngine
         if (result.ReportFailure) Raise(EngineEventKind.RecoveryFailed);
     }
 
-    private void PublishProfileResult(MonitorPolicy policy, string ssid, bool succeeded)
+    private void PublishProfileResult(string ssid, bool succeeded)
     {
-        RecordProfileResult(policy, ssid, succeeded);
+        RecordProfileResult(ssid, succeeded);
         ProfileRecoveryResult?.Invoke(this, new ProfileRecoveryResultEventArgs(ssid, succeeded));
     }
 
-    private async Task<ConnectivityReport?> ProbeDeviceAsync(RecoveryRound round, MonitorPolicy policy,
+    private async Task<ConnectivityReport?> ProbeDeviceAsync(RecoveryRound round,
         WifiAdapterDiagnostics diagnostics, bool afterAction, CancellationToken token, string? succeeded = null)
     {
         var before = await ReadConnectionAsync(token);
-        var report = await ProbeAsync(policy, diagnostics, token, before);
+        var report = await ProbeAsync(diagnostics, token, before);
         if (report.WifiQueryFailed || report.Ok && !SameRoute(before, await ReadConnectionAsync(token)))
         {
             Observe(IncidentStepKind.Inconclusive, report.CurrentSsid, "设备复测时无线出口改变或无法确认", report);

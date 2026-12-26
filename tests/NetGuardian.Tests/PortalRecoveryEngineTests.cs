@@ -87,6 +87,37 @@ public sealed class PortalRecoveryEngineTests
         Assert.Equal(0, engine.FailureStreak);
     }
 
+    [Theory]
+    [InlineData("手动")]
+    [InlineData("缺少无线配置")]
+    [InlineData("已排除")]
+    public async Task 当前网本就不参加恢复时跳过门户并继续可用备用网(string reason)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var active = CreatePortalProfile("A", 1, id);
+        if (reason == "手动") active.AutoConnect = false;
+        if (reason == "缺少无线配置") active.CredentialSaved = false;
+        var profiles = new[] { active, new WifiProfile { Ssid = "B", Priority = 2, CredentialSaved = true } };
+        var wifi = new FakeWifiClient { CurrentSsid = "A", ConnectSucceedsFor = { "B" },
+            ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B")) };
+        var tester = new PortalAwareTester();
+        tester.NextStateBySsid["A"] = (NetworkState.InternetIssue, PortalEvidence.Redirect, new Uri("https://portal.campus.invalid/login"));
+        tester.NextStateBySsid["B"] = (NetworkState.Healthy, PortalEvidence.None, null);
+        var creds = new InMemoryPortalCredentialStore();
+        creds.Save(id, new PortalCredential("fixture", "fixture"));
+        var auth = new FakePortalAuthenticator();
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => Policy(), () => profiles,
+            portalAuthenticator: auth, portalCredentials: creds, isExcluded: ssid => ssid == "A" && reason == "已排除");
+        var events = new List<EngineEventKind>();
+        engine.EngineEvent += (_, e) => events.Add(e.Kind);
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.DoesNotContain(EngineEventKind.RecoveryPortalAuthStarted, events);
+        Assert.Equal(0, auth.AuthCalls);
+        Assert.Equal(["B"], wifi.ConnectAttempts);
+        Assert.Contains(EngineEventKind.RecoveryWifiConnected, events);
+    }
+
     [Fact]
     public async Task 认证声称成功但公网仍不通时立即切换备用WiFi()
     {

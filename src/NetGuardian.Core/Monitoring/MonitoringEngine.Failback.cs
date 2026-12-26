@@ -200,7 +200,7 @@ public sealed partial class MonitoringEngine
 
         var budget = WifiValidationTimeout > TimeSpan.Zero ? WifiValidationTimeout : TimeSpan.FromSeconds(20);
         var switched = await TryRecoveryStepAsync(round,
-            () => ConnectAndValidateAsync(round, _policyProvider(), target, budget, cancellationToken, confirmPrimary: Allowed),
+            () => ConnectAndValidateAsync(round, target, budget, cancellationToken, confirmPrimary: Allowed),
             cancellationToken);
         if (!round.Issued)
         {
@@ -221,7 +221,7 @@ public sealed partial class MonitoringEngine
         var rolledBack = !round.Stopped && await ConfirmRouteAsync(round, cancellationToken)
             && ActionAllowed(round, cancellationToken, p => p.EnablePrimaryFailback, origin)
             && await TryRecoveryStepAsync(round,
-                () => ConnectAndValidateAsync(round, _policyProvider(), origin, budget, cancellationToken,
+                () => ConnectAndValidateAsync(round, origin, budget, cancellationToken,
                     alreadyRequested: round.Route is { Connected: true } active && active.Ssid == effectiveSsid),
                 cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -238,7 +238,7 @@ public sealed partial class MonitoringEngine
             report = new ConnectivityReport { State = NetworkState.Failed, CurrentSsid = ssid,
                 Summary = "主网回切与备用网回滚均未确认联网" };
         healthy = report.Ok;
-        if (healthy) PublishProfileResult(_policyProvider(), ssid, true);
+        if (healthy) PublishProfileResult(ssid, true);
         lock (_lifecycle)
         {
             _lastCheckHealthy = healthy;

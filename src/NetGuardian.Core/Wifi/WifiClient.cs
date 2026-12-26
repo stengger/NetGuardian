@@ -195,6 +195,10 @@ public sealed class WifiClient : IWifiClient
     public Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default) =>
         ConnectCoreAsync(profileName, ssid, null, null, null, cancellationToken);
 
+    // WLAN API 接收完整配置名。仅命令行回退需要进一步排除通配符。
+    internal static bool IsRecoveryProfileName(string name) => !string.IsNullOrWhiteSpace(name)
+        && !name.Contains('\0') && !SavedWifiProfileImporter.IsTemporaryVerifyProfileName(name);
+
     public Task<bool> ConnectForRecoveryAsync(string adapterName, string profileName, string ssid, Func<bool> beforeWrite,
         Func<CancellationToken, Task<bool>> confirmRoute, CancellationToken token) =>
         ConnectCoreAsync(profileName, ssid, adapterName, beforeWrite, confirmRoute, token);
@@ -205,7 +209,7 @@ public sealed class WifiClient : IWifiClient
         cancellationToken.ThrowIfCancellationRequested();
         LastConnectionFailure = null;
         if (beforeWrite is not null && (!NetshWifiClient.IsExactName(adapterName)
-            || !NetshWifiClient.IsExactName(profileName) || SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName)))
+            || !IsRecoveryProfileName(profileName)))
         {
             LastConnectionFailure = "无法确认原无线接口或配置，未发出自动连接请求。";
             return false;
@@ -251,7 +255,8 @@ public sealed class WifiClient : IWifiClient
         }
         cancellationToken.ThrowIfCancellationRequested();
         // 临时凭据验证配置必须经原生 WLAN 核实目标配置名连接成功，禁止回退仅检查命令退出码的 netsh。
-        if (SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName))
+        if (SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName)
+            || adapterName is not null && !NetshWifiClient.IsExactName(profileName))
         {
             LastConnectionFailure = nativeFailure;
             return false;

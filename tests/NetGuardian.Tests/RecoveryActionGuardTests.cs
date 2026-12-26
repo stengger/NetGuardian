@@ -369,6 +369,76 @@ public sealed class RecoveryActionGuardTests
     }
 
     [Fact]
+    public async Task 解析缓存刷新后换策略保留仍被允许的切网并用新参数复测()
+    {
+        _tester.NextState = NetworkState.DnsIssue;
+        _policy.EnableDnsFlush = true;
+        _profiles.Add(new() { Ssid = "B", CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+        _wifi.ConnectHandler = (ssid, _) =>
+        {
+            _policy = MakePolicy();
+            _policy.EnableAutoSwitch = true;
+            _policy.EnableCurrentWifiReconnect = false;
+            _wifi.CurrentSsid = ssid;
+            return Task.FromResult(true);
+        };
+        _tester.HealthySsids.Add("B");
+        using var engine = Create();
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind != EngineEventKind.RecoveryDnsFlushCompleted) return;
+            _policy = MakePolicy();
+            _policy.EnableCurrentWifiReconnect = false;
+            _policy.EnableAutoSwitch = true;
+        };
+        await engine.CheckNowAsync();
+        Assert.Single(_commands.Invocations);
+        Assert.DoesNotContain(EngineEventKind.RecoveryReconnectCurrent, _events);
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        Assert.True(Assert.Single(_results).Succeeded);
+        Assert.Same(_policy, _tester.LastPolicy);
+    }
+
+    [Theory]
+    [InlineData("关闭切换")]
+    [InlineData("暂停")]
+    [InlineData("提高阈值")]
+    [InlineData("磁盘撤权")]
+    public async Task 冷却回调中换策略后不再扫描或消耗续试机会(string change)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.EnableCurrentWifiReconnect = false;
+        _profiles.Add(new() { Ssid = "B", CredentialSaved = true });
+        var scans = 0;
+        _wifi.ScanHandler = _ => { scans++; return Task.FromResult(FakeWifiClient.Visible("B")); };
+        var allowed = true;
+        using var engine = Create(() => allowed ? new AppSettings { Policy = _policy, Profiles = _profiles } : null);
+        await engine.CheckNowAsync();
+        var first = scans;
+        Assert.True(first > 0);
+        _clock.Now = _clock.Now.AddSeconds(31);
+        var old = _policy;
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind != EngineEventKind.RecoveryCooldownActive || _events.Count(k => k == e.Kind) > 1) return;
+            _policy = MakePolicy();
+            _policy.EnableAutoSwitch = change != "关闭切换";
+            if (change == "暂停") _policy.PauseRecoveryUntilUtc = _clock.Now.AddMinutes(5);
+            if (change == "提高阈值") _policy.ConsecutiveFailuresBeforeRecovery = 6;
+            if (change == "磁盘撤权") allowed = false;
+        };
+        await engine.CheckNowAsync();
+        Assert.Contains(EngineEventKind.RecoveryCooldownActive, _events);
+        Assert.Equal(first, scans);
+        _policy = old;
+        allowed = true;
+        _clock.Now = _clock.Now.AddSeconds(1);
+        await engine.CheckNowAsync();
+        Assert.True(scans > first);
+    }
+
+    [Fact]
     public async Task 冷却期续扫事件期间撤销候选不会消耗候选次数()
     {
         _policy.EnableAutoSwitch = true;

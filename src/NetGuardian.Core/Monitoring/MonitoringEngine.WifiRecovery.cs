@@ -77,9 +77,10 @@ public sealed partial class MonitoringEngine
     }
 
     private async Task<(bool Attempted, bool Connected, bool NearbyNetworks)> TrySwitchWifiAsync(
-        RecoveryRound round, MonitorPolicy policy, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
+        RecoveryRound round, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
         DateTimeOffset roundDeadline, bool retry = false)
     {
+        if (!ActionAllowed(round, token, p => p.EnableAutoSwitch)) return (false, false, false);
         var started = _time.GetUtcNow();
         var switchDeadline = started.Add(WifiSwitchBudget);
         if (roundDeadline < switchDeadline) switchDeadline = roundDeadline;
@@ -192,7 +193,6 @@ public sealed partial class MonitoringEngine
                     reason = "出口、策略或候选已变更";
                     break;
                 }
-                policy = _policyProvider();
                 var remaining = Remaining();
                 if (remaining <= TimeSpan.Zero) { limited = true; reason = "切换预算耗尽"; break; }
                 var timeout = remaining < WifiValidationTimeout ? remaining : WifiValidationTimeout;
@@ -201,7 +201,7 @@ public sealed partial class MonitoringEngine
                 pending.Dequeue();
                 try
                 {
-                    connected = await ConnectAndValidateAsync(round, policy, target, timeout, window.Token, portalAttempted,
+                    connected = await ConnectAndValidateAsync(round, target, timeout, window.Token, portalAttempted,
                         switchDeadline, attempt);
                 }
                 catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
@@ -247,7 +247,7 @@ public sealed partial class MonitoringEngine
                     RecordSwitchedAwayFromWifi(currentSsid);
                     return (true, true, nearbyNetworks);
                 }
-                PublishProfileResult(policy, ssid, false);
+                PublishProfileResult(ssid, false);
                 failed.Add(ssid);
                 token.ThrowIfCancellationRequested();
                 if (attempt.BudgetExpired || window.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
