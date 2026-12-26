@@ -514,6 +514,51 @@ public sealed class PortalRecoveryEngineTests
         Assert.DoesNotContain(EngineEventKind.RecoveryFailed, events);
     }
 
+    [Theory]
+    [InlineData("暂停")]
+    [InlineData("关闭回切")]
+    public async Task 回切时撤权仅恢复原关联并复测不提交门户(string change)
+    {
+        var wifi = new FakeWifiClient
+        {
+            CurrentSsid = "备用",
+            ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("主网")),
+            ConnectSucceedsFor = { "主网", "备用" }
+        };
+        var policy = Policy(autoSwitch: false, enableHighRisk: false);
+        policy.EnablePrimaryFailback = true;
+        var credentials = new InMemoryPortalCredentialStore();
+        var id = Guid.NewGuid().ToString("N");
+        credentials.Save(id, new("test", "test"));
+        var profiles = new[] { CreatePortalProfile("主网", 1, id), CreatePortalProfile("备用", 2, id) };
+        var auth = new FakePortalAuthenticator();
+        var tester = new PortalAwareTester();
+        tester.NextStateBySsid["备用"] = (NetworkState.Healthy, PortalEvidence.None, null);
+        tester.NextStateBySsid["主网"] = (NetworkState.InternetIssue, PortalEvidence.Redirect, new("https://portal.campus.invalid/login"));
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => policy, () => profiles,
+            portalAuthenticator: auth, portalCredentials: credentials);
+        var events = new List<EngineEventKind>();
+        var reports = new List<ConnectivityReport>();
+        engine.EngineEvent += (_, e) =>
+        {
+            events.Add(e.Kind);
+            if (e.Kind != EngineEventKind.RecoveryPortalAuthStarted) return;
+            if (change == "暂停") policy.PauseRecoveryUntilUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+            else policy.EnablePrimaryFailback = false;
+        };
+        engine.CheckCompleted += (_, e) => reports.Add(e.Report);
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.Contains(EngineEventKind.RecoveryPortalAuthStarted, events);
+        Assert.Equal(0, auth.AuthCalls);
+        Assert.Equal(["主网", "备用"], wifi.ConnectAttempts);
+        Assert.Contains(EngineEventKind.PrimaryFailbackRolledBack, events);
+        Assert.Equal(2, reports.Count);
+        Assert.True(reports[^1].Ok);
+        Assert.Equal("备用", reports[^1].CurrentSsid);
+        Assert.Equal(0, engine.FailureStreak);
+    }
+
     private sealed class PortalAwareTester : IConnectivityTester
     {
         public Dictionary<string, (NetworkState State, PortalEvidence Evidence, Uri? EntryUri)> NextStateBySsid { get; } = new(StringComparer.Ordinal);

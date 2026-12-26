@@ -155,6 +155,171 @@ public sealed class RecoveryActionGuardTests
         Assert.DoesNotContain(EngineEventKind.PrimaryFailbackRolledBack, _events);
     }
 
+    private void PrepareFailback()
+    {
+        _tester.HealthySsids.Add("A");
+        _policy.EnablePrimaryFailback = true;
+        _profiles.Add(new() { Ssid = "B", Priority = 1, CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+    }
+
+    [Fact]
+    public async Task 回切前发现原网使用了另一个同名配置时保持健康关联()
+    {
+        PrepareFailback();
+        _wifi.ReadConnection = () => new(true, true, "A", "无线 2") { WindowsProfileName = "手动 A" };
+        using var engine = Create();
+        await engine.CheckNowAsync();
+        Assert.Empty(_wifi.ConnectAttempts);
+        Assert.DoesNotContain(EngineEventKind.PrimaryFailbackStarted, _events);
+        Assert.Equal(0, engine.FailureStreak);
+    }
+
+    [Theory]
+    [InlineData("暂停")]
+    [InlineData("维护")]
+    [InlineData("关闭回切")]
+    [InlineData("停止")]
+    [InlineData("取消")]
+    [InlineData("原网未入表")]
+    [InlineData("命令异常")]
+    public async Task 回切已离开健康原网后即使中断仍对原接口收尾(string change)
+    {
+        PrepareFailback();
+        if (change == "原网未入表")
+        {
+            _profiles.RemoveAt(0);
+            _wifi.ReadConnection = () => new(true, _wifi.CurrentSsid != null, _wifi.CurrentSsid, "无线 2")
+                { WindowsProfileName = _wifi.CurrentSsid == "A" ? "保存的 A" : _wifi.CurrentSsid };
+        }
+        using var engine = Create();
+        using var cancel = new CancellationTokenSource();
+        _wifi.ConnectHandler = (ssid, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            _wifi.CurrentSsid = ssid;
+            if (ssid == "A") return Task.FromResult(true);
+            switch (change)
+            {
+                case "停止": _wifi.CurrentSsid = null; engine.Stop(); break;
+                case "取消": cancel.Cancel(); break;
+                case "暂停": _policy.PauseRecoveryUntilUtc = _clock.Now.AddMinutes(10); break;
+                case "维护":
+                    _policy.EnableMaintenanceWindow = true;
+                    _policy.MaintenanceStartTime = _clock.GetLocalNow().AddMinutes(-1).ToString("HH:mm");
+                    _policy.MaintenanceEndTime = _clock.GetLocalNow().AddMinutes(10).ToString("HH:mm");
+                    break;
+                case "关闭回切": _policy.EnablePrimaryFailback = false; break;
+                case "命令异常": _wifi.CurrentSsid = null; throw new IOException();
+            }
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(true);
+        };
+        if (change == "取消")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.CheckNowAsync(cancel.Token));
+        else await engine.CheckNowAsync(cancel.Token);
+        Assert.Equal([("B", "B"), ("保存的 A", "A")], _wifi.ProfileConnectAttempts);
+        Assert.Equal(["无线 2", "无线 2"], _wifi.TargetedConnectAdapters);
+        Assert.Equal("A", _wifi.CurrentSsid);
+        Assert.DoesNotContain(EngineEventKind.PrimaryFailbackSucceeded, _events);
+        if (change is "停止" or "取消")
+        {
+            Assert.Empty(_results);
+            Assert.DoesNotContain(EngineEventKind.PrimaryFailbackRolledBack, _events);
+        }
+        else Assert.Contains(EngineEventKind.PrimaryFailbackRolledBack, _events);
+    }
+
+    [Theory]
+    [InlineData("人工接管")]
+    [InlineData("已在原网")]
+    [InlineData("其他配置")]
+    [InlineData("其他接口")]
+    [InlineData("移除")]
+    [InlineData("排除")]
+    [InlineData("查询失败")]
+    [InlineData("原网改为手动")]
+    public async Task 回切后人工接管或资格丢失时不得夺回连接(string change)
+    {
+        PrepareFailback();
+        AppSettings? disk = new AppSettings { Policy = _policy, Profiles = _profiles }.CreateSnapshot();
+        using var engine = Create(() => disk);
+        _wifi.ConnectHandler = (ssid, _) =>
+        {
+            _wifi.CurrentSsid = ssid;
+            switch (change)
+            {
+                case "人工接管": disk = null; break;
+                case "已在原网": _wifi.CurrentSsid = "A"; break;
+                case "其他配置": _wifi.ReadConnection = () => new(true, true, "B", "无线 2") { WindowsProfileName = "手动 B" }; break;
+                case "其他接口": _wifi.ConnectedAdapterName = "无线 3"; break;
+                case "移除": disk!.Profiles.RemoveAt(0); break;
+                case "排除": _excluded = true; break;
+                case "查询失败": _wifi.ReadConnection = () => throw new IOException(); break;
+                case "原网改为手动": _profiles[0].AutoConnect = false; break;
+            }
+            return Task.FromResult(change != "已在原网");
+        };
+        await engine.CheckNowAsync();
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        if (change == "已在原网") Assert.Contains(EngineEventKind.PrimaryFailbackRolledBack, _events);
+        else Assert.DoesNotContain(EngineEventKind.PrimaryFailbackRolledBack, _events);
+    }
+
+    [Fact]
+    public async Task 回切取消后等待原接口收尾结束才允许再次检查()
+    {
+        PrepareFailback();
+        using var engine = Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _wifi.ConnectHandler = (ssid, token) =>
+        {
+            if (ssid == "B")
+            {
+                _wifi.CurrentSsid = null;
+                engine.Stop();
+                return Task.FromCanceled<bool>(token);
+            }
+            entered.TrySetResult();
+            return finish.Task.WaitAsync(token);
+        };
+        var check = engine.CheckNowAsync();
+        try
+        {
+            await Task.WhenAny(check, entered.Task).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(entered.Task.IsCompleted);
+            engine.Start();
+            await engine.CheckNowAsync();
+            Assert.True(engine.IsChecking);
+            Assert.False(check.IsCompleted);
+            Assert.Equal(["B", "A"], _wifi.ConnectAttempts);
+        }
+        finally { finish.TrySetResult(true); }
+        await check.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(engine.IsChecking);
+        Assert.Empty(_results);
+    }
+
+    [Theory]
+    [InlineData("接管")]
+    [InlineData("排除")]
+    [InlineData("移除")]
+    public async Task 已经断开后也要尊重操作接管与原网资格撤销(string change)
+    {
+        AppSettings? disk = new AppSettings { Policy = _policy, Profiles = _profiles }.CreateSnapshot();
+        using var engine = Create(() => disk);
+        _wifi.AfterDisconnect = () =>
+        {
+            if (change == "接管") disk = null;
+            if (change == "排除") disk!.ExcludedWifiSsids.Add("A");
+            if (change == "移除") _profiles.Clear();
+        };
+        await engine.CheckNowAsync();
+        Assert.Single(_wifi.DisconnectAttempts);
+        Assert.Empty(_wifi.ConnectAttempts);
+    }
+
     private void AssertNotStarted(MonitoringEngine engine)
     {
         Assert.Empty(_wifi.DisconnectAttempts);

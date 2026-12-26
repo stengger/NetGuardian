@@ -147,7 +147,9 @@ public sealed partial class MonitoringEngine
         }
 
         round.Failback = true;
-        if (round.Origin is not { } origin || origin.Ssid != effectiveSsid || !AllowsAutomaticConnection(effectiveSsid))
+        if (round.Origin is not { } origin || origin.Ssid != effectiveSsid || !AllowsAutomaticConnection(effectiveSsid)
+            || round.Route is not { } originalRoute || !origin.MatchesConnection(originalRoute)
+            || !WifiClient.IsRecoveryProfileName(origin.ProfileName))
         {
             return;
         }
@@ -199,15 +201,29 @@ public sealed partial class MonitoringEngine
         }
 
         var budget = WifiValidationTimeout > TimeSpan.Zero ? WifiValidationTimeout : TimeSpan.FromSeconds(20);
-        var switched = await TryRecoveryStepAsync(round,
-            () => ConnectAndValidateAsync(round, target, budget, cancellationToken, confirmPrimary: Allowed),
-            cancellationToken);
+        var switched = false;
+        var restored = false;
+        try
+        {
+            switched = await TryRecoveryStepAsync(round,
+                () => ConnectAndValidateAsync(round, target, budget, cancellationToken, confirmPrimary: Allowed),
+                cancellationToken);
+        }
+        finally
+        {
+            if (round.Issued)
+            {
+                _lastPrimaryFailbackAttemptAt = _time.GetLocalNow();
+                if (!switched)
+                    restored = await RestoreFailbackOriginAsync(round, originalRoute, origin, target);
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         if (!round.Issued)
         {
             _lastPrimaryFailbackCheckAt = previousCheck;
             return;
         }
-        _lastPrimaryFailbackAttemptAt = _time.GetLocalNow();
 
         if (switched)
         {
@@ -217,25 +233,62 @@ public sealed partial class MonitoringEngine
             return;
         }
 
-        // 回滚也不能夺回已被用户接管的连接。原关联仍在时只复测，不重新发连接命令。
-        var rolledBack = !round.Stopped && await ConfirmRouteAsync(round, cancellationToken)
-            && ActionAllowed(round, cancellationToken, p => p.EnablePrimaryFailback, origin)
-            && await TryRecoveryStepAsync(round,
-                () => ConnectAndValidateAsync(round, origin, budget, cancellationToken,
-                    alreadyRequested: round.Route is { Connected: true } active && active.Ssid == effectiveSsid),
-                cancellationToken);
+        // 收尾只恢复关联。未取消的轮次还需正常复测，门户提交继续按当前策略独立授权。
+        var rolledBack = restored && await TryRecoveryStepAsync(round,
+            () => ConnectAndValidateAsync(round, origin, budget, cancellationToken, alreadyRequested: true),
+            cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         PublishFailbackReport(round, effectiveSsid, rolledBack);
         Raise(rolledBack ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackRollbackFailed,
             target.Ssid, effectiveSsid);
     }
 
+    private async Task<bool> RestoreFailbackOriginAsync(RecoveryRound round, WifiConnectionInfo originalRoute,
+        WifiTarget origin, WifiTarget target)
+    {
+        round.Latest = null;
+        if (round.Stopped && round.Outcome != RecoveryOutcome.Suppressed) return false;
+        using var cleanup = new CancellationTokenSource(WifiRestoreTimeout);
+        var adapter = originalRoute.AdapterName!;
+        var issued = false;
+        try
+        {
+            var current = await ReadConnectionAsync(cleanup.Token, adapter);
+            if (!current.ReadSucceeded || !SameInterface(originalRoute, current)) return false;
+            round.Route = current;
+            if (origin.MatchesConnection(current)) return true;
+            if (current.Connected && !target.MatchesConnection(current)) return false;
+
+            // 原生请求排队或回退到命令行时，还需确认期间没有换网或人工接管。
+            async Task<bool> Confirm(CancellationToken ct) =>
+                SameRoute(current, await ReadConnectionAsync(ct, adapter));
+            bool BeforeWrite()
+            {
+                if (!CanRestore(origin)) return false;
+                cleanup.Token.ThrowIfCancellationRequested();
+                issued = true;
+                return true;
+            }
+            return await _wifi.ConnectForRecoveryAsync(adapter, origin.ProfileName, origin.Ssid,
+                BeforeWrite, Confirm, cleanup.Token);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Observe(IncidentStepKind.Inconclusive, origin.Ssid, $"原无线接口回滚未确认（{ex.GetType().Name}）。");
+            return false;
+        }
+        finally
+        {
+            if (issued) RecordIssued(round, IncidentStepKind.SwitchAttempt, origin.Ssid, "回滚至原无线配置");
+        }
+    }
+
     private void PublishFailbackReport(RecoveryRound round, string ssid, bool healthy)
     {
         // 只发布最后一条可信样本。命令被拒或出口改变时不能沿用回切前的健康状态。
         var report = round.Latest;
-        if (report is null || report.Ok != healthy || round.Stopped)
-            report = new ConnectivityReport { State = NetworkState.Failed, CurrentSsid = ssid,
+        if (report is null || report.Ok != healthy || !healthy && round.Stopped)
+            report = new ConnectivityReport { State = NetworkState.Failed,
                 Summary = "主网回切与备用网回滚均未确认联网" };
         healthy = report.Ok;
         if (healthy) PublishProfileResult(ssid, true);

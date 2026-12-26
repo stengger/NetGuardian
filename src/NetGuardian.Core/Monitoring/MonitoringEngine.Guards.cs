@@ -152,6 +152,16 @@ public sealed partial class MonitoringEngine
         round.Issued = true;
     }
 
+    // 断开或切离之后允许在暂停、停止期间完成补偿，但不能覆盖人工接管或恢复已撤销的原网。
+    private bool CanRestore(WifiTarget origin)
+    {
+        var saved = _recoverySettings?.Invoke();
+        return (_recoverySettings is null || saved is not null
+                && !saved.ExcludedWifiSsids.Contains(origin.Ssid, StringComparer.Ordinal)
+                && origin.Matches(saved.Profiles))
+            && _isExcluded?.Invoke(origin.Ssid) != true && origin.Matches(_profilesProvider());
+    }
+
     private async Task<bool> ReconnectCurrentAsync(RecoveryRound round, HashSet<string> portalAttempted,
         DateTimeOffset roundDeadline, CancellationToken token)
     {
@@ -196,6 +206,12 @@ public sealed partial class MonitoringEngine
             }
             if (!after.Connected)
             {
+                if (!CanRestore(target))
+                {
+                    token.ThrowIfCancellationRequested();
+                    return StopRecovery(round, "原网络资格已变化或已由人工接管，未回连。", RecoveryOutcome.Suppressed);
+                }
+                cleanup.Token.ThrowIfCancellationRequested();
                 round.Route = after;
                 round.Requested = target;
                 accepted = await _wifi.ConnectOnInterfaceAsync(adapter!, target.ProfileName, target.Ssid, cleanup.Token);

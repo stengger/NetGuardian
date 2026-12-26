@@ -1155,7 +1155,7 @@ public sealed partial class MonitoringEngine : IDisposable
                 return StopRecovery(round, "网页登录出口变化，未提交凭据。");
             if (!CanAttemptPortalAuth(profile))
                 return StopRecovery(round, "网页自动认证已暂停。", RecoveryOutcome.Suppressed);
-            return ActionAllowed(round, token, target: identity, validateProfiles: SamePortal);
+            return ActionAllowed(round, token, p => !round.Failback || p.EnablePrimaryFailback, identity, SamePortal);
         }
         if (!await AuthorizeAsync(cancellationToken)) return (false, true);
 
