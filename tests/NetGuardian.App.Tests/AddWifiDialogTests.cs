@@ -46,6 +46,9 @@ public sealed class AddWifiDialogTests
                 Assert.Equal("原样输入值", dialog.Authentication);
                 var ssid = DesktopFixture.Descendants(dialog).OfType<TextBox>().First();
                 ssid.Text = "测试网络";
+                Assert.False(save.IsEnabled);
+                Assert.Equal(localizer.T("WifiAuthRequired"), save.ToolTip);
+                authentication.Text = "Open";
                 Assert.True(save.IsEnabled);
                 Assert.Null(save.ToolTip);
                 ssid.Text = "  ";
@@ -103,7 +106,7 @@ public sealed class AddWifiDialogTests
     }
 
     [Fact]
-    public void 密码显隐不改变返回值且认证候选仅使用已有观测值()
+    public void 密码显隐不改变返回值且认证保留已有观测值并提供常用预设()
     {
         DesktopFixture.Run(owner =>
         {
@@ -138,7 +141,11 @@ public sealed class AddWifiDialogTests
                 password.Password = "";
                 Assert.Null(dialog.Password);
                 var authentication = Assert.Single(DesktopFixture.Descendants(dialog).OfType<ComboBox>());
-                Assert.Equal(new[] { "观测认证", "原有认证" }, authentication.Items.Cast<string>());
+                var choices = authentication.Items.Cast<string>().ToArray();
+                Assert.Single(choices, value => value == "观测认证");
+                Assert.Contains("原有认证", choices);
+                Assert.Contains("WPA2-Personal", choices);
+                Assert.Contains("Open", choices);
                 authentication.SelectedItem = "观测认证";
                 Assert.Equal("观测认证", dialog.Authentication);
             }
@@ -182,6 +189,17 @@ public sealed class AddWifiDialogTests
                     ssid.Text = "测试网络";
                     Assert.Equal(Visibility.Collapsed, error.Visibility);
                     Assert.True(string.IsNullOrEmpty(AutomationProperties.GetHelpText(ssid)));
+                    Assert.False(ok.IsEnabled);
+                    var authentication = Assert.Single(DesktopFixture.Descendants(dialog).OfType<ComboBox>());
+                    authentication.Text = "WPA2";
+                    Assert.False(ok.IsEnabled);
+                    authentication.Text = "WPA2-Personal";
+                    var password = Assert.Single(DesktopFixture.Descendants(dialog).OfType<PasswordBox>());
+                    password.Password = "  ";
+                    Assert.False(ok.IsEnabled);
+                    password.Password = "demo-test-only";
+                    Assert.True(ok.IsEnabled);
+                    Assert.Empty(DesktopFixture.Descendants(dialog).OfType<CheckBox>());
                     if (save) ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     else DesktopFixture.Descendants(dialog).OfType<Button>().Single(button => button.IsCancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
@@ -192,8 +210,49 @@ public sealed class AddWifiDialogTests
             if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Assert.Equal(save, result);
             Assert.Equal("测试网络", dialog.Ssid);
-            Assert.True(dialog.SaveToWindows);
+            Assert.Equal("WPA2-Personal", dialog.Authentication);
         });
+    }
+
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "zh-CN")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "en-US")]
+    public void 设置密码默认锁名且显式改名清空原密码并阻止重复(Wpf.Ui.Appearance.ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            var dialog = new AddWifiDialog(labels, new WifiNetwork("Office", 80, "WPA2-PSK", "AES", true, true),
+                "test-only-secret", editMode: true, profileExists: name => name == "Taken")
+            { Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
+            foreach (var resource in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(resource);
+            SetPreviewAccent(dialog, theme);
+            try
+            {
+                TestDesktopWindow.Show(dialog);
+                UiTransitionWait.Settle(dialog);
+                var ssid = DesktopFixture.Descendants(dialog).OfType<TextBox>().Single(box => box.Name == "SsidInput");
+                var ok = DesktopFixture.Descendants(dialog).OfType<Button>().Single(button => button.IsDefault);
+                Assert.True(ssid.IsReadOnly && ok.IsEnabled);
+                Assert.Equal(labels.T("SetPassword"), dialog.Title);
+                DesktopFixture.Save(dialog, $"wifi-edit-{theme}.png");
+                var rename = DesktopFixture.Descendants(dialog).OfType<Button>().Single(button => button.Name == "RenameWifiButton");
+                rename.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.False(ssid.IsReadOnly);
+                Assert.Null(dialog.Password);
+                ssid.Text = "Taken";
+                Assert.False(ok.IsEnabled);
+                Assert.Contains("Taken", (string)ok.ToolTip);
+                ssid.Text = "Backup";
+                Assert.False(ok.IsEnabled);
+                DesktopFixture.Descendants(dialog).OfType<PasswordBox>().Single().Password = "sample-pass";
+                Assert.True(ok.IsEnabled);
+                UiTransitionWait.Settle(dialog);
+                DesktopFixture.Save(dialog, $"wifi-rename-{theme}.png");
+            }
+            finally { dialog.Close(); }
+        }, theme);
     }
 
     private static AddWifiDialog CreateDialog(Window owner, Localizer localizer)
@@ -268,7 +327,11 @@ public sealed class AddWifiDialogTests
                 }
                 Assert.Equal(network.Ssid, dialog.Ssid);
                 Assert.Equal(network.Authentication, dialog.Authentication);
-                Assert.True(dialog.SaveToWindows);
+                Assert.Empty(DesktopFixture.Descendants(dialog).OfType<CheckBox>());
+                var password = Assert.Single(DesktopFixture.Descendants(dialog).OfType<PasswordBox>());
+                Assert.False(DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.IsDefault).IsEnabled);
+                password.Password = "only-for-preview";
+                dialog.UpdateLayout();
                 var buttons = DesktopFixture.Descendants(dialog).OfType<Button>().Where(button => button.IsDefault || button.IsCancel).ToArray();
                 Assert.Equal(2, buttons.Length);
                 var primary = buttons.Single(button => button.IsDefault);
@@ -293,7 +356,6 @@ public sealed class AddWifiDialogTests
                 SetPreviewAccent(dialog, nextTheme);
                 dialog.UpdateLayout();
                 Assert.Equal(((SolidColorBrush)dialog.FindResource("SurfaceCardBrush")).Color, ((SolidColorBrush)dialog.Background).Color);
-                var password = Assert.Single(DesktopFixture.Descendants(dialog).OfType<PasswordBox>());
                 Assert.Equal(((SolidColorBrush)dialog.FindResource("ControlFillColorDefaultBrush")).Color, ((SolidColorBrush)password.Background).Color);
             }
             finally { dialog.Close(); }

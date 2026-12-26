@@ -1006,6 +1006,81 @@ public sealed class WifiDirectConnectTests
     }
 
     [Fact]
+    public async Task 进度展示异常不应中断清理和回切()
+    {
+        var wifi = new FakeDirectWifiClient { CurrentSsid = "Office", RejectTempConnect = true };
+        wifi.OnConnectProfile = (name, _) =>
+        {
+            if (name.StartsWith("NetGuardian-Verify-", StringComparison.Ordinal)) wifi.CurrentSsid = null;
+        };
+        var result = await CreateTransaction(wifi).ExecuteAsync(
+            WifiDirectConnectRequest.ForValidation("Backup", "WPA2-PSK", true, "backup-pass", null),
+            new(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(true),
+            CancellationToken.None, onStage: stage =>
+            {
+                if (stage == WifiTransactionStage.Cleaning) throw new InvalidOperationException("模拟进度控件不可用");
+            });
+        Assert.Equal(WifiDirectConnectFailureKind.ConnectionFailed, result.FailureKind);
+        Assert.Single(wifi.ExactDeletedHandles);
+        Assert.Equal("Office", wifi.CurrentSsid);
+        Assert.True(result.RestoredPreviousNetwork);
+        Assert.Contains(result.CleanupWarnings!, w => w.Contains("进度"));
+    }
+
+    [Fact]
+    public async Task 主动取消验证仍清理临时配置回切复测且不提交()
+    {
+        using var cancel = new CancellationTokenSource();
+        var wifi = new FakeDirectWifiClient { CurrentSsid = "Office" };
+        var stages = new List<WifiTransactionStage>();
+        var tester = new FakeDirectConnectivityTester
+        {
+            OnCheck = ssid =>
+            {
+                if (ssid == "Backup") cancel.Cancel();
+                return new ConnectivityReport { CurrentSsid = ssid, State = NetworkState.Healthy };
+            }
+        };
+        var result = await new WifiDirectConnectTransaction(wifi, tester).ExecuteAsync(
+            WifiDirectConnectRequest.ForValidation("Backup", "WPA2-PSK", true, "backup-pass", null),
+            new(), [], _ => throw new InvalidOperationException(), (_, _) => Task.FromResult(true),
+            CancellationToken.None, onStage: stages.Add, cancelVerification: cancel.Token);
+        Assert.Equal(WifiDirectConnectFailureKind.CancelledByUser, result.FailureKind);
+        Assert.True(result.TouchedWindowsProfile);
+        Assert.True(result.RestoredPreviousNetwork);
+        Assert.Equal("Office", result.Report!.CurrentSsid);
+        Assert.Null(result.SavedSettingsSnapshot);
+        Assert.Single(wifi.ExactDeletedHandles);
+        Assert.Empty(wifi.SavedFinalCalls);
+        Assert.Equal([WifiTransactionStage.Verifying, WifiTransactionStage.Cleaning,
+            WifiTransactionStage.Restoring, WifiTransactionStage.Rechecking], stages);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 目标与原网的公网检查独立保存且开始提交后不再接受用户取消(bool targetOk)
+    {
+        var wifi = new FakeDirectWifiClient { CurrentSsid = "Office" };
+        using var cancel = new CancellationTokenSource();
+        var tester = new FakeDirectConnectivityTester
+        {
+            OnCheck = ssid => new ConnectivityReport { CurrentSsid = ssid,
+                State = (ssid == "Backup") == targetOk ? NetworkState.Healthy : NetworkState.InternetIssue }
+        };
+        var result = await new WifiDirectConnectTransaction(wifi, tester).ExecuteAsync(
+            WifiDirectConnectRequest.ForValidation("Backup", "WPA2-PSK", true, "backup-pass", null),
+            new(), [], _ => { }, (_, _) => Task.FromResult(true), CancellationToken.None,
+            onStage: stage => { if (stage == WifiTransactionStage.Saving) cancel.Cancel(); },
+            cancelVerification: cancel.Token);
+        Assert.Equal("Office", result.PreviousSsid);
+        Assert.Equal("Backup", result.TargetReport!.CurrentSsid);
+        Assert.Equal(targetOk, result.TargetReport.Ok);
+        Assert.Equal(!targetOk, result.Report!.Ok);
+        Assert.True(Assert.Single(result.SavedSettingsSnapshot!.Profiles).ParticipatesInRecovery);
+    }
+
+    [Fact]
     public async Task 回切后只返回重新检测的原网络报告且复测期间换网不误报()
     {
         foreach (var switched in new[] { false, true })

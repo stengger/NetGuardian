@@ -86,6 +86,12 @@ public sealed class ReplayReleaseNotesTests
     public void 守护任务安全加固与全项目精简版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
         => Preview(theme, new(1, 12, 5), new(1, 12, 6), ["后台计划任务归属校验更严格", "开机守护状态显示更准确", "日志读取与超长记录容错增强", "界面与底层代码精简"], "2026-12-26-release-1.12.6.md");
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light)]
+    [InlineData(ApplicationTheme.Dark)]
+    public void 备用网络验证版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme)
+        => Preview(theme, new(1, 12, 6), new(1, 12, 7), ["连接与添加备用网络", "设置密码与改名", "取消与恢复", "联网与保存结果"], "2026-12-26-release-1.12.7.md");
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null)
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));

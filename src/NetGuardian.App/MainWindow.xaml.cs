@@ -468,10 +468,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         string? completedMessage = null;
+        WifiTransactionFeedback? feedback = null;
         await RunUiActionAsync(async () =>
         {
             await RunExclusiveNetworkActionAsync(async token =>
             {
+                WifiOperationPanel.Visibility = Visibility.Collapsed;
                 using var activity = new ButtonActivityPresentation(ConnectButton, _localizer.T("WifiConnecting"));
                 var connecting = string.Format(_localizer.T("ConnectingTo"), targetSsid);
                 SetWifiSelectionMessage(connecting);
@@ -517,11 +519,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     ExistingParticipatesInRecovery: liveExisting?.ParticipatesInRecovery ?? false);
 
                 var outcome = await ExecuteWifiTransactionAsync(txRequest, token);
-                completedMessage = outcome.Message;
+                feedback = outcome.Feedback;
                 return outcome.Success;
             });
         });
         if (!_resourcesCleaned && completedMessage is not null) SetWifiSelectionMessage(completedMessage);
+        if (feedback is not null) ShowWifiFeedback(feedback, "Connect");
     }
 
     private void ApplySavedWifiSettingsSnapshot(AppSettings snapshot, string targetSsid, string? replacedSsid = null)
@@ -1409,16 +1412,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         var dialog = new AddWifiDialog(_localizer, network is null ? null : ToWifiNetwork(network), initialPassword,
-            _nearbyNetworks.Select(row => row.Authentication)) { Owner = this };
+            _nearbyNetworks.Select(row => row.Authentication),
+            profileExists: name => _profiles.Any(p => SsidEquals(name, p.Ssid))) { Owner = this };
         if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.Ssid))
         {
-            return;
-        }
-
-        if (!dialog.SaveToWindows)
-        {
-            SetWifiSelectionMessage(_localizer.T("WifiCredentialMustSave"));
-            Log(_localizer.T("WifiCredentialMustSave"));
             return;
         }
 
@@ -1426,7 +1423,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         await ExecuteCredentialValidationTransactionAsync(
             targetSsid: dialog.Ssid,
             authentication: auth,
-            isSecure: ResolveDialogIsSecure(network, auth),
+            isSecure: network?.IsSecure ?? WifiAuthenticationPolicy.Classify(auth) != WifiAuthKind.Open,
             password: dialog.Password,
             editingProfile: null,
             originalProfileSsid: null);
@@ -1444,29 +1441,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             WifiAuthenticationPolicy.Classify(profile.Security) != WifiAuthKind.Open,
             true);
         var dialog = new AddWifiDialog(_localizer, network, initialPassword,
-            _nearbyNetworks.Select(row => row.Authentication)) { Owner = this };
+            _nearbyNetworks.Select(row => row.Authentication), editMode: true,
+            profileExists: name => _profiles.Any(p => SsidEquals(name, p.Ssid))) { Owner = this };
         if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.Ssid))
         {
             return;
         }
 
         var ssid = dialog.Ssid;
-        if (!SsidEquals(ssid, originalSsid)
-            && _profiles.Any(item => SsidEquals(item.Ssid, ssid)))
-        {
-            var existsMsg = string.Format(_localizer.T("WifiProfileExists"), ssid);
-            SetWifiSelectionMessage(existsMsg);
-            Log(existsMsg);
-            return;
-        }
-
-        if (!dialog.SaveToWindows)
-        {
-            SetWifiSelectionMessage(_localizer.T("WifiCredentialMustSave"));
-            Log(_localizer.T("WifiCredentialMustSave"));
-            return;
-        }
-
         var auth = dialog.Authentication;
         await ExecuteCredentialValidationTransactionAsync(
             targetSsid: ssid,
@@ -1475,15 +1457,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             password: dialog.Password,
             editingProfile: profile,
             originalProfileSsid: originalSsid);
-    }
-
-    private static bool ResolveDialogIsSecure(NearbyWifiRow? network, string authentication)
-    {
-        if (network is not null && string.Equals(authentication.Trim(), network.Authentication.Trim(), StringComparison.OrdinalIgnoreCase))
-        {
-            return network.IsSecure;
-        }
-        return WifiAuthenticationPolicy.Classify(authentication) != WifiAuthKind.Open;
     }
 
     private async Task ExecuteCredentialValidationTransactionAsync(
@@ -1495,8 +1468,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         string? originalProfileSsid)
     {
         string? completedMessage = null;
+        WifiTransactionFeedback? feedback = null;
         await RunExclusiveNetworkActionAsync(async token =>
         {
+            WifiOperationPanel.Visibility = Visibility.Collapsed;
             WifiProfile? liveExisting;
             string? replaceProfileSsid = null;
             if (editingProfile is not null)
@@ -1522,6 +1497,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             else
             {
                 liveExisting = _profiles.FirstOrDefault(p => SsidEquals(p.Ssid, targetSsid));
+                if (liveExisting is not null)
+                {
+                    completedMessage = string.Format(_localizer.T("WifiProfileExists"), targetSsid);
+                    ShowFeedback(_localizer.T("AddWifi"), completedMessage, FeedbackSeverity.Warning);
+                    return false;
+                }
             }
 
             var validating = string.Format(_localizer.T("WifiCredentialValidating"), targetSsid);
@@ -1532,21 +1513,34 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 targetSsid, authentication, isSecure, password, liveExisting, replaceProfileSsid);
 
             var outcome = await ExecuteWifiTransactionAsync(txRequest, token);
-            completedMessage = outcome.Message;
+            feedback = outcome.Feedback;
             return outcome.Success;
         });
 
         if (!_resourcesCleaned && completedMessage is not null) SetWifiSelectionMessage(completedMessage);
+        if (feedback is not null) ShowWifiFeedback(feedback, "Wifi");
     }
 
-    private async Task<(bool Success, string? Message)> ExecuteWifiTransactionAsync(
+    private async Task<(bool Success, WifiTransactionFeedback? Feedback)> ExecuteWifiTransactionAsync(
         WifiDirectConnectRequest request, CancellationToken token)
     {
         var validate = request.ReturnToPreviousNetwork;
         var tx = new WifiDirectConnectTransaction(_wifi, _connectivityTester,
             connectionTimeout: validate ? WifiValidationTimeout : null, restoreTimeout: WifiRestoreTimeout);
-        var result = await tx.ExecuteAsync(request, _settings, _profiles, snapshot => _store.Save(snapshot),
-            ConfirmWifiValidationAsync, token, onWarning: warning => NetworkLog(warning, UiLogLevel.Warning));
+        using var cancel = new CancellationTokenSource();
+        WifiDirectConnectResult result;
+        try
+        {
+            result = await tx.ExecuteAsync(request, _settings, _profiles, snapshot => _store.Save(snapshot),
+                (current, target) => ConfirmWifiValidationAsync(current, target, request.ReplaceProfileSsid),
+                token, onWarning: warning => NetworkLog(warning, UiLogLevel.Warning),
+                onStage: stage => ShowWifiStage(stage, request.Ssid, cancel), cancelVerification: cancel.Token);
+        }
+        finally
+        {
+            _wifiVerification = null;
+            if (!_resourcesCleaned) WifiOperationPanel.Visibility = Visibility.Collapsed;
+        }
         if (result.TouchedWindowsProfile) _wifiEditVersion++;
         if (_resourcesCleaned) return (result.Connected, null);
 
@@ -1561,57 +1555,20 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         // 事务只返回实际停留网络的报告，回切后使用复测结果。
         if (result.Report is { } report) ApplyReport(report, ConnectivityReportOrigin.Manual);
 
-        var failure = result.FailureKind;
-        if (failure == WifiDirectConnectFailureKind.CancelledByUser)
-        {
-            var cancelled = _localizer.T("ActionCancelled");
-            SetWifiSelectionMessage(cancelled);
-            NetworkLog(cancelled);
-            return (false, cancelled);
-        }
-
-        string message;
-        if (failure == WifiDirectConnectFailureKind.LocalSettingsSaveFailed)
-        {
-            var key = validate ? "WifiCredentialLocalSaveFailed" : "WifiConnectLocalSaveFailed";
-            message = string.Format(_localizer.T(key), ssid, result.Error ?? "");
-        }
-        else if (failure == WifiDirectConnectFailureKind.ConnectionFailed)
-        {
-            var key = validate ? "WifiCredentialValidationFailed"
-                : string.IsNullOrWhiteSpace(result.Error) ? "ManualWifiFailed" : "ManualWifiRejected";
-            message = string.Format(_localizer.T(key), ssid);
-            if (!string.IsNullOrWhiteSpace(result.Error)) message += " " + result.Error;
-        }
-        else if (failure != WifiDirectConnectFailureKind.None)
-        {
-            message = !string.IsNullOrWhiteSpace(result.Error) ? result.Error
-                : string.Format(_localizer.T(validate ? "WifiCredentialSaveFailed" : "WifiConnectSaveFailed"), ssid);
-        }
-        else
-        {
-            var key = validate
-                ? result.RestoredPreviousNetwork == false ? "WifiCredentialValidatedRestoreFailed" : "WifiCredentialValidated"
-                : result.Report?.Ok == true ? "ManualWifiConnected" : "ManualWifiNoInternet";
-            message = string.Format(_localizer.T(key), ssid);
-        }
-
-        if (failure != WifiDirectConnectFailureKind.None && result.RestoredPreviousNetwork == false)
-            message += " " + _localizer.T("WifiRestorePreviousCheckHint");
-        var success = result.Connected && failure == WifiDirectConnectFailureKind.None;
-        var warning = !success || result.RestoredPreviousNetwork == false || (!validate && result.Report?.Ok != true);
-        SetWifiSelectionMessage(message);
-        NetworkLog(message, warning ? UiLogLevel.Warning : UiLogLevel.Information);
-        ShowFeedback(_localizer.T(validate ? "Wifi" : "Connect"), message,
-            warning ? FeedbackSeverity.Warning : FeedbackSeverity.Success);
-        return (validate ? success : result.Connected, message);
+        var feedback = WifiTransactionFeedback.Create(request, result, _localizer);
+        return (result.Connected && (!validate || result.SavedSettingsSnapshot is not null), feedback);
     }
 
-    private async Task<bool> ConfirmWifiValidationAsync(string? currentSsid, string targetSsid)
+    private Task<bool> ConfirmWifiValidationAsync(string? currentSsid, string targetSsid, string? replacing)
     {
-        var current = string.IsNullOrWhiteSpace(currentSsid) ? "-" : currentSsid;
-        var message = string.Format(_localizer.T("WifiCredentialRemoteConfirmMessage"), targetSsid, current);
-        return await ConfirmActionAsync(_localizer.T("WifiCredentialRemoteConfirmTitle"), message);
+        var key = string.IsNullOrWhiteSpace(currentSsid) ? "WifiNoPreviousConfirm"
+            : SsidEquals(currentSsid, targetSsid) ? "WifiReconnectConfirm" : "WifiCredentialRemoteConfirmMessage";
+        var message = string.Format(_localizer.T(key), targetSsid, currentSsid);
+        if (replacing is not null)
+            message = string.Format(_localizer.T("WifiRenameConfirm"), replacing, targetSsid) + "\n\n" + message;
+        var choice = DialogPresentation.Show(this, _localizer.T("WifiCredentialRemoteConfirmTitle"), message,
+            DialogPresentation.YesButtonText, _localizer.T("Cancel"), defaultCancel: true);
+        return Task.FromResult(choice == Wpf.Ui.Controls.MessageBoxResult.Primary);
     }
 
     private async Task CleanupTemporaryWifiProfilesAsync()
@@ -1630,35 +1587,30 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async Task ImportSelectedWifiPasswordAsync()
     {
-        if (ProfileGrid.SelectedItem is WifiProfile profile)
+        var profile = ProfileGrid.SelectedItem as WifiProfile;
+        var network = NearbyGrid.SelectedItem as NearbyWifiRow;
+        var ssid = profile?.Ssid ?? network?.Ssid;
+        if (ssid is null)
         {
-            var password = await _wifi.GetSavedPasswordAsync(profile.Ssid);
-            if (string.IsNullOrWhiteSpace(password))
-            {
-                Log(string.Format(_localizer.T("WifiPasswordImportFailed"), profile.Ssid));
-                return;
-            }
-
-            Log(string.Format(_localizer.T("WifiPasswordImported"), profile.Ssid));
-            await ConfigureProfileCredentialAsync(profile, password);
+            SetWifiSelectionMessage(_localizer.T("SelectWifiForPasswordImport"));
             return;
         }
 
-        if (NearbyGrid.SelectedItem is NearbyWifiRow network)
+        var password = await _wifi.GetSavedPasswordAsync(ssid);
+        if (_resourcesCleaned || _isNetworkActionRunning || !WifiPanel.IsVisible
+            || !ReferenceEquals(profile, ProfileGrid.SelectedItem) || !ReferenceEquals(network, NearbyGrid.SelectedItem)) return;
+        if (string.IsNullOrWhiteSpace(password))
         {
-            var password = await _wifi.GetSavedPasswordAsync(network.Ssid);
-            if (string.IsNullOrWhiteSpace(password))
-            {
-                Log(string.Format(_localizer.T("WifiPasswordImportFailed"), network.Ssid));
-                return;
-            }
-
-            Log(string.Format(_localizer.T("WifiPasswordImported"), network.Ssid));
-            await AddWifiProfileAsync(network, password);
+            var message = string.Format(_localizer.T("WifiPasswordImportFailed"), ssid);
+            SetWifiSelectionMessage(message);
+            Log(message, UiLogLevel.Warning);
+            ShowFeedback(_localizer.T("ImportPassword"), message, FeedbackSeverity.Warning);
             return;
         }
 
-        Log(_localizer.T("SelectWifiForPasswordImport"));
+        Log(string.Format(_localizer.T("WifiPasswordImported"), ssid));
+        if (profile is not null) await ConfigureProfileCredentialAsync(profile, password);
+        else await AddWifiProfileAsync(network, password);
     }
 
     private void MoveSelectedProfile(int direction)
@@ -1841,7 +1793,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         var actions = WifiActionAvailability.Create(
             _profiles, profile, nearby?.Ssid, _isNetworkActionRunning, nearby?.IsSecure, nearby?.Authentication);
-        AddSelectedMenuItem.IsEnabled = actions.CanAdd;
+        AddSelectedMenuItem.IsEnabled = WifiBackupButton.IsEnabled = actions.CanAdd;
         SetPasswordMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
         ImportPasswordMenuItem.IsEnabled = actions.CanEdit;
         ConfigurePortalAuthMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
@@ -1869,6 +1821,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         MoveUpButton.IsEnabled = !_isNetworkActionRunning && profileIndex > 0;
         MoveDownButton.IsEnabled = !_isNetworkActionRunning && profileIndex >= 0 && profileIndex < ProfileGrid.Items.Count - 1;
         WifiWorkspacePresentation.ApplyDisabledReasons(this, _localizer, _isNetworkActionRunning, profileIndex, nearby?.Ssid);
+        WifiBackupButton.ToolTip = AddSelectedMenuItem.ToolTip;
         RefreshWifiWorkspaceSummary();
     }
 

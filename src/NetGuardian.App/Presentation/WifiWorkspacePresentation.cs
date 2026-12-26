@@ -7,6 +7,19 @@ namespace NetGuardian.App.Presentation;
 // 复用原有按钮的可用性，只切换外观，不决定扫描或连接动作。
 internal static class WifiWorkspacePresentation
 {
+    internal static void ShowOperation(FrameworkElement root, string message, string? action, string brush)
+    {
+        var panel = (DockPanel)root.FindName("WifiOperationPanel");
+        var text = (TextBlock)root.FindName("WifiOperationText");
+        var button = (Button)root.FindName("WifiOperationButton");
+        text.Text = message;
+        ((ScrollViewer)root.FindName("WifiOperationScroll")).ScrollToTop();
+        text.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        button.Content = action;
+        button.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
+        panel.Visibility = Visibility.Visible;
+    }
+
     public static void ApplyActions(FrameworkElement root, bool isNetworkActionRunning)
     {
         var connect = (Button)root.FindName("ConnectButton");

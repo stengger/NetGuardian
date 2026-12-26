@@ -1,16 +1,67 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
+using NetGuardian.Core.Runtime;
+using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.App;
 
 public partial class MainWindow
 {
     private DateTimeOffset? _lastSuccessfulWifiScan;
+    private CancellationTokenSource? _wifiVerification;
+
+    private void ShowWifiStage(WifiTransactionStage stage, string ssid, CancellationTokenSource cancel)
+    {
+        if (_resourcesCleaned || _isExiting) return;
+        _wifiVerification = stage == WifiTransactionStage.Verifying ? cancel : null;
+        var key = stage switch
+        {
+            WifiTransactionStage.Verifying => "WifiCredentialValidating",
+            WifiTransactionStage.Saving => "WifiSaving",
+            WifiTransactionStage.Cleaning => "WifiCleaning",
+            WifiTransactionStage.Restoring => "WifiRestoring",
+            WifiTransactionStage.Rechecking => "WifiRechecking",
+            _ => throw new ArgumentOutOfRangeException(nameof(stage))
+        };
+        WifiWorkspacePresentation.ShowOperation(this, string.Format(_localizer.T(key), ssid),
+            _wifiVerification is null ? null : _localizer.T("WifiCancelVerify"), "StatusInfoBrush");
+    }
+
+    private void WifiOperation_Click(object sender, RoutedEventArgs e)
+    {
+        if (_wifiVerification is { } cancel)
+        {
+            _wifiVerification = null;
+            WifiWorkspacePresentation.ShowOperation(this, _localizer.T("WifiCancelling"), null, "StatusInfoBrush");
+            cancel.Cancel();
+        }
+        else WifiOperationPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowWifiFeedback(WifiTransactionFeedback feedback, string titleKey)
+    {
+        if (_resourcesCleaned || _isExiting) return;
+        // 独占操作会临时暂停监控。仅在释放操作权、恢复监控后给出启动建议。
+        if (feedback.Participates)
+        {
+            var monitor = MonitorStatusPresentation.Create(_engine.IsMonitoring, _engine.IsChecking,
+                GuardianStatusStore.Read(GuardianPaths.MachineDirectory), DateTimeOffset.UtcNow, _localizer);
+            feedback = feedback.WithGuidance(_engine.IsMonitoring || monitor.HasBackground, _settings.Policy.EnableAutoSwitch, _localizer);
+        }
+        SetWifiSelectionMessage(feedback.Message);
+        NetworkLog(feedback.Message, feedback.Warning ? UiLogLevel.Warning : UiLogLevel.Information);
+        WifiWorkspacePresentation.ShowOperation(this, feedback.Message, _localizer.T("Close"),
+            feedback.Warning ? "StatusWarningBrush" : feedback.Cancelled ? "StatusInfoBrush" : "StatusHealthyBrush");
+        if (!WifiPanel.IsVisible)
+            ShowFeedback(_localizer.T(titleKey), feedback.Message,
+                feedback.Warning ? FeedbackSeverity.Warning : feedback.Cancelled ? FeedbackSeverity.Info : FeedbackSeverity.Success);
+    }
 
     private void WifiMenu_Click(object sender, RoutedEventArgs e)
     {
@@ -19,6 +70,12 @@ public partial class MainWindow
             menu.PlacementTarget = button;
             menu.IsOpen = true;
         }
+    }
+
+    private void WifiScope_Click(object sender, RoutedEventArgs e)
+    {
+        ShowAllWifiProfilesMenuItem.IsChecked = !_nearbySavedWifi.ShowsAll;
+        ShowAllWifiProfiles_Click(sender, e);
     }
 
     private void ShowAllWifiProfiles_Click(object sender, RoutedEventArgs e)
@@ -79,6 +136,7 @@ public partial class MainWindow
         WifiRecoverySummaryText.ToolTip = _localizer.T("WifiRecoverySummaryHint");
         PriorityListTitle.Text = _localizer.T(_nearbySavedWifi.ShowsAll ? "AllPriorityList" : "NearbyPriorityList");
         ShowAllWifiProfilesMenuItem.Header = _localizer.T("ShowAllWifiProfiles");
+        WifiScopeButton.Content = _localizer.T(_nearbySavedWifi.ShowsAll ? "WifiViewNearby" : "WifiViewAll");
         AutoScanWifiMenuItem.Header = _localizer.T("AutoScanWifiOnOpen");
         AutoScanWifiMenuItem.IsChecked = _settings.AutoScanWifiOnOpen;
         ProfileEmptyText.Text = _localizer.T(_nearbySavedWifi.ShowsAll ? "NoConfiguredWifiRows" : "NoPriorityWifiRows");

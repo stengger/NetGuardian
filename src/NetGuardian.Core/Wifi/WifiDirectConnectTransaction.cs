@@ -47,6 +47,8 @@ public enum WifiDirectConnectFailureKind
     LocalSettingsSaveFailed
 }
 
+public enum WifiTransactionStage { Verifying, Saving, Cleaning, Restoring, Rechecking }
+
 public sealed record WifiDirectConnectResult(
     bool Connected,
     WifiDirectConnectFailureKind FailureKind = WifiDirectConnectFailureKind.None,
@@ -57,7 +59,9 @@ public sealed record WifiDirectConnectResult(
     AppSettings? SavedSettingsSnapshot = null,
     IReadOnlyList<string>? CleanupWarnings = null,
     bool TouchedWindowsProfile = false,
-    bool? RestoredPreviousNetwork = null);
+    bool? RestoredPreviousNetwork = null,
+    ConnectivityReport? TargetReport = null,
+    string? PreviousSsid = null);
 
 /// <summary>
 /// 事务化 Wi-Fi 直连与凭据验证服务：
@@ -89,13 +93,27 @@ public sealed class WifiDirectConnectTransaction(
         Action<AppSettings> saveSettings,
         Func<string?, string, Task<bool>> confirmSameSsidReconnectAsync,
         CancellationToken cancellationToken,
-        Action<string>? onWarning = null)
+        Action<string>? onWarning = null,
+        Action<WifiTransactionStage>? onStage = null,
+        CancellationToken cancelVerification = default)
     {
         var cleanupWarnings = new List<string>();
         void RecordWarning(string warning)
         {
             cleanupWarnings.Add(warning);
-            onWarning?.Invoke(warning);
+            try { onWarning?.Invoke(warning); }
+            catch (Exception ex) { cleanupWarnings.Add($"无法展示操作警告（{ex.GetType().Name}）。"); }
+        }
+
+        // 窗口退出或进度控件不可用时，仍须完成临时配置清理、回滚与回切。
+        void ReportStage(WifiTransactionStage stage)
+        {
+            try { onStage?.Invoke(stage); }
+            catch (Exception ex)
+            {
+                onStage = null;
+                RecordWarning($"无法更新 Wi-Fi 操作进度（{ex.GetType().Name}）。");
+            }
         }
 
         var targetSsid = request.Ssid;
@@ -201,14 +219,33 @@ public sealed class WifiDirectConnectTransaction(
             && !string.IsNullOrWhiteSpace(previousSsid);
         bool? restored = null;
         WifiDirectConnectResult result;
+        // 用户只能取消临时验证。正式写入、补偿及回切仍服从程序退出令牌和原有超时。
+        using var verification = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cancelVerification);
+        var verificationToken = verification.Token;
+        var saving = false;
+        void BeginSave()
+        {
+            verificationToken.ThrowIfCancellationRequested();
+            saving = true;
+            ReportStage(WifiTransactionStage.Saving);
+        }
+
         try
         {
+            ReportStage(WifiTransactionStage.Verifying);
+            verificationToken.ThrowIfCancellationRequested();
             result = reuseOpen
                 ? await ReuseOpenAsync(existingWinBySsid!)
                 : await VerifyAndSaveAsync();
+            if (!saving) verificationToken.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (!saving && cancelVerification.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            result = new(false, WifiDirectConnectFailureKind.CancelledByUser, TouchedWindowsProfile: touchedWindows);
         }
         finally
         {
+            ReportStage(WifiTransactionStage.Cleaning);
             if (tempHandle is not null)
             {
                 await DeleteHandleBestEffortAsync(tempHandle, RecordWarning, TimeSpan.FromSeconds(5));
@@ -227,14 +264,18 @@ public sealed class WifiDirectConnectTransaction(
             if (touchedConnection && (!committedFinal || shouldReturnToOtherPrevious)
                 && !string.IsNullOrWhiteSpace(previousSsid))
             {
+                ReportStage(WifiTransactionStage.Restoring);
                 restored = await RestorePreviousNetworkAsync(previousSsid, previousProfileName, RecordWarning, cancellationToken);
             }
         }
 
         // 回切只证明已重新关联。复测出口，期间若又发生切换，不发布任何过期报告。
-        var report = result.Connected && restored is null ? result.Report : null;
+        var targetReport = result.Report is { } target && RecoveryPlanner.SsidEquals(target.CurrentSsid, targetSsid)
+            ? target : null;
+        var report = result.Connected && restored is null ? targetReport : null;
         if (restored == true && !cancellationToken.IsCancellationRequested)
         {
+            ReportStage(WifiTransactionStage.Rechecking);
             using var check = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             check.CancelAfter(_restoreTimeout);
             try
@@ -253,7 +294,11 @@ public sealed class WifiDirectConnectTransaction(
             catch (OperationCanceledException) { RecordWarning("已重新关联原 Wi-Fi，联网复测超时或已取消。"); }
             catch (Exception ex) { RecordWarning($"已重新关联原 Wi-Fi，联网复测失败：{ex.Message}"); }
         }
-        return result with { RestoredPreviousNetwork = restored, Report = report };
+        return result with
+        {
+            PreviousSsid = previousSsid, RestoredPreviousNetwork = restored, Report = report,
+            TargetReport = targetReport, CleanupWarnings = cleanupWarnings
+        };
 
         async Task<WifiDirectConnectResult> ReuseOpenAsync(SavedWifiProfile existing)
         {
@@ -261,10 +306,11 @@ public sealed class WifiDirectConnectTransaction(
             var connection = await _connector.ConnectAsync(new WifiProfile
             {
                 Ssid = targetSsid, WindowsProfileName = existing.ProfileName, Security = "Open", CredentialSaved = true
-            }, policySnapshot, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+            }, policySnapshot, verificationToken);
+            verificationToken.ThrowIfCancellationRequested();
             if (!connection.Connected)
                 return new(false, WifiDirectConnectFailureKind.ConnectionFailed, Error: connection.Error, CleanupWarnings: cleanupWarnings);
+            BeginSave();
 
             var mode = existing.AutoConnect;
             if ((request.AddToRecoveryList || request.ExistingInRecoveryList) && mode != finalAutomatic)
@@ -293,8 +339,8 @@ public sealed class WifiDirectConnectTransaction(
         {
             tempHandle = await wifi.SaveTemporaryProfileAsync(
                 tempProfileName, targetSsid, request.Password, request.Authentication,
-                existingWinBySsid?.InterfaceGuid, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+                existingWinBySsid?.InterfaceGuid, verificationToken);
+            verificationToken.ThrowIfCancellationRequested();
             if (tempHandle is null)
             {
                 return new(false, WifiDirectConnectFailureKind.SaveProfileFailed,
@@ -305,8 +351,8 @@ public sealed class WifiDirectConnectTransaction(
             if (sameSsid)
             {
                 touchedConnection = true;
-                var disconnectRequested = await wifi.DisconnectAsync(cancellationToken);
-                var confirmedDisconnected = disconnectRequested && await WaitUntilDisconnectedAsync(targetSsid, cancellationToken);
+                var disconnectRequested = await wifi.DisconnectAsync(verificationToken);
+                var confirmedDisconnected = disconnectRequested && await WaitUntilDisconnectedAsync(targetSsid, verificationToken);
                 if (!confirmedDisconnected)
                 {
                     return new(false, WifiDirectConnectFailureKind.ConnectionFailed,
@@ -324,13 +370,14 @@ public sealed class WifiDirectConnectTransaction(
             };
             touchedConnection = true;
             var verifyResult = await _connector.ConnectAsync(
-                tempConnectProfile, policySnapshot, cancellationToken, forceReconnect: true);
-            cancellationToken.ThrowIfCancellationRequested();
+                tempConnectProfile, policySnapshot, verificationToken, forceReconnect: true);
+            verificationToken.ThrowIfCancellationRequested();
             if (!verifyResult.Connected)
             {
                 return new(false, WifiDirectConnectFailureKind.ConnectionFailed,
                     verifyResult.Report, verifyResult.Error, CleanupWarnings: cleanupWarnings, TouchedWindowsProfile: touchedWindows);
             }
+            BeginSave();
 
             // 临时配置实测连接成功后，再在原接口提交正式配置（覆盖时自动捕获原配置备份）。
             finalHandle = await wifi.SaveFinalProfileAsync(

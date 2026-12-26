@@ -653,26 +653,42 @@
                 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="WifiPanel" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="0">
                     <ScrollViewer x:Name="WifiContentScrollViewer" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="{DynamicResource SpacingScrollViewport}">
                     <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                        <Border x:Name="CurrentWifiCard" Grid.Row="0" Style="{StaticResource WifiSummaryCardStyle}">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <Expander x:Name="CurrentWifiDetailsExpander" IsExpanded="True" Style="{StaticResource WifiSummaryExpanderStyle}">
-                                    <Expander.Header><DockPanel>
-                                        <TextBlock x:Name="CurrentWifiTitle" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="{DynamicResource SpacingMetricGap}" />
-                                        <TextBlock x:Name="CurrentWifiNameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
-                                    </DockPanel></Expander.Header>
-                                    <TextBlock x:Name="CurrentWifiDetailsText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                                </Expander>
-                                <Border x:Name="CurrentWifiConnectedBadge" Grid.Column="1" Style="{StaticResource WifiConnectedBadgeStyle}" Margin="{DynamicResource SpacingLeadingGap}" Visibility="Collapsed"><TextBlock x:Name="CurrentWifiConnectedText" Text="已连接" VerticalAlignment="Center" /></Border>
-                                <TextBlock x:Name="WifiRecoverySummaryText" Grid.Column="2" Text="全部配置已启用 0/0 · 附近可用 —" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingLeadingGap}" />
-                                <ProgressBar x:Name="CurrentWifiSignalBar" Visibility="Collapsed" />
-                                <TextBlock x:Name="DragHintText" Visibility="Collapsed" />
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Border x:Name="CurrentWifiCard" Grid.ColumnSpan="2" Style="{StaticResource WifiSummaryCardStyle}" Margin="{DynamicResource SpacingNone}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Expander x:Name="CurrentWifiDetailsExpander" IsExpanded="True" Style="{StaticResource WifiSummaryExpanderStyle}">
+                                        <Expander.Header><DockPanel>
+                                            <TextBlock x:Name="CurrentWifiTitle" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="{DynamicResource SpacingMetricGap}" />
+                                            <TextBlock x:Name="CurrentWifiNameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                        </DockPanel></Expander.Header>
+                                        <TextBlock x:Name="CurrentWifiDetailsText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                    </Expander>
+                                    <Border x:Name="CurrentWifiConnectedBadge" Grid.Column="1" Style="{StaticResource WifiConnectedBadgeStyle}" Margin="{DynamicResource SpacingLeadingGap}" Visibility="Collapsed"><TextBlock x:Name="CurrentWifiConnectedText" Text="已连接" VerticalAlignment="Center" /></Border>
+                                    <TextBlock x:Name="WifiRecoverySummaryText" Grid.Column="2" Text="全部配置已启用 0/0 · 附近可用 —" FontSize="{DynamicResource FontCaption}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingLeadingGap}" />
+                                    <ProgressBar x:Name="CurrentWifiSignalBar" Visibility="Collapsed" />
+                                    <TextBlock x:Name="DragHintText" Visibility="Collapsed" />
 
-                                <StackPanel x:Name="WifiScanStatusPanel" Visibility="Collapsed"><TextBlock x:Name="WifiScanStatusText" /></StackPanel>
+                                    <StackPanel x:Name="WifiScanStatusPanel" Visibility="Collapsed"><TextBlock x:Name="WifiScanStatusText" /></StackPanel>
+                                </Grid>
+                            </Border>
+                            <Grid x:Name="WifiBackupActions" Grid.Row="1" Grid.ColumnSpan="2" Margin="{DynamicResource SpacingOptionGap}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Button x:Name="WifiBackupButton" Click="AddSelected_Click" Style="{StaticResource ToolbarButtonStyle}" ToolTipService.ShowOnDisabled="True" />
+                                <TextBlock x:Name="WifiActionHintText" Grid.Column="1" VerticalAlignment="Center" Margin="{DynamicResource SpacingLeadingGap}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Button x:Name="WifiScopeButton" Grid.Column="2" Click="WifiScope_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
                             </Grid>
-                        </Border>
-                        <Grid x:Name="WifiListsGrid" Grid.Row="1">
+                        </Grid>
+                        <DockPanel x:Name="WifiOperationPanel" Grid.Row="1" Visibility="Collapsed" Margin="{DynamicResource SpacingOptionGap}">
+                            <Button x:Name="WifiOperationButton" DockPanel.Dock="Right" Click="WifiOperation_Click" Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
+                            <ScrollViewer x:Name="WifiOperationScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="96" VerticalAlignment="Center">
+                                <TextBlock x:Name="WifiOperationText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                            </ScrollViewer>
+                        </DockPanel>
+                        <Grid x:Name="WifiListsGrid" Grid.Row="2">
                             <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="0" /><RowDefinition Height="0" /></Grid.RowDefinitions>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <GridSplitter x:Name="WifiWorkspaceSplitter" Grid.Column="1" Style="{StaticResource WifiWorkspaceSplitterStyle}" />

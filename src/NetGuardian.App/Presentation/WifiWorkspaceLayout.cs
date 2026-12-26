@@ -123,6 +123,15 @@ internal static class WifiWorkspaceLayout
                 ((Views.ListSectionHeader)root.FindName(name)).IsCompact = !horizontal;
             var page = (FrameworkElement)root.FindName("WifiPanel");
             var shortViewport = !horizontal && root.ActualHeight < 600;
+            var backup = (Grid)root.FindName("WifiBackupActions");
+            var currentCard = (Border)root.FindName("CurrentWifiCard");
+            Grid.SetColumnSpan(currentCard, shortViewport ? 1 : 2);
+            Grid.SetRow(backup, shortViewport ? 0 : 1);
+            Grid.SetColumn(backup, shortViewport ? 1 : 0);
+            Grid.SetColumnSpan(backup, shortViewport ? 1 : 2);
+            backup.Margin = (Thickness)root.FindResource(shortViewport ? "SpacingLeadingGap" : "SpacingOptionGap");
+            currentCard.Margin = shortViewport ? new Thickness(0, 0, 0, 4) : new Thickness(0);
+            ((TextBlock)root.FindName("WifiActionHintText")).Visibility = shortViewport ? Visibility.Collapsed : Visibility.Visible;
             // 短工作区缩减留白，所有字段及操作仍保留在各自分区中。
             page.Resources["WifiSectionGap"] = new Thickness(0, 0, 0, shortViewport ? 4 : 20);
             page.Resources["WifiSectionContentGap"] = new Thickness(0, shortViewport ? 0 : 8, 0, 0);
