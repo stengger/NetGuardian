@@ -706,7 +706,7 @@ public sealed partial class MonitoringEngine : IDisposable
             return;
         }
         var decision = RecoveryPlanner.EvaluateHighRisk(policy, _failedRecoveryRounds + 1, _lastHighRiskAt, _time.GetLocalNow(),
-            isExplicitDeviceFault: fastTrackExplicitFault);
+            isExplicitDeviceFault: fastTrackExplicitFault, activePolicy: _policyProvider());
         if (decision.Kind == HighRiskDecisionKind.CooldownActive)
         {
             if (!round.Issued) round.Outcome = RecoveryOutcome.BudgetDenied;
@@ -778,12 +778,15 @@ public sealed partial class MonitoringEngine : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var isExplicitDeviceFault = fault is not null;
-        bool Allowed(MonitorPolicy? current)
+        bool Allowed(MonitorPolicy? current, DateTimeOffset? persisted = null)
         {
             var now = _time.GetLocalNow();
-            return IsMonitoring && RecoveryPlanner.AllowsHighRiskAction(_policyProvider(), action, now)
+            var active = _policyProvider();
+            var last = previousAttempt is null || persisted > previousAttempt ? persisted : previousAttempt;
+            return IsMonitoring && RecoveryPlanner.AllowsHighRiskAction(active, action, now)
                 && RecoveryPlanner.AllowsHighRiskAction(current, action, now)
-                && RecoveryPlanner.EvaluateHighRisk(current!, _failedRecoveryRounds + 1, previousAttempt, now, isExplicitDeviceFault).Kind == HighRiskDecisionKind.Proceed;
+                && RecoveryPlanner.EvaluateHighRisk(current!, _failedRecoveryRounds + 1, last, now,
+                    isExplicitDeviceFault, active).Kind == HighRiskDecisionKind.Proceed;
         }
         var policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy))
@@ -793,17 +796,19 @@ public sealed partial class MonitoringEngine : IDisposable
         }
         Raise(EngineEventKind.HighRiskActionStarted, action);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!Allowed(_highRiskPolicy()))
+        policy = _highRiskPolicy();
+        if (policy is null || !Allowed(policy))
         {
             round.Outcome = RecoveryOutcome.Suppressed;
             Observe(IncidentStepKind.ActionResult, action, "未执行：恢复策略或授权已变更。");
             return true;
         }
-        async Task VerifyBeforeCommand(CancellationToken token)
+        async Task VerifyBeforeCommand(CancellationToken token, DateTimeOffset? persisted)
         {
             var latest = _highRiskPolicy();
             var ethernet = latest?.PreferEthernetWhenHealthy == true ? latest : _policyProvider();
-            if (ethernet.PreferEthernetWhenHealthy)
+            var checkedWired = ethernet.PreferEthernetWhenHealthy;
+            if (checkedWired)
             {
                 var wired = await CheckWiredInternetHealthyAsync(ethernet, token).WaitAsync(token);
                 if (wired.Healthy)
@@ -828,8 +833,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 throw new RecoveryGuardChangedException();
             }
             var final = _highRiskPolicy();
-            if (!Allowed(final) || !ActionAllowed(round, token)
-                || !ethernet.PreferEthernetWhenHealthy && (final!.PreferEthernetWhenHealthy || _policyProvider().PreferEthernetWhenHealthy))
+            if (!Allowed(final, persisted) || !ActionAllowed(round, token)
+                || !checkedWired && (final!.PreferEthernetWhenHealthy || _policyProvider().PreferEthernetWhenHealthy))
             {
                 StopRecovery(round, "执行前恢复授权发生变化。", RecoveryOutcome.Suppressed);
                 throw new RecoveryGuardChangedException();
@@ -852,8 +857,8 @@ public sealed partial class MonitoringEngine : IDisposable
         try
         {
             // 服务内部会在取消后执行有独立时限的必要收尾；完成前继续持有检查锁。
-            commandResult = await _highRisk.RestartVerifiedAsync(action, targetAdapter, VerifyBeforeCommand,
-                cancellationToken, Dispatched);
+            commandResult = await _highRisk.RestartVerifiedAsync(action, targetAdapter,
+                RecoveryPlanner.HighRiskCooldown(policy, _policyProvider()), VerifyBeforeCommand, cancellationToken, Dispatched);
         }
         catch (OperationCanceledException)
         {

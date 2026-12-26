@@ -606,6 +606,53 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         Assert.False(new RecoveryBudget(_dir.FullName).TryReserve("ComputerRestart", Start.AddHours(24).AddTicks(-1), TimeSpan.FromHours(24)));
     }
 
+    [Theory]
+    [InlineData(false, false, 90, false)]
+    [InlineData(true, false, 90, false)]
+    [InlineData(false, true, 90, false)]
+    [InlineData(true, true, 90, false)]
+    [InlineData(false, true, 40, true)]
+    [InlineData(true, false, 40, true)]
+    public async Task 重建守护后设备动作仍遵守两份策略中较长的冷却(bool memory, bool afterReservation, int minutes, bool allowed)
+    {
+        using (var first = new Scenario(_dir.FullName))
+        {
+            await first.Check(0);
+            await first.Check(10);
+            Assert.Equal(["PnP", "Stop", "Start"], first.Commands.Calls);
+        }
+        using var s = new Scenario(_dir.FullName, Start.AddMinutes(40));
+        Dictionary<string, DateTimeOffset> ReadBudget() =>
+            JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(s.BudgetFile))!;
+        var previous = Start.AddSeconds(10);
+        var changed = false;
+        void Change()
+        {
+            if (memory) s.Settings.Policy.HighRiskCooldownMinutes = minutes;
+            else s.ChangeDisk(a => a.Policy.HighRiskCooldownMinutes = minutes);
+            changed = true;
+        }
+        if (!afterReservation) Change();
+        s.Wifi.ReadDiagnostics = () =>
+        {
+            if (!changed && ReadBudget()["Adapter"] > previous) Change();
+            return Fault();
+        };
+        await s.Check(0);
+        await s.Check(10);
+        Assert.True(changed);
+        Assert.Equal(allowed, Assert.Single(s.Rounds).Issued);
+        Assert.Equal(allowed, s.Restart.RecoveryAttemptsCompleted);
+        Assert.Equal(allowed || afterReservation ? s.Clock.Now : previous, ReadBudget()["Adapter"]);
+        if (allowed) Assert.Equal(["PnP", "Stop", "Start"], s.Commands.Calls);
+        else
+        {
+            Assert.Empty(s.Commands.Calls);
+            Assert.Equal(previous, ReadBudget()["WlanService"]);
+            Assert.DoesNotContain(s.Events, e => e.Kind == EngineEventKind.HighRiskActionCompleted);
+        }
+    }
+
     [Fact]
     public async Task 重建守护后重新走完设备动作也不能提前获得下一次重启预算()
     {
@@ -699,6 +746,33 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         Assert.True(s.Restart.Latest!.BudgetReserved);
         Assert.False(s.Restart.Latest.CommandRequested);
         Assert.DoesNotContain("Restart", s.Commands.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 设备查询期间新启用有线保护不能当作已做过探测(bool inPlace)
+    {
+        using var s = new Scenario(_dir.FullName);
+        s.Wired = true;
+        s.Settings.Policy.PreferEthernetWhenHealthy = false;
+        s.ChangeDisk(a => a.Policy.PreferEthernetWhenHealthy = false);
+        var changed = false;
+        s.Wifi.ReadDiagnostics = () =>
+        {
+            if (!changed && File.Exists(s.BudgetFile))
+            {
+                if (!inPlace) s.Settings = s.Settings.CreateSnapshot();
+                s.Settings.Policy.PreferEthernetWhenHealthy = true;
+                changed = true;
+            }
+            return Fault();
+        };
+        await s.Check(0);
+        await s.Check(10);
+        Assert.True(changed);
+        Assert.Empty(s.Commands.Calls);
+        Assert.False(Assert.Single(s.Rounds).Issued);
     }
 
     [Fact]

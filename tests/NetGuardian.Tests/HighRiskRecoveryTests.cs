@@ -67,7 +67,7 @@ public class HighRiskRecoveryServiceTests
     {
         var runner = new PendingStopRunner();
         IHighRiskRecoveryService service = new HighRiskRecoveryService(runner);
-        var request = service.RestartVerifiedAsync("WlanService", null, _ => Task.CompletedTask,
+        var request = service.RestartVerifiedAsync("WlanService", null, TimeSpan.Zero, (_, _) => Task.CompletedTask,
             CancellationToken.None, () => throw new IOException("日志异常"));
         try
         {

@@ -13,11 +13,11 @@ public interface IHighRiskRecoveryService
     Task<SystemCommandResult> RestartWlanServiceAsync(CancellationToken cancellationToken = default);
     Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default);
 
-    // 带预算的实现将此复核放在持久化预留之后。已发出的 stop/disable 仍由原服务负责收尾。
-    async Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
-        CancellationToken cancellationToken, Action? dispatched = null)
+    // 预算层把预留前的记录交给最终复核，避免等待期间调长冷却却仍按旧值发令。
+    async Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, TimeSpan minimumCooldown,
+        Func<CancellationToken, DateTimeOffset?, Task> verify, CancellationToken cancellationToken, Action? dispatched = null)
     {
-        await verify(cancellationToken);
+        await verify(cancellationToken, null);
         cancellationToken.ThrowIfCancellationRequested();
         var operation = action switch
         {

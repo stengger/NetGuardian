@@ -162,20 +162,24 @@ public static class RecoveryPlanner
         int failedRecoveryRounds,
         DateTimeOffset? lastHighRiskAt,
         DateTimeOffset now,
-        bool isExplicitDeviceFault = false)
+        bool isExplicitDeviceFault = false,
+        MonitorPolicy? activePolicy = null)
     {
-        if (!policy.EnableHighRiskRecovery)
+        // 主配置与热加载中的策略都必须允许，按较严的轮次和冷却判断。
+        activePolicy ??= policy;
+        if (!policy.EnableHighRiskRecovery || !activePolicy.EnableHighRiskRecovery)
         {
             return new HighRiskDecision(HighRiskDecisionKind.NotEnabled, TimeSpan.Zero);
         }
 
-        var requiredRounds = isExplicitDeviceFault ? 1 : policy.HighRiskAfterFailedRounds;
+        var requiredRounds = isExplicitDeviceFault ? 1
+            : Math.Max(policy.HighRiskAfterFailedRounds, activePolicy.HighRiskAfterFailedRounds);
         if (failedRecoveryRounds < requiredRounds)
         {
             return new HighRiskDecision(HighRiskDecisionKind.BelowRounds, TimeSpan.Zero);
         }
 
-        var cooldown = TimeSpan.FromMinutes(policy.HighRiskCooldownMinutes);
+        var cooldown = HighRiskCooldown(policy, activePolicy);
         if (lastHighRiskAt is { } last && now - last < cooldown)
         {
             return new HighRiskDecision(HighRiskDecisionKind.CooldownActive, cooldown - (now - last));
@@ -183,6 +187,9 @@ public static class RecoveryPlanner
 
         return new HighRiskDecision(HighRiskDecisionKind.Proceed, TimeSpan.Zero);
     }
+
+    internal static TimeSpan HighRiskCooldown(MonitorPolicy policy, MonitorPolicy activePolicy) =>
+        TimeSpan.FromMinutes(Math.Max(policy.HighRiskCooldownMinutes, activePolicy.HighRiskCooldownMinutes));
 
     public static bool AllowsHighRiskAction(MonitorPolicy? policy, string action, DateTimeOffset now)
     {

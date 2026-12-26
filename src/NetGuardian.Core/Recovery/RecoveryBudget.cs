@@ -9,6 +9,7 @@ public enum RecoveryBudgetDecision { Reserved, CoolingDown, Unavailable }
 public sealed record RecoveryBudgetReservation(RecoveryBudgetDecision Decision, TimeSpan Remaining = default, string? Reason = null)
 {
     public bool Granted => Decision == RecoveryBudgetDecision.Reserved;
+    internal DateTimeOffset? Previous { get; init; }
 }
 
 /// <summary>
@@ -34,11 +35,12 @@ public sealed class RecoveryBudget(string directory)
                 using var lease = AtomicStateFile.Acquire(path);
                 var history = Load(path);
                 if (history is null) return ResetCorruptRecord(path, now);
-                if (LastRun(history, action) is { } previous && now - previous < cooldown)
+                var last = LastRun(history, action);
+                if (last is { } previous && now - previous < cooldown)
                     return new(RecoveryBudgetDecision.CoolingDown, cooldown - (now - previous));
                 history[action] = now;
                 Save(path, history);
-                return new(RecoveryBudgetDecision.Reserved);
+                return new(RecoveryBudgetDecision.Reserved) { Previous = last };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -103,26 +105,31 @@ public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, Reco
     TimeProvider? timeProvider = null) : IHighRiskRecoveryService
 {
     public Task<SystemCommandResult> RestartWlanServiceAsync(CancellationToken cancellationToken = default) =>
-        RunAsync("WlanService", inner.RestartWlanServiceAsync, cancellationToken);
+        RunAsync("WlanService", (token, _) => inner.RestartWlanServiceAsync(token), cancellationToken);
 
     public Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default) =>
-        RunAsync("Adapter", token => inner.RestartAdapterAsync(adapterName, token), cancellationToken);
+        RunAsync("Adapter", (token, _) => inner.RestartAdapterAsync(adapterName, token), cancellationToken);
 
-    public Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
-        CancellationToken cancellationToken, Action? dispatched = null) =>
-        RunAsync(action, token => inner.RestartVerifiedAsync(action, target, verify, token, dispatched), cancellationToken);
+    public Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, TimeSpan minimumCooldown,
+        Func<CancellationToken, DateTimeOffset?, Task> verify, CancellationToken cancellationToken, Action? dispatched = null) =>
+        RunAsync(action, (token, last) => inner.RestartVerifiedAsync(action, target, minimumCooldown,
+            (ct, _) => verify(ct, last), token, dispatched), cancellationToken, minimumCooldown);
 
-    private async Task<SystemCommandResult> RunAsync(string action, Func<CancellationToken, Task<SystemCommandResult>> run, CancellationToken token)
+    private async Task<SystemCommandResult> RunAsync(string action,
+        Func<CancellationToken, DateTimeOffset?, Task<SystemCommandResult>> run,
+        CancellationToken token, TimeSpan minimumCooldown = default)
     {
         token.ThrowIfCancellationRequested();
-        var reservation = budget.Reserve(action, (timeProvider ?? TimeProvider.System).GetUtcNow(), cooldown());
+        var duration = cooldown();
+        var reservation = budget.Reserve(action, (timeProvider ?? TimeProvider.System).GetUtcNow(),
+            duration < minimumCooldown ? minimumCooldown : duration);
         // 未取得预算时动作没有发出，不能伪装成一次普通的命令失败。
         if (!reservation.Granted) throw new RecoveryBudgetDeniedException(action, reservation);
         token.ThrowIfCancellationRequested();
         if (authorized?.Invoke(action) == false)
             throw new RecoveryBudgetDeniedException(action, new(RecoveryBudgetDecision.Unavailable,
                 Reason: "预算预留后授权已失效，本次未执行。"));
-        var result = await run(token);
+        var result = await run(token, reservation.Previous);
         // 未启动、异常、超时或失败均不作为升级至整机重启的完成证据。
         if (result.Ok && !token.IsCancellationRequested) recoveryAttemptCompleted?.Invoke(action);
         return result;

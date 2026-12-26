@@ -22,6 +22,33 @@ public sealed class RecoveryGuardTests
         _commands, () => _policy, () => [new WifiProfile { Ssid = "Backup", CredentialSaved = true }])
         { HighRiskSettleDelay = TimeSpan.Zero };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 非明确故障仍要达到内存和主配置中较严的升级轮次(bool memory)
+    {
+        var clock = new RecordingTimeProvider();
+        _policy.RecoveryCooldownSeconds = 0;
+        _policy.EnableAutoSwitch = false;
+        var disk = new MonitorPolicy
+        {
+            ConsecutiveFailuresBeforeRecovery = 1, HighRiskAfterFailedRounds = memory ? 1 : 2,
+            RecoveryCooldownSeconds = 0, EnableHighRiskRecovery = true, PreferEthernetWhenHealthy = false
+        };
+        if (memory) _policy.HighRiskAfterFailedRounds = 2;
+        using var engine = new MonitoringEngine(_wifi,
+            new ScriptedTester((_, _) => Task.FromResult(new ConnectivityReport { State = NetworkState.WifiDisconnected })),
+            _commands, () => _policy, () => [], clock, highRiskPolicy: () => disk)
+            { HighRiskSettleDelay = TimeSpan.Zero };
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.Empty(_commands.Invocations);
+        Assert.Equal(1, engine.FailedRecoveryRounds);
+        clock.Now = clock.Now.AddMinutes(1);
+        await engine.CheckNowAsync();
+        Assert.Contains(_commands.Invocations, c => c.FileName == "net.exe" && c.Args == "stop WlanSvc");
+    }
+
     [Fact]
     public async Task 查询失败不累计断网也不切换或重启()
     {
