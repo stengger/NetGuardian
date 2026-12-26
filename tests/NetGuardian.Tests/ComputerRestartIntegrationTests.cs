@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using NetGuardian.Core.Connectivity;
@@ -87,6 +88,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         public Action<ComputerRestartResult>? OnResult;
         public bool Wired;
         public Action? OnWiredCheck;
+        public Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? WiredProbe;
         public AppSettings Settings;
         public string BudgetFile => Path.Combine(Directory, "recovery-budget.json");
 
@@ -126,10 +128,10 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
                 timeProvider: Clock);
             Engine = new(Wifi, Network, Commands, () => Settings.Policy, () => Settings.Profiles, Clock,
                 highRiskService: highRisk, highRiskPolicy: () => Current()?.Policy,
-                wiredInternetProbe: (_, _) =>
+                wiredInternetProbe: (policy, token) =>
                 {
                     OnWiredCheck?.Invoke();
-                    return Task.FromResult((Wired, Wired ? "Test" : null));
+                    return WiredProbe?.Invoke(policy, token) ?? Task.FromResult((Wired, Wired ? "Test" : null));
                 },
                 recoverySettings: Current, computerRestart: Restart)
             {
@@ -884,6 +886,140 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         Assert.Contains(s.Events, e => e.Kind == EngineEventKind.RecoverySuppressedByHealthyEthernet);
         Assert.False(s.Restart.RecoveryAttemptsCompleted);
         Assert.Equal(action == "WlanService", Assert.Single(s.Rounds).Issued);
+    }
+
+    private sealed class Ethernet(string name) : NetworkInterface
+    {
+        public override string Name => name;
+        public override OperationalStatus OperationalStatus => OperationalStatus.Up;
+        public override NetworkInterfaceType NetworkInterfaceType => NetworkInterfaceType.Ethernet;
+    }
+
+    [Theory]
+    [InlineData("exception", false)]
+    [InlineData("timeout", false)]
+    [InlineData("unhealthy", false)]
+    [InlineData("exception", true)]
+    [InlineData("timeout", true)]
+    [InlineData("unhealthy", true)]
+    public async Task 第一张有线网卡探测异常也要识别另一健康出口(string reason, bool final)
+    {
+        using var s = new Scenario(_dir.FullName);
+        if (final) await s.BeforeThreshold();
+        var probes = new List<string>();
+        s.WiredProbe = (policy, token) => MonitoringEngine.ProbeActiveEthernetInternetAsync(policy, token,
+            () => [new Ethernet("A"), new Ethernet("B"), new Ethernet("C")], (nic, _, _, _) =>
+            {
+                probes.Add(nic.Name);
+                return nic.Name == "A" ? reason switch
+                {
+                    "exception" => Task.FromException<bool>(new HttpRequestException()),
+                    "timeout" => Task.FromException<bool>(new TaskCanceledException()),
+                    _ => Task.FromResult(false)
+                } : Task.FromResult(true);
+            });
+        if (final)
+        {
+            await s.Check(1);
+            Assert.Equal(["PnP", "Stop", "Start"], s.Commands.Calls);
+            Assert.Equal(ComputerRestartStage.Suppressed, s.Restart.Latest!.Stage);
+            Assert.False(s.Restart.Latest.BudgetReserved);
+            Assert.DoesNotContain("ComputerRestart", File.ReadAllText(s.BudgetFile));
+        }
+        else
+        {
+            await s.Check(0);
+            await s.Check(10);
+            Assert.Empty(s.Commands.Calls);
+            Assert.False(File.Exists(s.BudgetFile));
+            var alert = Assert.Single(s.Events, e => e.Kind == EngineEventKind.RecoverySuppressedByHealthyEthernet);
+            Assert.Equal("B", alert.Args[0]);
+        }
+        Assert.Equal(["A", "B"], probes);
+    }
+
+    [Theory]
+    [InlineData("first")]
+    [InlineData("reserved")]
+    [InlineData("final")]
+    public async Task 有线单项超时且没有其他健康出口时保留超时结论且不发令(string phase)
+    {
+        using var s = new Scenario(_dir.FullName);
+        if (phase == "final") await s.BeforeThreshold();
+        var probes = new List<string>();
+        s.WiredProbe = (policy, token) => phase == "reserved" && !File.Exists(s.BudgetFile)
+            ? Task.FromResult((false, (string?)null))
+            : MonitoringEngine.ProbeActiveEthernetInternetAsync(policy, token,
+                () => [new Ethernet("A"), new Ethernet("B")], (nic, _, _, _) =>
+                {
+                    probes.Add(nic.Name);
+                    return nic.Name == "A" ? Task.FromException<bool>(new TaskCanceledException()) : Task.FromResult(false);
+                });
+        if (phase == "final")
+        {
+            await s.Check(1);
+            Assert.Equal(ComputerRestartStage.TimedOut, s.Restart.Latest!.Stage);
+            Assert.False(s.Restart.Latest.BudgetReserved);
+            Assert.DoesNotContain("Restart", s.Commands.Calls);
+        }
+        else
+        {
+            await s.Check(0);
+            await s.Check(10);
+            var round = Assert.Single(s.Rounds);
+            Assert.False(round.Issued);
+            Assert.Equal(RecoveryOutcome.TimedOut, round.Outcome);
+            Assert.Empty(s.Commands.Calls);
+            Assert.Equal(phase == "reserved", File.Exists(s.BudgetFile));
+            if (phase == "reserved")
+            {
+                var budget = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(s.BudgetFile))!;
+                Assert.Equal("Adapter", Assert.Single(budget).Key);
+                Assert.Single(s.Events, e => e.Kind == EngineEventKind.HighRiskActionStarted);
+            }
+        }
+        Assert.Equal(["A", "B"], probes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 未能枚举有线接口时无依据发令也不能记作已重启(bool final)
+    {
+        using var s = new Scenario(_dir.FullName);
+        if (final) await s.BeforeThreshold();
+        s.WiredProbe = (policy, token) => MonitoringEngine.ProbeActiveEthernetInternetAsync(policy, token,
+            () => throw new NetworkInformationException(), (_, _, _, _) => throw new InvalidOperationException());
+        if (final)
+        {
+            await s.Check(1);
+            Assert.Equal(ComputerRestartStage.Unverified, s.Restart.Latest!.Stage);
+            Assert.False(s.Restart.Latest.BudgetReserved);
+            Assert.DoesNotContain("Restart", s.Commands.Calls);
+        }
+        else
+        {
+            await s.Check(0);
+            await s.Check(10);
+            Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(s.Rounds).Outcome);
+            Assert.Empty(s.Commands.Calls);
+            Assert.False(File.Exists(s.BudgetFile));
+        }
+    }
+
+    [Fact]
+    public async Task 有线多网卡探测遇到整轮取消不得调度下一张网卡()
+    {
+        using var stop = new CancellationTokenSource();
+        var probes = new List<string>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MonitoringEngine.ProbeActiveEthernetInternetAsync(
+            new(), stop.Token, () => [new Ethernet("A"), new Ethernet("B")], (nic, _, _, _) =>
+            {
+                probes.Add(nic.Name);
+                stop.Cancel();
+                return Task.FromResult(false);
+            }));
+        Assert.Equal(["A"], probes);
     }
 
     [Fact]

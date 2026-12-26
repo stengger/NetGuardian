@@ -885,7 +885,13 @@ public sealed partial class MonitoringEngine : IDisposable
         catch (Exception ex)
         {
             Raise(EngineEventKind.CheckError, ex.Message);
-            if (!issued) return StopRecovery(round, "设备恢复前的复核异常，未发出命令。");
+            if (!issued)
+            {
+                StopRecovery(round, "设备恢复前的复核异常，未发出命令。",
+                    ex is TimeoutException ? RecoveryOutcome.TimedOut : RecoveryOutcome.Inconclusive);
+                // 本轮已经停止，不得继续预留下一个动作的预算。
+                return true;
+            }
             Observe(IncidentStepKind.ActionResult, action, "系统命令未确认执行，未记入恢复完成次数。");
             WifiAdapterDiagnostics fresh;
             ConnectivityReport? check = null;

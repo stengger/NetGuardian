@@ -39,67 +39,64 @@ public sealed partial class MonitoringEngine
             return _wiredInternetProbe(policy, cancellationToken);
         }
 
-        return ProbeActiveEthernetInternetAsync(policy, cancellationToken);
+        return ProbeActiveEthernetInternetAsync(policy, cancellationToken,
+            NetworkInterface.GetAllNetworkInterfaces, ProbeEthernetAdapterAsync);
     }
 
-    private static async Task<(bool Healthy, string? AdapterName)> ProbeActiveEthernetInternetAsync(
-        MonitorPolicy policy,
-        CancellationToken cancellationToken)
+    internal static async Task<(bool Healthy, string? AdapterName)> ProbeActiveEthernetInternetAsync(
+        MonitorPolicy policy, CancellationToken cancellationToken, Func<NetworkInterface[]> getInterfaces,
+        Func<NetworkInterface, Uri, TimeSpan, CancellationToken, Task<bool>> probe)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        var host = policy.HttpsProbeHosts.FirstOrDefault() ?? MonitorPolicy.DefaultHttpsProbeHosts[0];
+        var uri = new Uri($"https://{host}/");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(policy.ProbeTimeoutSeconds, 1.0, 10.0));
+        var timedOut = false;
+        foreach (var nic in getInterfaces())
         {
-            var host = policy.HttpsProbeHosts.FirstOrDefault() ?? MonitorPolicy.DefaultHttpsProbeHosts[0];
-            var uri = new Uri($"https://{host}/");
-            var timeout = TimeSpan.FromSeconds(Math.Clamp(policy.ProbeTimeoutSeconds, 1.0, 10.0));
-
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            cancellationToken.ThrowIfCancellationRequested();
+            try
             {
-                if (nic.OperationalStatus != OperationalStatus.Up)
-                {
-                    continue;
-                }
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType is not
+                    (NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+                    or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx)) continue;
 
-                if (nic.NetworkInterfaceType is not NetworkInterfaceType.Ethernet
-                    and not NetworkInterfaceType.GigabitEthernet
-                    and not NetworkInterfaceType.FastEthernetT
-                    and not NetworkInterfaceType.FastEthernetFx)
-                {
-                    continue;
-                }
-
-                var props = nic.GetIPProperties();
-                if (!props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(g.Address)))
-                {
-                    continue;
-                }
-
-                var ipv4Props = props.GetIPv4Properties();
-                var unicast = props.UnicastAddresses.FirstOrDefault(u => u.Address.AddressFamily == AddressFamily.InterNetwork);
-                if (ipv4Props is null || unicast is null)
-                {
-                    continue;
-                }
-
-                using var client = WifiSocketConnector.CreateHttpClient(unicast.Address, ipv4Props.Index, allowAutoRedirect: false);
-                client.Timeout = timeout;
-                using var request = new HttpRequestMessage(HttpMethod.Head, uri);
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                if ((int)response.StatusCode is >= 200 and < 400)
-                {
-                    return (true, nic.Name);
-                }
+                var healthy = await probe(nic, uri, timeout, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (healthy) return (true, nic.Name);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                timedOut = true;
+            }
+            catch (Exception ex) when (ex is NetworkInformationException or HttpRequestException or SocketException
+                or IOException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // 单接口查询失败或中途移除，仍须核实其余有线出口。
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // 有线探测异常按非健康处理，继续正常 Wi-Fi 流程。
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
+        // 单项超时不能冒充整轮取消，也不能因改为继续遍历就放行原先被超时拦截的动作。
+        if (timedOut) throw new TimeoutException("有线网络探测超时，未确认其他健康出口。");
         return (false, null);
+    }
+
+    private static async Task<bool> ProbeEthernetAdapterAsync(NetworkInterface nic, Uri uri, TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var props = nic.GetIPProperties();
+        if (!props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork
+            && !System.Net.IPAddress.IsLoopback(g.Address))) return false;
+        var ipv4Props = props.GetIPv4Properties();
+        var unicast = props.UnicastAddresses.FirstOrDefault(u => u.Address.AddressFamily == AddressFamily.InterNetwork);
+        if (ipv4Props is null || unicast is null) return false;
+
+        using var client = WifiSocketConnector.CreateHttpClient(unicast.Address, ipv4Props.Index, allowAutoRedirect: false);
+        client.Timeout = timeout;
+        using var request = new HttpRequestMessage(HttpMethod.Head, uri);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        return (int)response.StatusCode is >= 200 and < 400;
     }
 
     private async Task TryPrimaryWifiFailbackIfDueAsync(
