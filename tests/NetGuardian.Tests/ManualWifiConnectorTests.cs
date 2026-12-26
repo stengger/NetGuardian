@@ -30,8 +30,26 @@ public sealed class ManualWifiConnectorTests
         var wifi = new FakeWifiClient { CurrentSsid = "原网络" };
         wifi.ConnectSucceedsFor.Add(Target.Ssid);
         var probes = 0;
-        var result = await Connector(wifi, new((ssid, _) => Task.FromResult(Report(ssid,
-            ++probes == 1 ? NetworkState.Disconnected : NetworkState.Healthy)))).ConnectAsync(Target, new());
+        // 用就绪信号核对第二次探测前后的状态，超时路径另有独立用例。
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource<ConnectivityReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connector = new ManualWifiConnector(wifi, new ScriptedTester((ssid, token) =>
+        {
+            if (++probes == 1) return Task.FromResult(Report(ssid, NetworkState.Disconnected));
+            waiting.TrySetResult();
+            return ready.Task.WaitAsync(token);
+        })) { PollInterval = TimeSpan.FromMilliseconds(1) };
+        var pending = connector.ConnectAsync(Target, new());
+        var healthy = Report(Target.Ssid, NetworkState.Healthy);
+        try
+        {
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(pending.IsCompleted);
+        }
+        finally { ready.SetResult(healthy); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(result.Connected);
+        Assert.Same(healthy, result.Report);
         Assert.True(result.Report?.Ok);
         Assert.Equal(2, probes);
         Assert.Equal((Target.WindowsProfileName, Target.Ssid), Assert.Single(wifi.ProfileConnectAttempts));
