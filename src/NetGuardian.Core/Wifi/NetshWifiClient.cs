@@ -56,12 +56,18 @@ public sealed partial class NetshWifiClient : IWifiClient
         return ParseCurrentSsid(result.Output);
     }
 
-    public async Task<WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default)
+    public Task<WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default) =>
+        ReadConnectionAsync(null, cancellationToken);
+
+    public Task<WifiConnectionInfo> GetConnectionAfterDisconnectAsync(string adapterName, CancellationToken cancellationToken) =>
+        ReadConnectionAsync(adapterName, cancellationToken);
+
+    private async Task<WifiConnectionInfo> ReadConnectionAsync(string? disconnectedAdapter, CancellationToken cancellationToken)
     {
         var result = await RunNetshAsync(["wlan", "show", "interfaces"], cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (result.ExitCode != 0) return new(false, false, Error: $"Windows 查询失败（退出码 {result.ExitCode}）：{result.Output}");
-        var info = ParseConnectionInfo(result.Output);
+        var info = ParseConnectionInfo(result.Output, disconnectedAdapter);
         if (!info.Connected) return info;
         var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(item =>
             item.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && item.Name == info.AdapterName);
@@ -96,7 +102,7 @@ public sealed partial class NetshWifiClient : IWifiClient
         yield return fields;
     }
 
-    public static WifiConnectionInfo ParseConnectionInfo(string output)
+    public static WifiConnectionInfo ParseConnectionInfo(string output, string? disconnectedAdapter = null)
     {
         var connections = ParseInterfaces(output).Select(values =>
         {
@@ -141,9 +147,15 @@ public sealed partial class NetshWifiClient : IWifiClient
                 Band: band,
                 Channel: channel,
                 ReceiveRateMbps: connected ? ParseRateMbps(Read("Receive rate (Mbps)", "接收速率(Mbps)", "接收速率 (Mbps)")) : null,
-                TransmitRateMbps: connected ? ParseRateMbps(Read("Transmit rate (Mbps)", "传输速率(Mbps)", "传输速率 (Mbps)")) : null);
+                TransmitRateMbps: connected ? ParseRateMbps(Read("Transmit rate (Mbps)", "传输速率(Mbps)", "传输速率 (Mbps)")) : null)
+            {
+                WindowsProfileName = connected ? ReadRaw("Profile", "配置文件") : null
+            };
         }).ToList();
+        // 已连接或状态不明的接口优先，不能在用户切网时抢回关联。全部空闲时精确选择原接口。
         return connections.FirstOrDefault(item => item.Connected) ?? connections.FirstOrDefault(item => item.AdapterName is not null && !item.ReadSucceeded)
+            ?? connections.FirstOrDefault(item => disconnectedAdapter is not null && item.ReadSucceeded
+                && string.Equals(item.AdapterName, disconnectedAdapter, StringComparison.OrdinalIgnoreCase))
             ?? connections.FirstOrDefault(item => item.ReadSucceeded)
             ?? new(false, false, Error: "未能识别无线接口状态。");
     }
@@ -284,13 +296,17 @@ public sealed partial class NetshWifiClient : IWifiClient
         return auth;
     }
 
-    public async Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default)
+    public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default) =>
+        TryEnableWifiAdapterAsync(adapterName, static () => true, cancellationToken);
+
+    public async Task<bool> TryEnableWifiAdapterAsync(string? adapterName, Func<bool> beforeWrite, CancellationToken cancellationToken)
     {
         LastAdapterEnableFailure = null;
         cancellationToken.ThrowIfCancellationRequested();
         if (adapterName?.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase) == true
             || adapterName?.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase) == true)
         {
+            if (!beforeWrite()) return false;
             var enabled = await _commands.RunAsync("pnputil.exe", ["/enable-device", adapterName], cancellationToken);
             if (!enabled.Ok) LastAdapterEnableFailure = $"PnP 设备启用失败（退出码 {enabled.ExitCode}）：{enabled.Output}";
             return enabled.Ok;
@@ -311,6 +327,7 @@ public sealed partial class NetshWifiClient : IWifiClient
         }
         if (diagnostics.AdapterEnabled == false)
         {
+            if (!beforeWrite()) return false;
             var result = await RunNetshAsync(["interface", "set", "interface", $"name={name}", "admin=enabled"], cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.ExitCode != 0)
@@ -320,7 +337,7 @@ public sealed partial class NetshWifiClient : IWifiClient
             }
         }
         if (diagnostics.SoftwareRadioOn != false) return true;
-        if (_radio.TryEnableSoftwareRadio(name, cancellationToken)) return true;
+        if (_radio.TryEnableSoftwareRadio(name, beforeWrite, cancellationToken)) return true;
         LastAdapterEnableFailure = _radio.LastRadioFailure ?? "软件无线电启用失败。";
         return false;
     }
@@ -382,6 +399,32 @@ public sealed partial class NetshWifiClient : IWifiClient
 
     public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Netsh profile deletion is disabled in favor of exact native interface deletion. Use NativeWifiScanner instead.");
+
+    internal static bool IsExactName(string? value) => !string.IsNullOrWhiteSpace(value)
+        && value.IndexOfAny(['*', '?', '"', '\r', '\n', '\0']) < 0;
+
+    public async Task<bool> DisconnectOnInterfaceAsync(string adapterName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsExactName(adapterName)) return false;
+        var result = await RunNetshAsync(["wlan", "disconnect", $"interface={adapterName}"], cancellationToken);
+        return result.ExitCode == 0;
+    }
+
+    public async Task<bool> ConnectOnInterfaceAsync(string adapterName, string profileName, string ssid,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        LastConnectionFailure = null;
+        if (!IsExactName(adapterName) || !IsExactName(profileName) || SavedWifiProfileImporter.IsTemporaryVerifyProfileName(profileName))
+        {
+            LastConnectionFailure = "无法确认原无线接口或配置名称。";
+            return false;
+        }
+        var result = await RunNetshAsync(["wlan", "connect", $"name={profileName}", $"interface={adapterName}"], cancellationToken);
+        if (result.ExitCode != 0) LastConnectionFailure = $"netsh 退出码 {result.ExitCode}：{result.Output}";
+        return result.ExitCode == 0;
+    }
 
     public async Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
     {

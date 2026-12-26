@@ -10,7 +10,10 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
     private const uint RadioOff = 2;
     public string? LastRadioFailure { get; private set; }
 
-    public bool TryEnableSoftwareRadio(string adapterName, CancellationToken cancellationToken = default)
+    public bool TryEnableSoftwareRadio(string adapterName, CancellationToken cancellationToken = default) =>
+        TryEnableSoftwareRadio(adapterName, static () => true, cancellationToken);
+
+    public bool TryEnableSoftwareRadio(string adapterName, Func<bool> beforeWrite, CancellationToken cancellationToken)
     {
         LastRadioFailure = null;
         cancellationToken.ThrowIfCancellationRequested();
@@ -49,7 +52,7 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
                 var states = ReadRadioStates(data, dataSize);
                 LastRadioFailure = EnableSoftwareRadios(states, state =>
                     WlanSetInterface(handle, ref interfaceGuid, WlanOpcodeRadioState,
-                        (uint)Marshal.SizeOf<WlanPhyRadioState>(), ref state, IntPtr.Zero), cancellationToken);
+                        (uint)Marshal.SizeOf<WlanPhyRadioState>(), ref state, IntPtr.Zero), cancellationToken, beforeWrite);
                 return LastRadioFailure is null;
             }
             catch (InvalidOperationException ex)
@@ -83,7 +86,7 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
     }
 
     internal static string? EnableSoftwareRadios(IReadOnlyList<WlanPhyRadioState> states,
-        Func<WlanPhyRadioState, uint> setRadio, CancellationToken cancellationToken)
+        Func<WlanPhyRadioState, uint> setRadio, CancellationToken cancellationToken, Func<bool>? beforeWrite = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (states.Count == 0) return "WLAN 未返回可用的无线电。";
@@ -97,6 +100,7 @@ public sealed partial class NativeWifiScanner : IWifiRadioController
             if (state.SoftwareState == RadioOn) continue;
             var enabled = state;
             enabled.SoftwareState = RadioOn;
+            if (beforeWrite?.Invoke() == false) return "恢复授权已变化，未继续启用软件无线电。";
             var result = setRadio(enabled);
             if (result != ErrorSuccess) return $"WlanSetInterface 启用 PHY {state.PhyIndex} 失败，错误码 {result}";
         }

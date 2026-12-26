@@ -347,6 +347,42 @@ public sealed class WifiRadioRecoveryTests
             Assert.Single(results));
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task 查询接口或启用接口期间暂停不再写入下一个开关(int pauseOnCall)
+    {
+        var policy = new MonitorPolicy { EnableAutoSwitch = false, EnableCurrentWifiReconnect = false };
+        var clock = new RecordingTimeProvider();
+        var count = 0;
+        var commands = new InterfaceCommands(0)
+        {
+            Output = "Name : WLAN\nState : disabled\nRadio status : Hardware On\n Software Off",
+            OnRun = () =>
+            {
+                if (++count == pauseOnCall) policy.PauseRecoveryUntilUtc = clock.Now.AddMinutes(1);
+            }
+        };
+        var radio = new FakeRadioController();
+        var wifi = new NetshWifiClient(commands, radio);
+        using var engine = new MonitoringEngine(wifi, new FakeConnectivityTester(), commands, () => policy,
+            () => [], clock) { AdapterEnableSettleDelay = TimeSpan.Zero };
+        var events = new List<EngineEventKind>();
+        engine.EngineEvent += (_, e) => events.Add(e.Kind);
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.Contains(EngineEventKind.TryingEnableWifiAdapter, events);
+        Assert.Empty(radio.Attempts);
+        Assert.Equal(pauseOnCall == 2 ? 0 : 1, commands.Attempts.Count(c => c.Arguments.Contains("admin=enabled")));
+        Assert.DoesNotContain(EngineEventKind.WifiAdapterEnabled, events);
+        if (pauseOnCall == 2)
+        {
+            policy.PauseRecoveryUntilUtc = null;
+            await engine.CheckNowAsync();
+            Assert.Single(radio.Attempts);
+        }
+    }
+
     private sealed class InterfaceCommands(int exitCode) : ISystemCommandRunner
     {
         public List<(string FileName, string[] Arguments)> Attempts { get; } = [];

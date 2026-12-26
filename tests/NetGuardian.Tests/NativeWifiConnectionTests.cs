@@ -106,6 +106,52 @@ public sealed class NativeWifiConnectionTests
         Assert.Empty(fallback.ConnectAttempts);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 自动连接原生拒绝后撤权或换网禁止命令行回退(bool routeChanged)
+    {
+        var allowed = true;
+        var fallback = new FakeWifiClient { CurrentSsid = "A" };
+        var original = await fallback.GetConnectionInfoAsync();
+        var native = new FakeNativeConnector
+        {
+            Handler = _ =>
+            {
+                if (routeChanged) fallback.CurrentSsid = "用户网络";
+                else allowed = false;
+                return false;
+            }
+        };
+        var client = new WifiClient(native, fallback);
+        Assert.False(await client.ConnectForRecoveryAsync("保存的 B", "B", () => allowed,
+            async token => await fallback.GetConnectionInfoAsync(token) == original, CancellationToken.None));
+        Assert.Equal("保存的 B", native.LastProfile);
+        Assert.Empty(fallback.ConnectAttempts);
+        Assert.Equal(routeChanged, allowed);
+        Assert.Equal("A", original.Ssid);
+    }
+
+    [Fact]
+    public async Task 自动连接回退复核后才再次检查策略且允许正常连接()
+    {
+        var fallback = new FakeWifiClient();
+        fallback.ConnectSucceedsFor.Add("B");
+        var client = new WifiClient(new FakeNativeConnector(), fallback);
+        var order = new List<string>();
+        Assert.True(await client.ConnectForRecoveryAsync("保存的 B", "B", () =>
+        {
+            order.Add("授权");
+            return true;
+        }, _ =>
+        {
+            order.Add("出口");
+            return Task.FromResult(true);
+        }, CancellationToken.None));
+        Assert.Equal(["授权", "出口", "授权"], order);
+        Assert.Equal([("保存的 B", "B")], fallback.ProfileConnectAttempts);
+    }
+
     private sealed class FakeNativeConnector : INativeWifiConnector
     {
         public bool ConnectionFailureIsFinal { get; set; }
@@ -119,8 +165,8 @@ public sealed class NativeWifiConnectionTests
         public bool TryConnectProfile(string profileName, CancellationToken cancellationToken = default)
         {
             LastToken = cancellationToken;
-            if (Handler is not null) return Handler(cancellationToken);
             LastProfile = profileName;
+            if (Handler is not null) return Handler(cancellationToken);
             if (Failure is not null) throw Failure;
             return Accepted;
         }

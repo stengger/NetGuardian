@@ -168,6 +168,9 @@ public sealed class WifiClient : IWifiClient
         return _netsh.TryEnableWifiAdapterAsync(adapterName, cancellationToken);
     }
 
+    public Task<bool> TryEnableWifiAdapterAsync(string? adapterName, Func<bool> beforeWrite, CancellationToken token) =>
+        _netsh.TryEnableWifiAdapterAsync(adapterName, beforeWrite, token);
+
     public Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default)
     {
         return _netsh.GetSavedPasswordAsync(ssid, cancellationToken);
@@ -189,15 +192,31 @@ public sealed class WifiClient : IWifiClient
         return ConnectProfileAsync(ssid, ssid, cancellationToken);
     }
 
-    public async Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default)
+    public Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default) =>
+        ConnectCoreAsync(profileName, ssid, null, null, cancellationToken);
+
+    public Task<bool> ConnectForRecoveryAsync(string profileName, string ssid, Func<bool> beforeWrite,
+        Func<CancellationToken, Task<bool>> confirmFallback, CancellationToken token) =>
+        ConnectCoreAsync(profileName, ssid, beforeWrite, confirmFallback, token);
+
+    private async Task<bool> ConnectCoreAsync(string profileName, string ssid, Func<bool>? beforeWrite,
+        Func<CancellationToken, Task<bool>>? confirmFallback, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LastConnectionFailure = null;
         string nativeFailure;
+        var denied = false;
+        bool Authorize()
+        {
+            denied = true;
+            denied = beforeWrite?.Invoke() == false;
+            return !denied;
+        }
         try
         {
-            var accepted = await Task.Run(() => _nativeConnector.TryConnectProfile(profileName, cancellationToken), cancellationToken);
+            var accepted = await Task.Run(() => _nativeConnector.TryConnectProfile(profileName, Authorize, cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            if (denied) return false;
             if (accepted) return true;
             if (_nativeConnector.ConnectionFailureIsFinal)
             {
@@ -211,7 +230,7 @@ public sealed class WifiClient : IWifiClient
             LastConnectionFailure = _nativeConnector.LastConnectionFailure;
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        catch (Exception ex) when (!denied && ex is not OperationCanceledException and not OutOfMemoryException)
         {
             nativeFailure = $"原生 WLAN 请求异常：{ex.Message}";
             if (_nativeConnector.ConnectionFailureIsFinal)
@@ -227,6 +246,8 @@ public sealed class WifiClient : IWifiClient
             LastConnectionFailure = nativeFailure;
             return false;
         }
+        if (confirmFallback is not null && (!await confirmFallback(cancellationToken) || !Authorize())) return false;
+        cancellationToken.ThrowIfCancellationRequested();
         var connected = await _netsh.ConnectProfileAsync(profileName, ssid, cancellationToken);
         if (!connected) LastConnectionFailure = $"{nativeFailure}；{_netsh.LastConnectionFailure ?? "回退连接请求未接受。"}";
         return connected;
@@ -244,5 +265,19 @@ public sealed class WifiClient : IWifiClient
     public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
     {
         return _netsh.DisconnectAsync(cancellationToken);
+    }
+
+    public Task<bool> DisconnectOnInterfaceAsync(string adapterName, CancellationToken cancellationToken = default) =>
+        _netsh.DisconnectOnInterfaceAsync(adapterName, cancellationToken);
+
+    public Task<WifiConnectionInfo> GetConnectionAfterDisconnectAsync(string adapterName, CancellationToken cancellationToken) =>
+        _netsh.GetConnectionAfterDisconnectAsync(adapterName, cancellationToken);
+
+    public async Task<bool> ConnectOnInterfaceAsync(string adapterName, string profileName, string ssid,
+        CancellationToken cancellationToken = default)
+    {
+        var accepted = await _netsh.ConnectOnInterfaceAsync(adapterName, profileName, ssid, cancellationToken);
+        LastConnectionFailure = _netsh.LastConnectionFailure;
+        return accepted;
     }
 }

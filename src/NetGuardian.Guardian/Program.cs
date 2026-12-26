@@ -177,7 +177,16 @@ var useMachineCredentials = string.Equals(
     StringComparison.OrdinalIgnoreCase);
 var portalCredentials = new DpapiPortalCredentialStore(directory, useMachineCredentials);
 var portalAuthenticator = new EdgeCdpPortalAuthenticator();
-MonitorPolicy? ReadHighRiskPolicy() => store.TryLoadPrimary(out var current) ? current.Policy : null;
+AppSettings? ReadRecoverySettings()
+{
+    var blocked = ManualControlRequestStore.Read(directory, DateTimeOffset.UtcNow) is not null
+        || File.Exists(Path.Combine(directory, "stop.request"));
+    if (blocked || !store.TryLoadPrimary(out var current)) return null;
+    WifiProfileAvailability.Apply(current.Profiles, Volatile.Read(ref profileInventory));
+    return current;
+}
+
+MonitorPolicy? ReadHighRiskPolicy() => ReadRecoverySettings()?.Policy;
 using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), commands,
     () => Volatile.Read(ref settings).Policy,
     () => Volatile.Read(ref settings).Profiles,
@@ -189,7 +198,8 @@ using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), c
     networkChanges: new NetworkChangeSource(),
     portalAuthenticator: portalAuthenticator,
     portalCredentials: portalCredentials,
-    isExcluded: ssid => Volatile.Read(ref settings).ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal));
+    isExcluded: ssid => Volatile.Read(ref settings).ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal),
+    recoverySettings: ReadRecoverySettings);
 journal.ObserveIncidents(engine, "后台守护");
 engine.CheckCompleted += (_, e) =>
 {
@@ -365,7 +375,7 @@ try
             {
                 operation = "刷新 Windows 无线配置";
                 var inventory = await wifi.GetProfileInventoryAsync(cancellation.Token);
-                if (inventory.Success) profileInventory = inventory;
+                if (inventory.Success) Volatile.Write(ref profileInventory, inventory);
                 else log.Write($"Windows 无线配置暂不可读取，保留最近有效候选：{inventory.Error}");
                 nextInventoryCheck = DateTimeOffset.UtcNow.AddMinutes(1);
             }

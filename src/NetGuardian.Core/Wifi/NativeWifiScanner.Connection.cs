@@ -8,7 +8,10 @@ public sealed partial class NativeWifiScanner
     public bool ConnectionFailureIsFinal { get; private set; }
     public string? LastConnectionFailure { get; private set; }
 
-    public bool TryConnectProfile(string profileName, CancellationToken cancellationToken = default)
+    public bool TryConnectProfile(string profileName, CancellationToken cancellationToken = default) =>
+        TryConnectProfile(profileName, static () => true, cancellationToken);
+
+    public bool TryConnectProfile(string profileName, Func<bool> beforeWrite, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LastNativeError = null;
@@ -65,6 +68,7 @@ public sealed partial class NativeWifiScanner
                         ProfileName = profileName,
                         BssType = 1
                     };
+                    if (!beforeWrite()) return false;
                     cancellationToken.ThrowIfCancellationRequested();
                     result = WlanConnect(handle, ref interfaceGuid, ref parameters, IntPtr.Zero);
                     if (result != ErrorSuccess) { LastNativeError = result; continue; }

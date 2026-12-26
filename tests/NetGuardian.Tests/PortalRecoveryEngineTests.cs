@@ -371,6 +371,52 @@ public sealed class PortalRecoveryEngineTests
         }
     }
 
+    [Theory]
+    [InlineData("暂停")]
+    [InlineData("撤资格")]
+    [InlineData("改凭据")]
+    [InlineData("改来源")]
+    [InlineData("换接口")]
+    [InlineData("换网")]
+    public async Task 门户认证通知后按最新配置和原出口决定是否仍可提交(string change)
+    {
+        var wifi = new FakeWifiClient { CurrentSsid = "A", ConnectedAdapterName = "无线 2" };
+        var tester = new PortalAwareTester
+        {
+            NextStateBySsid = { ["A"] = (NetworkState.InternetIssue, PortalEvidence.Redirect, new Uri("https://portal.campus.invalid/login")) }
+        };
+        var id = Guid.NewGuid().ToString("N");
+        var profile = CreatePortalProfile("A", 1, id);
+        var credentials = new InMemoryPortalCredentialStore();
+        credentials.Save(id, new("demo", "sample"));
+        var auth = new FakePortalAuthenticator();
+        var policy = Policy(autoSwitch: false);
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => policy, () => [profile],
+            portalAuthenticator: auth, portalCredentials: credentials);
+        var notified = false;
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind != EngineEventKind.RecoveryPortalAuthStarted) return;
+            notified = true;
+            switch (change)
+            {
+                case "暂停": policy.PauseRecoveryUntilUtc = DateTimeOffset.UtcNow.AddHours(1); break;
+                case "撤资格": profile.AutoConnect = false; break;
+                case "改凭据": profile.PortalAuth!.CredentialId = Guid.NewGuid().ToString("N"); break;
+                case "改来源": profile.PortalAuth!.AllowedOrigin = "https://other.invalid"; break;
+                case "换接口": wifi.ConnectedAdapterName = "无线 3"; break;
+                case "换网": wifi.CurrentSsid = "B"; break;
+            }
+        };
+        engine.Start();
+        await engine.CheckNowAsync();
+        Assert.True(notified);
+        Assert.Equal(0, auth.AuthCalls);
+        Assert.Empty(wifi.DisconnectAttempts);
+        Assert.Null(engine.RecoveryCooldownUntilUtc);
+        Assert.Equal(0, engine.FailedRecoveryRounds);
+    }
+
     private sealed class PortalAwareTester : IConnectivityTester
     {
         public Dictionary<string, (NetworkState State, PortalEvidence Evidence, Uri? EntryUri)> NextStateBySsid { get; } = new(StringComparer.Ordinal);

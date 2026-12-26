@@ -168,18 +168,22 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             connectivityTester,
             commandRunner,
             () => _settings.Policy,
-            () => _profiles.ToList(),
+            () => _settings.Profiles,
             highRiskService: new BudgetedRecoveryService(new HighRiskRecoveryService(commandRunner),
                 new RecoveryBudget(dataDirectory),
                 () => TimeSpan.FromMinutes(_settings.Policy.HighRiskCooldownMinutes),
-                authorized: action => RecoveryPlanner.AllowsHighRiskAction(_settings.Policy, action, DateTimeOffset.Now)
+                authorized: action => !Volatile.Read(ref _isNetworkActionRunning)
+                    && RecoveryPlanner.AllowsHighRiskAction(_settings.Policy, action, DateTimeOffset.Now)
                     && _store.TryLoadPrimary(out var saved)
                     && RecoveryPlanner.AllowsHighRiskAction(saved.Policy, action, DateTimeOffset.Now)),
-            highRiskPolicy: () => _store.TryLoadPrimary(out var current) ? current.Policy : null,
+            highRiskPolicy: () => !Volatile.Read(ref _isNetworkActionRunning)
+                && _store.TryLoadPrimary(out var current) ? current.Policy : null,
             networkChanges: new NetworkChangeSource(),
             portalAuthenticator: _portalAuthenticator,
             portalCredentials: _portalCredentials,
-            isExcluded: ssid => _settings.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal))
+            isExcluded: ssid => _settings.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal),
+            recoverySettings: () => !Volatile.Read(ref _isNetworkActionRunning)
+                && _store.TryLoadPrimary(out var latest) ? latest : null)
         {
             WifiValidationTimeout = WifiValidationTimeout,
             WifiRestoreTimeout = WifiRestoreTimeout

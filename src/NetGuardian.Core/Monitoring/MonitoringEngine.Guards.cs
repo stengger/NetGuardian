@@ -1,0 +1,206 @@
+using NetGuardian.Core.Models;
+using NetGuardian.Core.Settings;
+using NetGuardian.Core.Wifi;
+
+namespace NetGuardian.Core.Monitoring;
+
+public sealed partial class MonitoringEngine
+{
+    private readonly Func<AppSettings?>? _recoverySettings;
+
+    // 监控和磁盘的候选需要分别满足条件。未入表的原连接可以软重连，但不能把刚移除的候选当成未入表。
+    private sealed record WifiTarget(string Ssid, string ProfileName, bool Configured, bool Eligible)
+    {
+        public static WifiTarget From(WifiProfile profile) =>
+            new(profile.Ssid, profile.ConnectionProfileName, true, profile.IsRecoveryCandidate);
+
+        public bool Matches(IEnumerable<WifiProfile> profiles)
+        {
+            var current = profiles.Where(p => p.Ssid == Ssid).Take(2).ToArray();
+            return Eligible && (Configured
+                ? current.Length == 1 && From(current[0]) == this
+                : current.Length == 0);
+        }
+    }
+
+    private sealed class RecoveryRound(WifiConnectionInfo? connection, WifiTarget? origin, DateTimeOffset? previous)
+    {
+        public WifiConnectionInfo? Route { get; set; } = connection;
+        public WifiTarget? Origin { get; } = origin;
+        public DateTimeOffset? PreviousAttempt { get; } = previous;
+        public bool Retry { get; set; }
+        public bool Failback { get; set; }
+        public bool Issued { get; set; }
+        public bool Stopped { get; set; }
+        public string? RequestedSsid { get; set; }
+    }
+
+    private RecoveryRound CaptureRound(WifiConnectionInfo? connection)
+    {
+        WifiTarget? target = null;
+        if (connection is { ReadSucceeded: true, Connected: true, Ssid: { Length: > 0 } ssid })
+        {
+            var profile = _profilesProvider().FirstOrDefault(p => p.Ssid == ssid);
+            target = profile is not null ? WifiTarget.From(profile)
+                : new(ssid, connection.WindowsProfileName ?? ssid, false, true);
+        }
+        return new(connection, target, _lastRecoveryAttemptAt);
+    }
+
+    private async Task<WifiConnectionInfo> ReadConnectionAsync(CancellationToken token, string? disconnectedAdapter = null)
+    {
+        using var query = CancellationTokenSource.CreateLinkedTokenSource(token);
+        query.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            query.Token.ThrowIfCancellationRequested();
+            var result = disconnectedAdapter is null
+                ? await _wifi.GetConnectionInfoAsync(query.Token).WaitAsync(query.Token)
+                : await _wifi.GetConnectionAfterDisconnectAsync(disconnectedAdapter, query.Token).WaitAsync(query.Token);
+            query.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new(false, false, Error: ex.GetType().Name);
+        }
+    }
+
+    private static bool SameInterface(WifiConnectionInfo a, WifiConnectionInfo b) =>
+        string.Equals(a.AdapterName, b.AdapterName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool SameRoute(WifiConnectionInfo? expected, WifiConnectionInfo current) =>
+        expected is { ReadSucceeded: true } && current.ReadSucceeded && expected.Connected == current.Connected
+        && SameInterface(expected, current)
+        && (!expected.Connected || RecoveryPlanner.SsidEquals(expected.Ssid, current.Ssid)
+            && expected.WindowsProfileName == current.WindowsProfileName);
+
+    private bool StopRecovery(RecoveryRound round, string reason)
+    {
+        if (!round.Stopped) Observe(IncidentStepKind.Inconclusive, null, reason);
+        round.Stopped = true;
+        return false;
+    }
+
+    // 失败后仅认可原出口或刚发出的请求造成的关联变化，拒绝覆盖新的人工连接。
+    private async Task<bool> ConfirmRouteAsync(RecoveryRound round, CancellationToken token)
+    {
+        var current = await ReadConnectionAsync(token);
+        var expected = round.Route;
+        var requested = round.RequestedSsid;
+        if (SameRoute(expected, current) ||
+            requested is not null && current.ReadSucceeded && expected is not null && SameInterface(expected, current)
+            && (!current.Connected || current.Ssid == requested))
+        {
+            round.Route = current;
+            round.RequestedSsid = null;
+            return true;
+        }
+        return StopRecovery(round, "无线出口已更换或无法确认，停止本轮恢复。");
+    }
+
+    private bool ActionAllowed(RecoveryRound round, CancellationToken token,
+        Func<MonitorPolicy, bool>? enabled = null, WifiTarget? target = null,
+        Func<IEnumerable<WifiProfile>, bool>? validateProfiles = null, WifiTarget? source = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (round.Stopped) return false;
+
+        bool Check(MonitorPolicy policy, IEnumerable<WifiProfile> profiles, Func<string, bool>? excluded)
+        {
+            var now = _time.GetLocalNow();
+            if (!IsMonitoring || policy.IsRecoverySuppressed(now, out _) || enabled?.Invoke(policy) == false)
+                return false;
+            if (!round.Failback)
+            {
+                var decision = RecoveryPlanner.Evaluate(policy, false, IsMonitoring, _failureStreak, round.PreviousAttempt, now);
+                if (decision.Kind != RecoveryDecisionKind.Proceed
+                    && !(round.Retry && decision.Kind == RecoveryDecisionKind.CooldownActive && policy.EnableAutoSwitch))
+                    return false;
+            }
+            if (target is not null && (excluded?.Invoke(target.Ssid) == true || !target.Matches(profiles))) return false;
+            if (source is not null && (excluded?.Invoke(source.Ssid) == true || !source.Matches(profiles))) return false;
+            return validateProfiles?.Invoke(profiles) != false;
+        }
+
+        // 读取磁盘只发生在动作边界。热加载间隙、只读备份、丢失主文件及人工接管都不能给新动作授权。
+        var saved = _recoverySettings?.Invoke();
+        var allowed = (_recoverySettings is null || saved is not null
+                && Check(saved.Policy, saved.Profiles, ssid => saved.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal)))
+            && Check(_policyProvider(), _profilesProvider(), _isExcluded);
+        token.ThrowIfCancellationRequested();
+        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。");
+    }
+
+    private void MarkAction(RecoveryRound round)
+    {
+        if (!round.Issued && !round.Retry && !round.Failback)
+            lock (_lifecycle) _lastRecoveryAttemptAt = _time.GetLocalNow();
+        round.Issued = true;
+    }
+
+    private async Task<bool> ReconnectCurrentAsync(RecoveryRound round, HashSet<string> portalAttempted,
+        DateTimeOffset roundDeadline, CancellationToken token)
+    {
+        if (round.Origin is not { } target || !await ConfirmRouteAsync(round, token)) return false;
+        var route = round.Route!;
+        var adapter = route.AdapterName;
+        if (!route.Connected || route.Ssid != target.Ssid || !NetshWifiClient.IsExactName(adapter)
+            || !NetshWifiClient.IsExactName(target.ProfileName)
+            || route.WindowsProfileName is not null && route.WindowsProfileName != target.ProfileName
+            || SavedWifiProfileImporter.IsTemporaryVerifyProfileName(target.ProfileName)
+            || IsSsidCoolingDown(target.Ssid))
+            return StopRecovery(round, "无法确认原无线接口或系统配置，不执行断开。");
+        if (!ActionAllowed(round, token, p => p.EnableCurrentWifiReconnect, target)) return false;
+
+        // 一旦发出断开，原关联的收尾与新恢复动作分开。直到成对请求结束都持有检查锁。
+        var accepted = false;
+        using (var command = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            command.CancelAfter(WifiRestoreTimeout);
+            token.ThrowIfCancellationRequested();
+            MarkAction(round);
+            try
+            {
+                accepted = await _wifi.DisconnectOnInterfaceAsync(adapter!, command.Token);
+                if (accepted) await DelayAsync(SsidPollInterval, command.Token);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // 超时、取消或退出码读取异常都不能证明 Windows 未执行；仍以实际关联状态决定是否补偿。
+                Observe(IncidentStepKind.Inconclusive, target.Ssid, $"断开命令或等待未确认（{ex.GetType().Name}），复核原接口。");
+            }
+        }
+        using var cleanup = new CancellationTokenSource(WifiRestoreTimeout);
+        try
+        {
+            var after = await ReadConnectionAsync(cleanup.Token, adapter);
+            if (!after.ReadSucceeded || !SameInterface(route, after) || after.Connected && !SameRoute(route, after))
+            {
+                token.ThrowIfCancellationRequested();
+                return StopRecovery(round, "断开后原接口已被接管或状态不明，未发出新的连接请求。");
+            }
+            if (!after.Connected)
+            {
+                round.Route = after;
+                round.RequestedSsid = target.Ssid;
+                accepted = await _wifi.ConnectOnInterfaceAsync(adapter!, target.ProfileName, target.Ssid, cleanup.Token);
+            }
+            token.ThrowIfCancellationRequested();
+            if (!ActionAllowed(round, token, p => p.EnableCurrentWifiReconnect, target)) return false;
+            if (!accepted)
+            {
+                Raise(EngineEventKind.CheckError, "原无线接口未接受软重连请求。");
+                return false;
+            }
+        }
+        catch (OperationCanceledException) when (cleanup.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return StopRecovery(round, "原无线接口收尾超时，当前关联未确认。");
+        }
+
+        return await ConnectAndValidateAsync(round, _policyProvider(), target, WifiRestoreTimeout, token,
+            portalAttempted, roundDeadline, alreadyRequested: true);
+    }
+}

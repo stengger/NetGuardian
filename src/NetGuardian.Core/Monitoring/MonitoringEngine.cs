@@ -4,6 +4,8 @@ using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Portal;
 using NetGuardian.Core.SystemCommands;
+using NetGuardian.Core.Settings;
+using System.Text.Json;
 using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.Core.Monitoring;
@@ -36,7 +38,7 @@ public sealed partial class MonitoringEngine : IDisposable
     private readonly SemaphoreSlim _checkLock = new(1, 1);
     private readonly object _lifecycle = new();
     private readonly Dictionary<string, DateTimeOffset> _failedSsids = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DateTimeOffset> _pausedPortalSince = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? CredentialId, DateTimeOffset Since)> _pausedPortalSince = new(StringComparer.Ordinal);
     private CancellationTokenSource? _activeCheck;
     private ITimer? _timer;
     private int _failureStreak;
@@ -59,7 +61,8 @@ public sealed partial class MonitoringEngine : IDisposable
         IPortalCredentialStore? portalCredentials = null,
         Func<MonitorPolicy, CancellationToken, Task<(bool Healthy, string? AdapterName)>>? wiredInternetProbe = null,
         Func<string, bool>? isExcluded = null,
-        Func<MonitorPolicy?>? highRiskPolicy = null)
+        Func<MonitorPolicy?>? highRiskPolicy = null,
+        Func<AppSettings?>? recoverySettings = null)
     {
         _wifi = wifi;
         _tester = tester;
@@ -67,6 +70,7 @@ public sealed partial class MonitoringEngine : IDisposable
         _highRisk = highRiskService ?? new HighRiskRecoveryService(commands);
         _policyProvider = policyProvider;
         _highRiskPolicy = highRiskPolicy ?? policyProvider;
+        _recoverySettings = recoverySettings;
         _profilesProvider = profilesProvider;
         _isExcluded = isExcluded;
         _time = timeProvider ?? TimeProvider.System;
@@ -283,6 +287,7 @@ public sealed partial class MonitoringEngine : IDisposable
             var policy = _policyProvider();
             ConnectivityReport? report = lightweight ? await TryLightweightCheckAsync(policy, token) : null;
             string? adapterName = null;
+            var round = CaptureRound(null);
             WifiAdapterDiagnostics? wifiDiagnostics = null;
             using var probeDeadline = new CancellationTokenSource(FullProbeTimeout);
             using var probeCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, probeDeadline.Token);
@@ -292,13 +297,16 @@ public sealed partial class MonitoringEngine : IDisposable
                 if (report?.Ok != true)
                 {
                     wifiDiagnostics = await _wifi.GetAdapterDiagnosticsAsync(probeToken).WaitAsync(probeToken);
+                    policy = _policyProvider();
                     // 续试轮只读设备状态，不能借助初始诊断绕过完整恢复冷却。
                     if (_lastBackupSwitchAt is null || !policy.EnableAutoSwitch ||
                         RecoveryPlanner.Evaluate(policy, false, IsMonitoring, _failureStreak,
                         _lastRecoveryAttemptAt, _time.GetLocalNow()).Kind != RecoveryDecisionKind.CooldownActive)
                         wifiDiagnostics = await EnableWifiIfNeededAsync(wifiDiagnostics, probeToken);
                     adapterName = wifiDiagnostics.AdapterName;
-                    report = await CheckWifiAsync(policy, wifiDiagnostics, probeToken);
+                    var connection = await ReadConnectionAsync(probeToken);
+                    round = CaptureRound(connection);
+                    report = await CheckWifiAsync(policy, wifiDiagnostics, probeToken, connection);
                 }
             }
             catch (OperationCanceledException) when (probeDeadline.IsCancellationRequested && !token.IsCancellationRequested)
@@ -332,10 +340,11 @@ public sealed partial class MonitoringEngine : IDisposable
             CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
             token.ThrowIfCancellationRequested();
             if (report.WifiQueryFailed) return;
-            await TryRecoverIfNeededAsync(policy, report, adapterName, wifiDiagnostics, roundDeadline, token);
+            policy = _policyProvider();
+            await TryRecoverIfNeededAsync(round, policy, report, adapterName, wifiDiagnostics, roundDeadline, token);
             if (report.Ok && IsMonitoring && !policy.IsRecoverySuppressed(_time.GetLocalNow(), out _))
             {
-                await TryPrimaryWifiFailbackIfDueAsync(policy, report.CurrentSsid, token);
+                await TryPrimaryWifiFailbackIfDueAsync(round, policy, report.CurrentSsid, token);
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -397,7 +406,7 @@ public sealed partial class MonitoringEngine : IDisposable
         }
     }
 
-    private async Task TryRecoverIfNeededAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName,
+    private async Task TryRecoverIfNeededAsync(RecoveryRound round, MonitorPolicy policy, ConnectivityReport report, string? adapterName,
         WifiAdapterDiagnostics? wifiDiagnostics, DateTimeOffset roundDeadline, CancellationToken cancellationToken)
     {
         var decision = RecoveryPlanner.Evaluate(
@@ -413,7 +422,8 @@ public sealed partial class MonitoringEngine : IDisposable
             if (RecoveryPlanner.ShouldRetryBackupSwitch(decision, latest, _lastBackupSwitchAt,
                 _time.GetLocalNow(), BackupSwitchRetryInterval, explicitPnpFault))
             {
-                await TrySwitchWifiAsync(latest, report.CurrentSsid, cancellationToken, new(StringComparer.Ordinal),
+                round.Retry = true;
+                await TrySwitchWifiAsync(round, latest, report.CurrentSsid, cancellationToken, new(StringComparer.Ordinal),
                     roundDeadline, retry: true);
             }
             return;
@@ -431,12 +441,10 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_lifecycle) _lastRecoveryAttemptAt = _time.GetLocalNow();
-        ResetBackupRetry();
-        await AttemptRecoveryAsync(policy, report, adapterName, wifiDiagnostics, roundDeadline, cancellationToken);
+        await AttemptRecoveryAsync(round, policy, report, adapterName, wifiDiagnostics, roundDeadline, cancellationToken);
     }
 
-    private async Task AttemptRecoveryAsync(MonitorPolicy policy, ConnectivityReport report, string? adapterName,
+    private async Task AttemptRecoveryAsync(RecoveryRound round, MonitorPolicy policy, ConnectivityReport report, string? adapterName,
         WifiAdapterDiagnostics? wifiDiagnostics, DateTimeOffset roundDeadline, CancellationToken cancellationToken)
     {
         var currentSsid = report.CurrentSsid;
@@ -445,11 +453,17 @@ public sealed partial class MonitoringEngine : IDisposable
         var skipCurrentReconnect = false;
         var explicitPnpFault = RecoveryPlanner.IsExplicitPnpDeviceFault(report.State, wifiDiagnostics);
         Raise(EngineEventKind.RecoveryStarted, _failureStreak);
+        if (!ActionAllowed(round, cancellationToken)) return;
+        policy = _policyProvider();
+        ResetBackupRetry();
 
         if (policy.EnableDnsFlush && report.State == NetworkState.DnsIssue)
         {
             attempted = true;
             Raise(EngineEventKind.RecoveryDnsFlush);
+            if (!await ConfirmRouteAsync(round, cancellationToken)
+                || !ActionAllowed(round, cancellationToken, p => p.EnableDnsFlush)) return;
+            MarkAction(round);
             var queryFailed = false;
             var dnsRecovered = await TryRecoveryStepAsync(async () =>
             {
@@ -457,7 +471,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 Raise(EngineEventKind.RecoveryDnsFlushCompleted, result.Ok, result.ExitCode, result.Output);
                 if (!result.Ok) return false;
                 var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(cancellationToken).WaitAsync(cancellationToken);
-                var retest = await ProbeAsync(policy, diagnostics, cancellationToken);
+                var retest = await ProbeAsync(_policyProvider(), diagnostics, cancellationToken);
+                if (!await ConfirmRouteAsync(round, cancellationToken)) return false;
                 ObserveReport(retest, afterAction: true);
                 queryFailed = retest.WifiQueryFailed;
                 if (!retest.Ok) return false;
@@ -471,7 +486,7 @@ public sealed partial class MonitoringEngine : IDisposable
                 CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(retest, 0));
                 return true;
             }, cancellationToken);
-            if (dnsRecovered || queryFailed) return;
+            if (dnsRecovered || queryFailed || round.Stopped) return;
         }
 
         if (report.State == NetworkState.DnsIssue && !string.IsNullOrWhiteSpace(currentSsid) &&
@@ -488,21 +503,20 @@ public sealed partial class MonitoringEngine : IDisposable
                 {
                     connectionUnknown = true;
                     var before = await _wifi.GetConnectionInfoAsync(token).WaitAsync(token);
-                    connectionUnknown = !before.ReadSucceeded;
-                    if (!before.ReadSucceeded || !before.Connected || !RecoveryPlanner.SsidEquals(before.Ssid, currentSsid))
+                    connectionUnknown = !SameRoute(round.Route, before) || !RecoveryPlanner.SsidEquals(before.Ssid, currentSsid);
+                    if (connectionUnknown)
                     {
-                        currentSsid = before.ReadSucceeded && before.Connected ? before.Ssid : null;
+                        StopRecovery(round, "DNS 复测前出口发生变化或未知。");
                         return false;
                     }
                     var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token);
                     var retest = await CheckWifiAsync(policy, diagnostics, token, before);
                     connectionUnknown = true;
                     var after = await _wifi.GetConnectionInfoAsync(token).WaitAsync(token);
-                    connectionUnknown = !after.ReadSucceeded;
-                    if (!after.ReadSucceeded || !after.Connected || !RecoveryPlanner.SsidEquals(after.Ssid, before.Ssid)
-                        || !string.Equals(after.AdapterName, before.AdapterName, StringComparison.OrdinalIgnoreCase))
+                    connectionUnknown = !SameRoute(before, after);
+                    if (connectionUnknown)
                     {
-                        currentSsid = after.ReadSucceeded && after.Connected ? after.Ssid : null;
+                        StopRecovery(round, "DNS 复测期间出口发生变化或未知。");
                         return false;
                     }
                     ObserveReport(retest);
@@ -551,8 +565,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 {
                     attempted = true;
                     var (portalRecovered, pauseOrStopCurrent) = await TryPortalAuthenticateAndVerifyAsync(
-                        policy, currentProfile, report, subTimeout, cancellationToken);
-                    if (portalRecovered) return;
+                        round, policy, currentProfile, report, subTimeout, cancellationToken, round.Route);
+                    if (portalRecovered || round.Stopped) return;
                     skipCurrentReconnect = pauseOrStopCurrent || policy.EnableAutoSwitch;
                 }
                 else
@@ -563,16 +577,13 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         if (!skipCurrentReconnect && policy.EnableCurrentWifiReconnect && !string.IsNullOrWhiteSpace(currentSsid)
-            && AllowsAutomaticConnection(currentSsid) && !IsSsidCoolingDown(currentSsid))
+            && round.Origin is { Eligible: true } && AllowsAutomaticConnection(currentSsid) && !IsSsidCoolingDown(currentSsid))
         {
             attempted = true;
             Raise(EngineEventKind.RecoveryReconnectCurrent, currentSsid);
-            var reconnected = await TryRecoveryStepAsync(async () =>
-            {
-                await _wifi.DisconnectAsync(cancellationToken).WaitAsync(cancellationToken);
-                await DelayAsync(SsidPollInterval, cancellationToken);
-                return await ConnectAndValidateAsync(policy, currentSsid, WifiRestoreTimeout, cancellationToken, portalAttempted, roundDeadline);
-            }, cancellationToken);
+            var reconnected = await TryRecoveryStepAsync(
+                () => ReconnectCurrentAsync(round, portalAttempted, roundDeadline, cancellationToken), cancellationToken);
+            if (round.Stopped || !round.Issued) return;
             RecordProfileResult(policy, currentSsid, reconnected);
             ProfileRecoveryResult?.Invoke(this, new ProfileRecoveryResultEventArgs(currentSsid, reconnected));
             if (reconnected)
@@ -587,12 +598,16 @@ public sealed partial class MonitoringEngine : IDisposable
         bool? nearbyNetworks = null;
         if (policy.EnableAutoSwitch && !explicitPnpFault)
         {
-            var switched = await TrySwitchWifiAsync(policy, currentSsid, cancellationToken, portalAttempted, roundDeadline);
+            var switched = await TrySwitchWifiAsync(round, policy, currentSsid, cancellationToken, portalAttempted, roundDeadline);
             nearbyNetworks = switched.NearbyNetworks;
             attempted |= switched.Attempted;
-            if (switched.Connected) return;
+            if (switched.Connected || round.Stopped) return;
         }
 
+        if (!ActionAllowed(round, cancellationToken)) return;
+        // 已正常完成的空扫描仍需节流，动作前因撤权或换网中止则不占冷却。
+        if (!round.Issued) lock (_lifecycle) _lastRecoveryAttemptAt = _time.GetLocalNow();
+        policy = _policyProvider();
         var fastTrackHighRisk = RecoveryPlanner.ShouldFastTrackHighRisk(policy, report.State, wifiDiagnostics, attempted);
         if (fastTrackHighRisk)
         {
@@ -826,17 +841,20 @@ public sealed partial class MonitoringEngine : IDisposable
         && !_profilesProvider().Any(p => RecoveryPlanner.SsidEquals(p.Ssid, ssid) && !p.ParticipatesInRecovery);
 
     private async Task<bool> ConnectAndValidateAsync(
-        MonitorPolicy policy,
-        string ssid,
+        RecoveryRound round, MonitorPolicy policy,
+        WifiTarget target,
         TimeSpan timeout,
         CancellationToken token,
         HashSet<string>? portalAttempted = null,
         DateTimeOffset? roundDeadline = null,
-        SwitchAttempt? attempt = null)
+        SwitchAttempt? attempt = null,
+        bool alreadyRequested = false,
+        Func<bool>? confirmPrimary = null)
     {
         token.ThrowIfCancellationRequested();
+        var ssid = target.Ssid;
         _lastValidationReport = null;
-        if (!AllowsAutomaticConnection(ssid)) return false;
+        if (!AllowsAutomaticConnection(ssid)) return StopRecovery(round, "自动连接资格已撤销。");
         // 已启动的连接操作必须收尾后才释放检查控制权，避免停止后延迟切网。
         var profile = _profilesProvider().FirstOrDefault(item => RecoveryPlanner.SsidEquals(item.Ssid, ssid));
         using var deadline = new CancellationTokenSource(timeout);
@@ -844,9 +862,32 @@ public sealed partial class MonitoringEngine : IDisposable
         var validationToken = validation.Token;
         try
         {
-            var accepted = profile is not null && profile.ConnectionProfileName != ssid
-                ? await _wifi.ConnectProfileAsync(profile.ConnectionProfileName, ssid, validationToken)
-                : await _wifi.ConnectAsync(ssid, validationToken);
+            var accepted = alreadyRequested;
+            if (!alreadyRequested)
+            {
+                bool BeforeWrite()
+                {
+                    validationToken.ThrowIfCancellationRequested();
+                    if (confirmPrimary is not null ? !confirmPrimary()
+                        : !ActionAllowed(round, validationToken, p => round.Failback ? p.EnablePrimaryFailback : p.EnableAutoSwitch, target))
+                        return StopRecovery(round, "连接请求前策略或候选已变化。");
+                    validationToken.ThrowIfCancellationRequested();
+                    MarkAction(round);
+                    round.RequestedSsid = ssid;
+                    if (attempt is not null) attempt.Issued = true;
+                    return true;
+                }
+                async Task<bool> ConfirmFallback(CancellationToken ct)
+                {
+                    // 没有被原生接口接受的请求不能作为出口已变化的依据。
+                    round.RequestedSsid = null;
+                    return await ConfirmRouteAsync(round, ct);
+                }
+                accepted = await _wifi.ConnectForRecoveryAsync(target.ProfileName, ssid, BeforeWrite,
+                    ConfirmFallback, validationToken);
+                if (!accepted) round.RequestedSsid = null;
+                if (round.Stopped) return false;
+            }
             validationToken.ThrowIfCancellationRequested();
             if (!accepted)
             {
@@ -866,6 +907,10 @@ public sealed partial class MonitoringEngine : IDisposable
                 if (attempt is not null) attempt.Stage = "等待关联";
                 var connection = await WaitForSsidAsync(ssid, timeout, validationToken);
                 if (connection is null) return false;
+                if (round.Route is { AdapterName: not null } expected && !SameInterface(expected, connection))
+                    return StopRecovery(round, "关联接口与请求前的接口不同。");
+                round.Route = connection;
+                round.RequestedSsid = null;
                 if (!associationRecorded)
                 {
                     Observe(IncidentStepKind.WifiAssociated, ssid, connection.AdapterName);
@@ -888,14 +933,17 @@ public sealed partial class MonitoringEngine : IDisposable
                     token.ThrowIfCancellationRequested();
                     if (attempt is not null && roundDeadline <= _time.GetUtcNow())
                         throw new TimeoutException("出口复核超过切换预算。");
-                    var sameRoute = confirmed.ReadSucceeded && confirmed.Connected && RecoveryPlanner.SsidEquals(confirmed.Ssid, ssid)
-                        && string.Equals(confirmed.AdapterName, connection.AdapterName, StringComparison.OrdinalIgnoreCase);
+                    var sameRoute = SameRoute(connection, confirmed);
                     if (sameRoute)
                     {
                         RememberVerifiedWifi(ssid);
                         ObserveReport(report, afterAction: true);
                     }
-                    else Observe(IncidentStepKind.Inconclusive, ssid, "复测后出口已改变或未知", report);
+                    else
+                    {
+                        Observe(IncidentStepKind.Inconclusive, ssid, "复测后出口已改变或未知", report);
+                        round.Stopped = true;
+                    }
                     return sameRoute;
                 }
                 ObserveReport(report);
@@ -916,7 +964,7 @@ public sealed partial class MonitoringEngine : IDisposable
                     {
                         if (attempt is not null) attempt.Stage = "门户认证与复测";
                         var (portalRecovered, _) = await TryPortalAuthenticateAndVerifyAsync(
-                            policy, profile, report, subTimeout, token, connection);
+                            round, policy, profile, report, subTimeout, token, connection);
                         if (attempt is not null && portalRecovered)
                         {
                             attempt.Probe = NetworkState.Healthy.ToString();
@@ -960,9 +1008,9 @@ public sealed partial class MonitoringEngine : IDisposable
         if (profile.PortalAuth is not { CanAutoAuthenticate: true } config) return false;
         lock (_lifecycle)
         {
-            if (_pausedPortalSince.TryGetValue(profile.Ssid, out var pausedAt))
+            if (_pausedPortalSince.TryGetValue(profile.Ssid, out var paused))
             {
-                if (config.LastAuthenticatedAt is { } authAt && authAt > pausedAt)
+                if (config.CredentialId != paused.CredentialId || config.LastAuthenticatedAt is { } authAt && authAt > paused.Since)
                     _pausedPortalSince.Remove(profile.Ssid);
                 else
                     return false;
@@ -972,14 +1020,28 @@ public sealed partial class MonitoringEngine : IDisposable
     }
 
     private async Task<(bool Recovered, bool ShouldSkipCurrentReconnect)> TryPortalAuthenticateAndVerifyAsync(
-        MonitorPolicy policy,
+        RecoveryRound round, MonitorPolicy policy,
         WifiProfile profile,
         ConnectivityReport report,
         TimeSpan timeout,
         CancellationToken cancellationToken,
         WifiConnectionInfo? initialConnection = null)
     {
-        var config = profile.PortalAuth!;
+        var identity = WifiTarget.From(profile);
+        var config = JsonSerializer.Deserialize<PortalAuthConfig>(JsonSerializer.Serialize(profile.PortalAuth!))!;
+        static string Authorization(PortalAuthConfig value)
+        {
+            // 运行时统计可能还未持久化，不参与许可比较；配置新增字段默认参与。
+            var node = JsonSerializer.SerializeToNode(value)!.AsObject();
+            node.Remove(nameof(value.LastAuthenticatedAt));
+            node.Remove(nameof(value.LastAttemptAt));
+            node.Remove(nameof(value.LastFailureSummary));
+            return node.ToJsonString();
+        }
+        var authorization = Authorization(config);
+        bool SamePortal(IEnumerable<WifiProfile> profiles) =>
+            profiles.Any(p => p.Ssid == identity.Ssid && p.PortalAuth is { CanAutoAuthenticate: true } portal
+                && Authorization(portal) == authorization);
         var sanitizedOrigin = report.PortalSanitizedOrigin ?? config.AllowedOrigin;
         PortalCredential? credential = null;
         if (config.Mode == PortalAuthMode.CredentialsForm)
@@ -1002,7 +1064,15 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         IPAddress.TryParse(report.Ipv4, out var wifiAddress);
-        Raise(EngineEventKind.RecoveryPortalAuthStarted, profile.Ssid, sanitizedOrigin);
+        Raise(EngineEventKind.RecoveryPortalAuthStarted, identity.Ssid, sanitizedOrigin);
+        var current = await ReadConnectionAsync(cancellationToken);
+        if (!SameRoute(beforeConnection, current) || !CanAttemptPortalAuth(profile)
+            || !ActionAllowed(round, cancellationToken, target: identity, validateProfiles: SamePortal))
+        {
+            StopRecovery(round, "网页登录配置或连接变化，未提交凭据。");
+            return (false, true);
+        }
+        MarkAction(round);
 
         using var authCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         authCts.CancelAfter(timeout);
@@ -1010,7 +1080,7 @@ public sealed partial class MonitoringEngine : IDisposable
         PortalAuthResult authResult;
         try
         {
-            var request = new PortalAuthRequest(profile.Ssid, config, report.PortalEntryUri, wifiAddress, report.WifiInterfaceIndex);
+            var request = new PortalAuthRequest(identity.Ssid, config, report.PortalEntryUri, wifiAddress, report.WifiInterfaceIndex);
             authResult = await _portalAuthenticator!.AuthenticateAsync(request, credential, authCts.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && authCts.IsCancellationRequested)
@@ -1018,11 +1088,16 @@ public sealed partial class MonitoringEngine : IDisposable
             authResult = new PortalAuthResult(PortalAuthOutcome.TimedOut, $"网页认证超过 {timeout.TotalSeconds:F0} 秒时限。", sanitizedOrigin);
         }
 
-        Raise(EngineEventKind.RecoveryPortalAuthCompleted, profile.Ssid, authResult.Outcome.ToString(), authResult.Detail);
+        Raise(EngineEventKind.RecoveryPortalAuthCompleted, identity.Ssid, authResult.Outcome.ToString(), authResult.Detail);
+        if (!SamePortal(_profilesProvider()))
+        {
+            StopRecovery(round, "网页认证期间配置发生变化，未将结果写入新配置。");
+            return (false, true);
+        }
 
         if (authResult.ShouldPause)
         {
-            lock (_lifecycle) _pausedPortalSince[profile.Ssid] = _time.GetUtcNow();
+            lock (_lifecycle) _pausedPortalSince[identity.Ssid] = (config.CredentialId, _time.GetUtcNow());
             Raise(EngineEventKind.RecoveryPortalAuthPaused, profile.Ssid, authResult.Detail, config.CredentialId);
             return (false, true);
         }
@@ -1037,14 +1112,12 @@ public sealed partial class MonitoringEngine : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         var afterConnection = await _wifi.GetConnectionInfoAsync(cancellationToken).WaitAsync(cancellationToken);
-        var sameRoute = afterConnection.ReadSucceeded
-            && afterConnection.Connected
-            && RecoveryPlanner.SsidEquals(afterConnection.Ssid, profile.Ssid)
-            && string.Equals(afterConnection.AdapterName, beforeConnection.AdapterName, StringComparison.OrdinalIgnoreCase);
+        var sameRoute = SameRoute(beforeConnection, afterConnection);
 
         if (!sameRoute)
         {
-            Observe(IncidentStepKind.Inconclusive, profile.Ssid, "网页认证复测时无线出口已改变或断开", retest);
+            Observe(IncidentStepKind.Inconclusive, identity.Ssid, "网页认证复测时无线出口已改变或断开", retest);
+            round.Stopped = true;
             return (false, true);
         }
 
@@ -1063,8 +1136,11 @@ public sealed partial class MonitoringEngine : IDisposable
             _failureStreak = 0;
             _failedRecoveryRounds = 0;
         }
-        config.LastAuthenticatedAt = _time.GetLocalNow();
-        config.LastFailureSummary = null;
+        if (SamePortal([profile]))
+        {
+            profile.PortalAuth!.LastAuthenticatedAt = _time.GetLocalNow();
+            profile.PortalAuth.LastFailureSummary = null;
+        }
         _previousSwitchFailures.Clear();
         RememberVerifiedWifi(profile.Ssid);
         RecordProfileResult(policy, profile.Ssid, true);
@@ -1080,8 +1156,10 @@ public sealed partial class MonitoringEngine : IDisposable
         if (!IsMonitoring || string.IsNullOrWhiteSpace(target)) return before;
         bool Allowed()
         {
-            var policy = _policyProvider();
-            return RecoveryPlanner.ShouldTryEnableWifi(policy, before) && !policy.IsRecoverySuppressed(_time.GetLocalNow(), out _);
+            bool Enabled(MonitorPolicy policy) => RecoveryPlanner.ShouldTryEnableWifi(policy, before)
+                && !policy.IsRecoverySuppressed(_time.GetLocalNow(), out _);
+            return Enabled(_policyProvider()) && (_recoverySettings is null
+                || _recoverySettings() is { } saved && Enabled(saved.Policy));
         }
 
         if ((_lastAdapterEnableAttemptAt is { } last && _time.GetLocalNow() - last < AdapterEnableCooldown)
@@ -1090,13 +1168,35 @@ public sealed partial class MonitoringEngine : IDisposable
         token.ThrowIfCancellationRequested();
         // 通知订阅方期间可能暂停恢复或撤销授权，跳过时不占用冷却。
         if (!IsMonitoring || !Allowed()) return before;
-        _lastAdapterEnableAttemptAt = _time.GetLocalNow();
+        token.ThrowIfCancellationRequested();
+        var issued = false;
+        var denied = false;
+        bool BeforeWrite()
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsMonitoring || !Allowed())
+            {
+                denied = true;
+                return false;
+            }
+            token.ThrowIfCancellationRequested();
+            if (!issued) _lastAdapterEnableAttemptAt = _time.GetLocalNow();
+            issued = true;
+            return true;
+        }
         string? failure;
         WifiAdapterDiagnostics after;
         try
         {
-            var accepted = await _wifi.TryEnableWifiAdapterAsync(target, token).WaitAsync(token);
-            failure = accepted ? null : _wifi.LastAdapterEnableFailure ?? "启用命令未成功。";
+            var accepted = await _wifi.TryEnableWifiAdapterAsync(target, BeforeWrite, token);
+            token.ThrowIfCancellationRequested();
+            if (denied && !issued)
+            {
+                Observe(IncidentStepKind.Inconclusive, null, "启用无线接口前授权已变化，未发出命令。");
+                return before;
+            }
+            failure = denied ? "启用过程中授权变化，已停止后续操作。" :
+                accepted ? null : _wifi.LastAdapterEnableFailure ?? "启用命令未成功。";
             await DelayAsync(AdapterEnableSettleDelay, token);
             after = await _wifi.GetAdapterDiagnosticsAsync(before.DeviceInstanceId, token).WaitAsync(token);
         }
@@ -1140,17 +1240,7 @@ public sealed partial class MonitoringEngine : IDisposable
     private async Task<ConnectivityReport> CheckWifiAsync(MonitorPolicy policy, WifiAdapterDiagnostics diagnostics,
         CancellationToken token, WifiConnectionInfo? connection = null)
     {
-        if (connection is null)
-        {
-            using var query = CancellationTokenSource.CreateLinkedTokenSource(token);
-            query.CancelAfter(TimeSpan.FromSeconds(8));
-            try { connection = await _wifi.GetConnectionInfoAsync(query.Token).WaitAsync(query.Token); }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                connection = new(false, false, Error: ex.GetType().Name);
-            }
-        }
+        connection ??= await ReadConnectionAsync(token);
         if (connection.ReadSucceeded && connection.Connected && !string.IsNullOrWhiteSpace(connection.AdapterName)
             && !string.Equals(connection.AdapterName, diagnostics.AdapterName, StringComparison.OrdinalIgnoreCase))
         {
@@ -1222,7 +1312,9 @@ public sealed partial class MonitoringEngine : IDisposable
         var deadline = _time.GetLocalNow().Add(timeout);
         while (_time.GetLocalNow() < deadline)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var connection = await _wifi.GetConnectionInfoAsync(cancellationToken).WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (connection.ReadSucceeded && connection.Connected && RecoveryPlanner.SsidEquals(connection.Ssid, ssid))
                 return connection;
 

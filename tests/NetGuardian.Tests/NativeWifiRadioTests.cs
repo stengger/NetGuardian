@@ -70,6 +70,16 @@ public sealed class NativeWifiRadioTests
     }
 
     [Fact]
+    public void 写入首个PHY后撤权不再启用其余无线电()
+    {
+        var written = new List<uint>();
+        var failure = NativeWifiScanner.EnableSoftwareRadios([State(4, 2, 1), State(5, 2, 1)],
+            state => { written.Add(state.PhyIndex); return 0; }, CancellationToken.None, () => written.Count == 0);
+        Assert.Contains("授权", failure);
+        Assert.Equal(4u, Assert.Single(written));
+    }
+
+    [Fact]
     public void 多PHY写入期间取消不再写入后续PHY()
     {
         using var cancellation = new CancellationTokenSource();

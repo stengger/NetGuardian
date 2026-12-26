@@ -372,12 +372,17 @@ internal sealed class FakeWifiClient : IWifiClient
     public List<string> ConnectAttempts { get; } = [];
     public Func<CancellationToken, Task<IReadOnlyList<WifiNetwork>>>? ScanHandler { get; set; }
     public Func<string?>? ReadCurrentSsid { get; set; }
-    public string? ConnectedAdapterName { get; set; }
+    public string? ConnectedAdapterName { get; set; } = "Wi-Fi";
 
     public Func<WifiConnectionInfo>? ReadConnection { get; set; }
+    public Func<CancellationToken, Task<WifiConnectionInfo>>? ReadConnectionAsync { get; set; }
+    public List<string?> DisconnectAttempts { get; } = [];
+    public List<string> TargetedConnectAdapters { get; } = [];
+    public Action? AfterDisconnect { get; set; }
 
     public async Task<WifiConnectionInfo> GetConnectionInfoAsync(CancellationToken cancellationToken = default)
     {
+        if (ReadConnectionAsync is not null) return await ReadConnectionAsync(cancellationToken);
         if (ReadConnection is not null) return ReadConnection();
         var ssid = await GetCurrentSsidAsync(cancellationToken);
         return new(true, !string.IsNullOrWhiteSpace(ssid), ssid, ConnectedAdapterName);
@@ -445,9 +450,23 @@ internal sealed class FakeWifiClient : IWifiClient
     public Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default)
         => Task.FromResult(new WifiProfileDeleteResult(true));
 
-    public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default)
+    public Task<bool> ConnectOnInterfaceAsync(string adapterName, string profileName, string ssid, CancellationToken cancellationToken = default)
     {
+        TargetedConnectAdapters.Add(adapterName);
+        return ConnectProfileAsync(profileName, ssid, cancellationToken);
+    }
+
+    public Task<bool> DisconnectAsync(CancellationToken cancellationToken = default) =>
+        Disconnect(null);
+
+    public Task<bool> DisconnectOnInterfaceAsync(string adapterName, CancellationToken cancellationToken = default) =>
+        Disconnect(adapterName);
+
+    private Task<bool> Disconnect(string? adapterName)
+    {
+        DisconnectAttempts.Add(adapterName);
         CurrentSsid = null;
+        AfterDisconnect?.Invoke();
         return Task.FromResult(true);
     }
 }

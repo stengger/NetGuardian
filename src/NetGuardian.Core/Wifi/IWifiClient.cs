@@ -32,6 +32,8 @@ public interface IWifiClient
     async Task<WifiProfileInventory> GetProfileInventoryAsync(CancellationToken cancellationToken = default) =>
         new(true, await GetProfileNamesAsync(cancellationToken));
     Task<bool> TryEnableWifiAdapterAsync(string? adapterName, CancellationToken cancellationToken = default);
+    Task<bool> TryEnableWifiAdapterAsync(string? adapterName, Func<bool> beforeWrite, CancellationToken token) =>
+        beforeWrite() ? TryEnableWifiAdapterAsync(adapterName, token) : Task.FromResult(false);
     Task<string?> GetSavedPasswordAsync(string ssid, CancellationToken cancellationToken = default);
     /// <summary>创建仅手动、禁止覆盖的临时验证配置，并返回精确接口与配置句柄供回滚删除。</summary>
     Task<WifiSavedProfileHandle?> SaveTemporaryProfileAsync(string profileName, string ssid, string? password,
@@ -42,6 +44,12 @@ public interface IWifiClient
         CancellationToken cancellationToken = default);
     Task<bool> ConnectAsync(string ssid, CancellationToken cancellationToken = default);
     Task<bool> ConnectProfileAsync(string profileName, string ssid, CancellationToken cancellationToken = default);
+
+    // 每次提交新请求前检查授权。原生连接失败后若要回退，先异步复核出口。
+    Task<bool> ConnectForRecoveryAsync(string profileName, string ssid, Func<bool> beforeWrite,
+        Func<CancellationToken, Task<bool>> confirmFallback, CancellationToken token) =>
+        !beforeWrite() ? Task.FromResult(false) : profileName == ssid
+            ? ConnectAsync(ssid, token) : ConnectProfileAsync(profileName, ssid, token);
     /// <summary>按精确接口与配置句柄删除配置并核实归属，不使用通配符。</summary>
     Task<WifiProfileDeleteResult> DeleteExactProfileAsync(WifiSavedProfileHandle handle, CancellationToken cancellationToken = default);
     /// <summary>覆盖既有系统配置后若事务失败，按备份还原原始配置并回读核验。</summary>
@@ -50,4 +58,12 @@ public interface IWifiClient
     /// <summary>清理遗留的 NetGuardian-Verify-* 临时配置。</summary>
     Task<int> CleanupTemporaryProfilesAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
     Task<bool> DisconnectAsync(CancellationToken cancellationToken = default);
+
+    // 自动软重连只能使用原接口。没有精确接口能力时不允许退回无范围限制的命令。
+    Task<bool> DisconnectOnInterfaceAsync(string adapterName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+    Task<bool> ConnectOnInterfaceAsync(string adapterName, string profileName, string ssid,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+    Task<WifiConnectionInfo> GetConnectionAfterDisconnectAsync(string adapterName, CancellationToken cancellationToken) =>
+        GetConnectionInfoAsync(cancellationToken);
 }

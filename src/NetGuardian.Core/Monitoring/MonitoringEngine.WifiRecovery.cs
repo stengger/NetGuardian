@@ -60,15 +60,10 @@ public sealed partial class MonitoringEngine
         _lastBackupSwitchAt = null;
     }
 
-    private bool CanSwitchNow()
-    {
-        var latest = _policyProvider();
-        return IsMonitoring && latest.EnableAutoSwitch && !latest.IsRecoverySuppressed(_time.GetLocalNow(), out _);
-    }
-
     private sealed class SwitchAttempt
     {
         public string Stage { get; set; } = "连接请求";
+        public bool Issued { get; set; }
         public bool Rejected { get; set; }
         public bool BudgetExpired { get; set; }
         public bool PortalReported { get; set; }
@@ -83,7 +78,7 @@ public sealed partial class MonitoringEngine
     }
 
     private async Task<(bool Attempted, bool Connected, bool NearbyNetworks)> TrySwitchWifiAsync(
-        MonitorPolicy policy, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
+        RecoveryRound round, MonitorPolicy policy, string? currentSsid, CancellationToken token, HashSet<string> portalAttempted,
         DateTimeOffset roundDeadline, bool retry = false)
     {
         var started = _time.GetUtcNow();
@@ -94,7 +89,11 @@ public sealed partial class MonitoringEngine
         using var window = CancellationTokenSource.CreateLinkedTokenSource(token);
         if (budget <= TimeSpan.Zero) window.Cancel();
         else window.CancelAfter(budget);
-        var profiles = _profilesProvider().ToArray();
+        var profiles = _profilesProvider().Select(p => new WifiProfile
+        {
+            Ssid = p.Ssid, WindowsProfileName = p.WindowsProfileName, Priority = p.Priority,
+            Enabled = p.Enabled, AutoConnect = p.AutoConnect, CredentialSaved = p.CredentialSaved
+        }).ToArray();
         var scanResult = "扫描未完成";
         var nearbyNetworks = false;
         var visible = 0;
@@ -181,28 +180,29 @@ public sealed partial class MonitoringEngine
                     break;
                 }
                 var ssid = profile.Ssid;
-                if (!CanSwitchNow()) { reason = "监控或自动切换已暂停"; break; }
-                if (!_profilesProvider().Any(p => p.Ssid == ssid && p.IsRecoveryCandidate) || !AllowsAutomaticConnection(ssid))
+                var target = WifiTarget.From(profile);
+                if (!ActionAllowed(round, window.Token, p => p.EnableAutoSwitch, target))
                 {
-                    pending.Dequeue();
-                    if (details.Count < 4) Detail(profile, "配置已变更");
-                    continue;
+                    reason = "监控、自动切换或候选已变更";
+                    break;
                 }
                 Raise(EngineEventKind.RecoverySwitchWifi, ssid);
-                window.Token.ThrowIfCancellationRequested();
-                if (!CanSwitchNow()) { reason = "监控或自动切换已暂停"; break; }
+                if (!await ConfirmRouteAsync(round, window.Token)
+                    || !ActionAllowed(round, window.Token, p => p.EnableAutoSwitch, target))
+                {
+                    reason = "出口、策略或候选已变更";
+                    break;
+                }
+                policy = _policyProvider();
                 var remaining = Remaining();
                 if (remaining <= TimeSpan.Zero) { limited = true; reason = "切换预算耗尽"; break; }
                 var timeout = remaining < WifiValidationTimeout ? remaining : WifiValidationTimeout;
                 var attempt = new SwitchAttempt();
                 var before = _time.GetUtcNow();
                 pending.Dequeue();
-                requests++;
-                _pendingBackupSsids.Remove(ssid);
-                _handledBackupSsids.Add(ssid);
                 try
                 {
-                    connected = await ConnectAndValidateAsync(policy, ssid, timeout, window.Token, portalAttempted,
+                    connected = await ConnectAndValidateAsync(round, policy, target, timeout, window.Token, portalAttempted,
                         switchDeadline, attempt);
                 }
                 catch (OperationCanceledException) when (window.IsCancellationRequested && !token.IsCancellationRequested)
@@ -221,10 +221,24 @@ public sealed partial class MonitoringEngine
                 }
                 finally
                 {
-                    var elapsed = _time.GetUtcNow() - before;
-                    if (!attempt.Rejected || elapsed >= FastRejectionLimit) validations++;
-                    var error = attempt.Error is null ? "" : $"，{Brief(attempt.Error)}";
-                    Detail(profile, $"{attempt.Stage}{(connected ? "成功" : "失败")}，{elapsed.TotalMilliseconds:F0} ms，公网 {attempt.Probe}{error}");
+                    if (attempt.Issued)
+                    {
+                        requests++;
+                        _pendingBackupSsids.Remove(ssid);
+                        _handledBackupSsids.Add(ssid);
+                        var elapsed = _time.GetUtcNow() - before;
+                        if (!attempt.Rejected || elapsed >= FastRejectionLimit) validations++;
+                        var error = attempt.Error is null ? "" : $"，{Brief(attempt.Error)}";
+                        Detail(profile, $"{attempt.Stage}{(connected ? "成功" : "失败")}，{elapsed.TotalMilliseconds:F0} ms，公网 {attempt.Probe}{error}");
+                    }
+                    else Detail(profile, "未发出连接请求");
+                }
+                if (round.Stopped) { reason = "出口、策略或候选已变更"; break; }
+                if (!attempt.Issued)
+                {
+                    reason = "未发出连接请求";
+                    if (attempt.BudgetExpired || window.IsCancellationRequested) { limited = true; break; }
+                    continue;
                 }
                 // 门户复测通过时认证流程已通知订阅者，避免重复累计成功。
                 if (!attempt.PortalReported)
@@ -264,7 +278,7 @@ public sealed partial class MonitoringEngine
         }
         finally
         {
-            if (!connected)
+            if (!connected && (!round.Stopped || requests > 0))
             {
                 _lastBackupSwitchAt = _time.GetLocalNow();
                 if (!retry) _previousSwitchFailures.Clear();
