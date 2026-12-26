@@ -83,8 +83,21 @@ public sealed class ComputerRestartCoordinator(string settingsPath, Func<AppSett
             return true;
         }
 
+        bool DeviceChanged()
+        {
+            Clear();
+            Report(ComputerRestartStage.DeviceChanged);
+            return false;
+        }
+
         async Task<bool> VerifyAsync()
         {
+            if (!Authorized(out _)) { Report(ComputerRestartStage.Suppressed); return false; }
+            if ((await wifi.GetConnectionInfoAsync(token).WaitAsync(token)).Connected) return DeviceChanged();
+            var device = await wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token);
+            if (!fault.Matches(device)) return DeviceChanged();
+
+            // PnP 查询可能耗时。查询期间另一张网卡可能已经联网，预算前后都按最新策略复核出口。
             if (!Authorized(out var policy)) { Report(ComputerRestartStage.Suppressed); return false; }
             checkedWired = policy!.PreferEthernetWhenHealthy;
             if (checkedWired && (await checkWired(policy, token).WaitAsync(token)).Healthy)
@@ -92,14 +105,10 @@ public sealed class ComputerRestartCoordinator(string settingsPath, Func<AppSett
                 Report(ComputerRestartStage.Suppressed);
                 return false;
             }
-            var connection = await wifi.GetConnectionInfoAsync(token).WaitAsync(token);
-            var device = await wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token);
-            if (connection.Connected || !fault.Matches(device))
-            {
-                Clear();
-                Report(ComputerRestartStage.DeviceChanged);
-                return false;
-            }
+            // 有线探测也可能跨越设备更换或管理禁用，前后必须仍是同一故障。
+            if (checkedWired && !fault.Matches(await wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token)))
+                return DeviceChanged();
+            if ((await wifi.GetConnectionInfoAsync(token).WaitAsync(token)).Connected) return DeviceChanged();
             if (!Authorized(out var latest) || !checkedWired && latest!.PreferEthernetWhenHealthy)
             {
                 Report(ComputerRestartStage.Suppressed);

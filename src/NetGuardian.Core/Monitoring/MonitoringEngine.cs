@@ -803,8 +803,23 @@ public sealed partial class MonitoringEngine : IDisposable
             Observe(IncidentStepKind.ActionResult, action, "未执行：恢复策略或授权已变更。");
             return true;
         }
+        async Task VerifyDeviceAsync(CancellationToken token)
+        {
+            WifiAdapterDiagnostics? current;
+            try { current = await _wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { current = null; }
+            var unchanged = fault?.Matches(current) ?? (current is not null && current.HardwareRadioOn != false
+                && current.ProblemCode is null or 0 && string.Equals(current.AdapterName, targetAdapter, StringComparison.OrdinalIgnoreCase));
+            if (unchanged) return;
+            StopRecovery(round, "执行前无法确认同一设备仍报告原故障，停止本轮升级。");
+            throw new RecoveryGuardChangedException();
+        }
+
         async Task VerifyBeforeCommand(CancellationToken token, DateTimeOffset? persisted)
         {
+            // 设备查询和有线探测都可能耗时。探测前后均须确认设备未更换、未禁用且原故障仍在。
+            await VerifyDeviceAsync(token);
             var latest = _highRiskPolicy();
             var ethernet = latest?.PreferEthernetWhenHealthy == true ? latest : _policyProvider();
             var checkedWired = ethernet.PreferEthernetWhenHealthy;
@@ -817,19 +832,13 @@ public sealed partial class MonitoringEngine : IDisposable
                     StopRecovery(round, "执行前发现健康有线出口。", RecoveryOutcome.Suppressed);
                     throw new RecoveryGuardChangedException();
                 }
+                await VerifyDeviceAsync(token);
             }
-            WifiAdapterDiagnostics? current;
-            try { current = await _wifi.GetAdapterDiagnosticsAsync(token).WaitAsync(token); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { current = null; }
             // 无线接口完全消失时，仍可依据独立的 PnP 实例和故障码恢复。其余情形要求确认尚未关联。
             var connection = await ReadConnectionAsync(token);
-            var unchanged = !connection.Connected && (fault?.Matches(current) ?? (connection.ReadSucceeded
-                && current is not null && current.HardwareRadioOn != false && current.ProblemCode is null or 0
-                && string.Equals(current.AdapterName, targetAdapter, StringComparison.OrdinalIgnoreCase)));
-            if (!unchanged)
+            if (connection.Connected || fault is null && !connection.ReadSucceeded)
             {
-                StopRecovery(round, "执行前无法确认同一设备仍报告原故障，停止本轮升级。");
+                StopRecovery(round, "执行前无线接口已连接或无法确认，停止本轮升级。");
                 throw new RecoveryGuardChangedException();
             }
             var final = _highRiskPolicy();

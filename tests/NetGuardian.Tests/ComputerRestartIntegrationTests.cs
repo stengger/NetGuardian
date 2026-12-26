@@ -86,6 +86,7 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         public readonly List<ComputerRestartResult> Results = [];
         public Action<ComputerRestartResult>? OnResult;
         public bool Wired;
+        public Action? OnWiredCheck;
         public AppSettings Settings;
         public string BudgetFile => Path.Combine(Directory, "recovery-budget.json");
 
@@ -125,7 +126,11 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
                 timeProvider: Clock);
             Engine = new(Wifi, Network, Commands, () => Settings.Policy, () => Settings.Profiles, Clock,
                 highRiskService: highRisk, highRiskPolicy: () => Current()?.Policy,
-                wiredInternetProbe: (_, _) => Task.FromResult((Wired, Wired ? "Test" : null)),
+                wiredInternetProbe: (_, _) =>
+                {
+                    OnWiredCheck?.Invoke();
+                    return Task.FromResult((Wired, Wired ? "Test" : null));
+                },
                 recoverySettings: Current, computerRestart: Restart)
             {
                 HighRiskSettleDelay = TimeSpan.Zero, AdapterEnableSettleDelay = TimeSpan.Zero
@@ -505,6 +510,73 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 预留后的设备查询期间出现新出口必须阻止模拟重启(bool ethernet)
+    {
+        using var s = new Scenario(_dir.FullName);
+        await s.BeforeThreshold();
+        var changed = false;
+        s.OnResult = result =>
+        {
+            if (result.Stage != ComputerRestartStage.Reserved) return;
+            s.Wifi.ReadDiagnostics = () =>
+            {
+                // 设备 A 仍报告 Code 10，但系统在等待 PnP 查询期间已取得另一条出口。
+                changed = true;
+                if (ethernet) s.Wired = true;
+                else
+                {
+                    s.Wifi.CurrentSsid = "Backup";
+                    s.Wifi.ConnectedAdapterName = "Wi-Fi 2";
+                }
+                return Fault();
+            };
+        };
+        await s.Check(1);
+        Assert.True(changed);
+        Assert.DoesNotContain("Restart", s.Commands.Calls);
+        Assert.True(s.Restart.Latest!.BudgetReserved);
+        Assert.False(s.Restart.Latest.CommandRequested);
+        Assert.Equal(ethernet ? ComputerRestartStage.Suppressed : ComputerRestartStage.DeviceChanged, s.Restart.Latest.Stage);
+        Assert.False(new RecoveryBudget(s.Directory).TryReserve("ComputerRestart", s.Clock.Now.AddHours(23), TimeSpan.FromHours(24)));
+    }
+
+    [Theory]
+    [InlineData("ComputerRestart", false)]
+    [InlineData("ComputerRestart", true)]
+    [InlineData("Adapter", false)]
+    [InlineData("WlanService", true)]
+    public async Task 有线探测期间故障设备已变更或禁用不得发出新命令(string action, bool disabled)
+    {
+        using var s = new Scenario(_dir.FullName);
+        var changed = false;
+        s.OnWiredCheck = () =>
+        {
+            if (changed || !File.Exists(s.BudgetFile) || !File.ReadAllText(s.BudgetFile).Contains(action, StringComparison.Ordinal)) return;
+            changed = true;
+            s.Wifi.Diagnostics = disabled ? Fault() with { ProblemCode = 22, AdapterEnabled = false } : Fault(AdapterB);
+        };
+        if (action == "ComputerRestart")
+        {
+            await s.BeforeThreshold();
+            await s.Check(1);
+            Assert.Equal(["PnP", "Stop", "Start"], s.Commands.Calls);
+            Assert.True(s.Restart.Latest!.BudgetReserved);
+            Assert.False(s.Restart.Latest.CommandRequested);
+            Assert.Equal(ComputerRestartStage.DeviceChanged, s.Restart.Latest.Stage);
+        }
+        else
+        {
+            await s.Check(0);
+            await s.Check(10);
+            Assert.Equal(action == "Adapter" ? Array.Empty<string>() : ["PnP"], s.Commands.Calls);
+        }
+        Assert.True(changed);
+        Assert.False(s.Restart.RecoveryAttemptsCompleted);
+    }
+
+    [Theory]
     [InlineData("risk")]
     [InlineData("paused")]
     [InlineData("maintenance")]
@@ -791,6 +863,27 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
         Assert.True(changed);
         Assert.Empty(s.Commands.Calls);
         Assert.False(Assert.Single(s.Rounds).Issued);
+    }
+
+    [Theory]
+    [InlineData("Adapter")]
+    [InlineData("WlanService")]
+    public async Task 设备发令前查询期间出现健康有线出口时只保留已经执行的动作(string action)
+    {
+        using var s = new Scenario(_dir.FullName);
+        s.Wifi.ReadDiagnostics = () =>
+        {
+            if (File.Exists(s.BudgetFile) && File.ReadAllText(s.BudgetFile).Contains(action, StringComparison.Ordinal))
+                s.Wired = true;
+            return Fault();
+        };
+        await s.Check(0);
+        await s.Check(10);
+        Assert.True(s.Wired);
+        Assert.Equal(action == "Adapter" ? Array.Empty<string>() : ["PnP"], s.Commands.Calls);
+        Assert.Contains(s.Events, e => e.Kind == EngineEventKind.RecoverySuppressedByHealthyEthernet);
+        Assert.False(s.Restart.RecoveryAttemptsCompleted);
+        Assert.Equal(action == "WlanService", Assert.Single(s.Rounds).Issued);
     }
 
     [Fact]
