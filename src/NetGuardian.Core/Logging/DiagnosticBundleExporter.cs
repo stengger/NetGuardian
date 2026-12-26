@@ -297,6 +297,7 @@ public static class DiagnosticBundleExporter
                 failureStreak = guardian?.FailureStreak ?? 0,
                 failedRecoveryRounds = guardian?.FailedRecoveryRounds ?? 0,
                 deviceFaultSinceUtc = guardian?.DeviceFaultSinceUtc,
+                computerRestart = guardian?.ComputerRestart,
                 recoveryCooldownUntilUtc = guardian?.RecoveryCooldownUntilUtc,
                 highRiskCooldownUntilUtc = guardian?.HighRiskCooldownUntilUtc
             },

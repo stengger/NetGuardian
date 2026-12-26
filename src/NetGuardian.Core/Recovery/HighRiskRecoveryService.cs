@@ -12,6 +12,20 @@ public interface IHighRiskRecoveryService
 {
     Task<SystemCommandResult> RestartWlanServiceAsync(CancellationToken cancellationToken = default);
     Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default);
+
+    // 带预算的实现将此复核放在持久化预留之后。已发出的 stop/disable 仍由原服务负责收尾。
+    async Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
+        CancellationToken cancellationToken)
+    {
+        await verify(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return action switch
+        {
+            "Adapter" when !string.IsNullOrWhiteSpace(target) => await RestartAdapterAsync(target, cancellationToken),
+            "WlanService" => await RestartWlanServiceAsync(cancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        };
+    }
 }
 
 public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
@@ -67,7 +81,7 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
             $"禁用={disable.ExitCode}，启用={enable.ExitCode}。{output}");
     }
 
-    private static bool IsDeviceInstanceId(string value) =>
+    internal static bool IsDeviceInstanceId(string value) =>
         value.Contains('\\') && value.IndexOf('\\') > 0;
 }
 

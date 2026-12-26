@@ -41,7 +41,8 @@ public sealed record GuardianStatus(int ProcessId, DateTimeOffset ProcessStarted
     bool IsChecking, NetGuardian.Core.Models.ConnectivityReport? Report = null, int FailureStreak = 0, DateTimeOffset? NextCheckAt = null,
     int ControlProtocolVersion = 0, string? RunAccountKind = null, int FailedRecoveryRounds = 0,
     DateTimeOffset? DeviceFaultSinceUtc = null, DateTimeOffset? RecoveryCooldownUntilUtc = null,
-    DateTimeOffset? HighRiskCooldownUntilUtc = null, GuardianWifiInventory? WifiInventory = null);
+    DateTimeOffset? HighRiskCooldownUntilUtc = null, GuardianWifiInventory? WifiInventory = null,
+    NetGuardian.Core.Recovery.ComputerRestartResult? ComputerRestart = null);
 
 public static class GuardianStatusStore
 {

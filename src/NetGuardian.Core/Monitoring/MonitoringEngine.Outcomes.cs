@@ -59,7 +59,7 @@ public sealed partial class MonitoringEngine
     }
 
     private async Task<ConnectivityReport?> ProbeDeviceAsync(RecoveryRound round, MonitorPolicy policy,
-        WifiAdapterDiagnostics diagnostics, bool afterAction, CancellationToken token)
+        WifiAdapterDiagnostics diagnostics, bool afterAction, CancellationToken token, string? succeeded = null)
     {
         var before = await ReadConnectionAsync(token);
         var report = await ProbeAsync(policy, diagnostics, token, before);
@@ -71,6 +71,7 @@ public sealed partial class MonitoringEngine
             return null;
         }
         token.ThrowIfCancellationRequested();
+        _computerRestart?.Observe(report.State, diagnostics, _time.GetUtcNow(), succeeded);
         AcceptSample(round, report, afterAction);
         return report;
     }

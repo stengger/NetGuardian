@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Logging;
@@ -115,6 +116,19 @@ public sealed partial class EventJournal
                 Action = action,
                 Ok = networkOk,
                 State = commandOk ? "command-ok" : "command-failed",
+                Severity = "high"
+            });
+        }
+    }
+
+    public void RecordComputerRestart(ComputerRestartResult result)
+    {
+        lock (_syncRoot)
+        {
+            Append(new JournalRecord
+            {
+                Timestamp = result.AtUtc.ToLocalTime(), Type = "computer-restart",
+                Action = result.Stage.ToString(), State = result.ExitCode?.ToString(CultureInfo.InvariantCulture),
                 Severity = "high"
             });
         }

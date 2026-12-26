@@ -2,6 +2,7 @@ using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Settings;
+using NetGuardian.Core.Wifi;
 using Xunit;
 
 namespace NetGuardian.Tests;
@@ -9,6 +10,53 @@ namespace NetGuardian.Tests;
 public sealed class RecoveryBudgetTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "NetGuardian-budget-" + Guid.NewGuid().ToString("N"));
+    private static readonly WifiAdapterDiagnostics Fault = new(@"PCI\TEST\A", true, false, null, null,
+        "设备异常", "", @"PCI\TEST\A", 10);
+
+    [Theory]
+    [InlineData("noId")]
+    [InlineData("swapped")]
+    [InlineData("newCode")]
+    [InlineData("missing")]
+    [InlineData("unknown")]
+    [InlineData("disabled")]
+    [InlineData("clockBack")]
+    [InlineData("sleep")]
+    public void 设备证据中断后不能沿用先前计时和动作(string reason)
+    {
+        var tracker = new DeviceFailureTracker();
+        var now = DateTimeOffset.UtcNow;
+        tracker.Record(NetworkState.AdapterFault, now, Fault);
+        tracker.RecordRecoveryAttempt("Adapter");
+        tracker.RecordRecoveryAttempt("WlanService");
+        Assert.True(tracker.RecoveryAttemptsCompleted);
+        var next = reason switch
+        {
+            "noId" => Fault with { DeviceInstanceId = null },
+            "swapped" => Fault with { DeviceInstanceId = @"USB\OTHER\B" },
+            "newCode" => Fault with { ProblemCode = 43 },
+            "missing" => Fault with { AdapterPresent = false },
+            "disabled" => Fault with { ProblemCode = 22 },
+            "unknown" => null,
+            _ => Fault
+        };
+        var after = reason switch { "clockBack" => now.AddMinutes(-2), "sleep" => now.AddHours(1), _ => now.AddSeconds(20) };
+        tracker.Record(NetworkState.AdapterFault, after, next);
+        Assert.False(tracker.RecoveryAttemptsCompleted);
+        Assert.NotEqual(now, tracker.FailedSince);
+    }
+
+    [Theory]
+    [InlineData("""{"ComputerRestart":"2026-10-18T00:00:00Z","ComputerRestart":"2026-10-10T00:00:00Z"}""")]
+    [InlineData("""{"computerrestart":"2026-10-18T00:00:00Z"}""")]
+    [InlineData("""{"ComputerRestart":"0001-01-01T00:00:00Z"}""")]
+    public void 预算键冲突大小写变化或无效时间不能绕过二十四小时上限(string json)
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(Path.Combine(_directory, "recovery-budget.json"), json);
+        var now = new DateTimeOffset(2026, 10, 18, 2, 0, 0, TimeSpan.Zero);
+        Assert.False(new RecoveryBudget(_directory).TryReserve("ComputerRestart", now, TimeSpan.FromHours(24)));
+    }
 
     [Theory]
     [InlineData(false, true, true, false)]
@@ -30,7 +78,7 @@ public sealed class RecoveryBudgetTests : IDisposable
             }
         };
         var tracker = new DeviceFailureTracker();
-        tracker.Record(NetworkState.AdapterFault, now.AddMinutes(-60));
+        tracker.Record(NetworkState.AdapterFault, now.AddMinutes(-60), Fault);
         tracker.RecordRecoveryAttempt("WlanService");
         tracker.RecordRecoveryAttempt("Adapter");
         Assert.True(ComputerRestartPlanner.ShouldRestart(settings, NetworkState.AdapterFault, tracker.FailedSince, now,
@@ -58,14 +106,14 @@ public sealed class RecoveryBudgetTests : IDisposable
     {
         var tracker = new DeviceFailureTracker();
         var now = DateTimeOffset.UtcNow;
-        tracker.Record(NetworkState.AdapterFault, now);
+        tracker.Record(NetworkState.AdapterFault, now, Fault);
         tracker.RecordRecoveryAttempt("WlanService");
         Assert.False(tracker.RecoveryAttemptsCompleted);
         tracker.RecordRecoveryAttempt("Adapter");
         Assert.True(tracker.RecoveryAttemptsCompleted);
         tracker.Record(state, now);
         Assert.False(tracker.RecoveryAttemptsCompleted);
-        tracker.Record(NetworkState.AdapterFault, now);
+        tracker.Record(NetworkState.AdapterFault, now, Fault);
         tracker.RecordRecoveryAttempt("Adapter");
         Assert.False(tracker.RecoveryAttemptsCompleted);
     }
@@ -74,7 +122,7 @@ public sealed class RecoveryBudgetTests : IDisposable
     public async Task 冷却跳过的动作不能计入整机重启前置条件()
     {
         var tracker = new DeviceFailureTracker();
-        tracker.Record(NetworkState.AdapterFault, DateTimeOffset.UtcNow);
+        tracker.Record(NetworkState.AdapterFault, DateTimeOffset.UtcNow, Fault);
         var budget = new RecoveryBudget(_directory);
         Assert.True(budget.TryReserve("WlanService", DateTimeOffset.UtcNow, TimeSpan.FromHours(1)));
         var service = new BudgetedRecoveryService(new CompletedRecovery(), budget, () => TimeSpan.FromHours(1), tracker.RecordRecoveryAttempt);
@@ -214,7 +262,7 @@ public sealed class RecoveryBudgetTests : IDisposable
     {
         var tracker = new DeviceFailureTracker();
         var now = DateTimeOffset.UtcNow;
-        tracker.Record(NetworkState.AdapterFault, now.AddMinutes(-31));
+        tracker.Record(NetworkState.AdapterFault, now.AddMinutes(-31), Fault);
         Assert.NotNull(tracker.FailedSince);
         tracker.Record(finalState, now);
         Assert.Null(tracker.FailedSince);

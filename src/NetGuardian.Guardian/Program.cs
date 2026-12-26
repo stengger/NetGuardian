@@ -153,7 +153,12 @@ async Task DrainNotificationsAsync()
 var commands = ProcessCommandRunner.CreateWindowsDefault();
 var settings = initialSettings;
 var budget = new RecoveryBudget(directory);
-var deviceFailures = new DeviceFailureTracker();
+var restart = new ComputerRestartCoordinator(settingsPath, () => Volatile.Read(ref settings), budget, result =>
+{
+    journal.RecordComputerRestart(result);
+    log.Write($"整机重启阶段={result.Stage}，已预留预算={result.BudgetReserved}，已请求命令={result.CommandRequested}，"
+        + $"退出码={result.ExitCode?.ToString() ?? "-"}，命令已接受={result.CommandAccepted}，未确认实际重启。");
+});
 var state = "Starting";
 var operation = "启动守护";
 ConnectivityReport? lastReport = null;
@@ -186,8 +191,7 @@ var portalCredentials = new DpapiPortalCredentialStore(directory, useMachineCred
 var portalAuthenticator = new EdgeCdpPortalAuthenticator();
 AppSettings? ReadRecoverySettings()
 {
-    var blocked = ManualControlRequestStore.Read(directory, DateTimeOffset.UtcNow) is not null
-        || File.Exists(Path.Combine(directory, "stop.request"));
+    var blocked = ManualControlRequestStore.BlocksRecovery(directory, DateTimeOffset.UtcNow);
     if (blocked || !store.TryLoadPrimary(out var current)) return null;
     profileInventory.Apply(current);
     return current;
@@ -199,14 +203,13 @@ using var engine = new MonitoringEngine(wifi, new ConnectivityTesterService(), c
     () => Volatile.Read(ref settings).Profiles,
     highRiskService: new BudgetedRecoveryService(new HighRiskRecoveryService(commands), budget,
         () => TimeSpan.FromMinutes(Volatile.Read(ref settings).Policy.HighRiskCooldownMinutes),
-        deviceFailures.RecordRecoveryAttempt,
-        action => RecoveryPlanner.AllowsHighRiskAction(ReadHighRiskPolicy(), action, DateTimeOffset.Now)),
+        authorized: action => RecoveryPlanner.AllowsHighRiskAction(ReadHighRiskPolicy(), action, DateTimeOffset.Now)),
     highRiskPolicy: ReadHighRiskPolicy,
     networkChanges: new NetworkChangeSource(),
     portalAuthenticator: portalAuthenticator,
     portalCredentials: portalCredentials,
     isExcluded: ssid => Volatile.Read(ref settings).ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal),
-    recoverySettings: ReadRecoverySettings);
+    recoverySettings: ReadRecoverySettings, computerRestart: restart);
 journal.ObserveIncidents(engine, "后台守护");
 void Notify(NotificationSettings cfg, AlertNotificationMessage? message)
 {
@@ -230,7 +233,6 @@ engine.CheckCompleted += (_, e) =>
     Volatile.Write(ref state, e.Report.State.ToString());
     Volatile.Write(ref lastReport, e.Report);
     Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);
-    deviceFailures.Record(e.Report.State, DateTimeOffset.UtcNow);
     journal.RecordCheck(e.Report.State, e.Report.Ok);
     baselineStore.TryRecord(e.Report, null);
     log.Write($"{(e.Report.IsLightweight ? "轻量检测" : "完整诊断")}：{e.Report.State}，{e.Report.Summary}");
@@ -363,38 +365,14 @@ try
         var statusWritten = GuardianStatusStore.TryWrite(directory, new GuardianStatus(Environment.ProcessId, processStartedAt,
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : Volatile.Read(ref state), engine.IsChecking,
             Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion,
-            runAccountKind, engine.FailedRecoveryRounds, deviceFailures.FailedSince,
-            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc, profileInventory.Latest),
+            runAccountKind, engine.FailedRecoveryRounds, restart.FailedSince,
+            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc, profileInventory.Latest, restart.Latest),
             out var statusWriteError);
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
         else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");
         statusWriteFailing = !statusWritten;
         operation = "首次探测";
         if (firstCheck.IsCompleted) await firstCheck;
-        operation = "复核设备与 recovery-budget.json";
-        if (!control.IsManualControl && !engine.IsChecking && ComputerRestartPlanner.ShouldRestart(settings,
-            Volatile.Read(ref lastReport)?.State ?? NetworkState.Healthy,
-            deviceFailures.FailedSince, DateTimeOffset.UtcNow,
-            deviceFailures.RecoveryAttemptsCompleted))
-        {
-            // 重启前重新核对设备层，禁止依据恢复前的陈旧报告重启电脑。
-            var fresh = await wifi.GetAdapterDiagnosticsAsync(cancellation.Token);
-            // 设备复核可能耗时，发出重启命令前重新读取磁盘上的最新授权。
-            if (store.TryLoadPrimary(out var restartSettings) && fresh.ProblemCode is > 0 and not 22 && !engine.IsChecking
-                && ComputerRestartPlanner.ShouldRestart(restartSettings, NetworkState.AdapterFault,
-                    deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted)
-                && budget.TryReserve("ComputerRestart", DateTimeOffset.UtcNow, TimeSpan.FromHours(24)))
-            {
-                // 持久化预算也可能耗时，命令前再次核对当前授权与维护时段。
-                if (control.IsManualControl || engine.IsChecking || !store.TryLoadPrimary(out var finalSettings)
-                    || !ComputerRestartPlanner.ShouldRestart(finalSettings, NetworkState.AdapterFault,
-                        deviceFailures.FailedSince, DateTimeOffset.UtcNow, deviceFailures.RecoveryAttemptsCompleted))
-                    continue;
-                log.Write("设备故障持续超过门槛，已预留24小时重启预算；将在60秒后重启电脑。");
-                await commands.RunAsync("shutdown.exe", ["/r", "/t", "60", "/c", "NetGuardian：持续无线设备故障，执行已授权的恢复重启"], cancellation.Token);
-            }
-            else if (fresh.ProblemCode is null or 0 or 22) deviceFailures.Record(NetworkState.Healthy, DateTimeOffset.UtcNow);
-        }
         await Task.Delay(control.IsManualControl ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(5), cancellation.Token);
     }
 }
@@ -416,7 +394,8 @@ finally
         log.Write("后台停止等待超过90秒，放弃等待并释放进程锁，由计划任务负责后续恢复。");
     }
     await DrainNotificationsAsync();
-    try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false, RunAccountKind: runAccountKind)); }
+    try { GuardianStatusStore.Write(directory, new GuardianStatus(Environment.ProcessId, processStartedAt, DateTimeOffset.UtcNow, "Stopped", false,
+        RunAccountKind: runAccountKind, ComputerRestart: restart.Latest)); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"无法记录停止状态：{ex.Message}"); }
 }
 return 0;

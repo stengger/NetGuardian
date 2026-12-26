@@ -49,8 +49,22 @@ public sealed class RecoveryBudget(string directory)
 
     private static Dictionary<string, DateTimeOffset>? Load(string path)
     {
-        if (!File.Exists(path)) return new();
-        try { return JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(path)); }
+        try
+        {
+            // 不用 File.Exists 把权限错误视为首次运行。重复键不能由 JSON 的末项覆盖较新的预算。
+            using var json = JsonDocument.Parse(File.ReadAllText(path));
+            if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
+            var history = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in json.RootElement.EnumerateObject())
+            {
+                if (string.IsNullOrWhiteSpace(property.Name) || property.Value.ValueKind != JsonValueKind.String
+                    || !property.Value.TryGetDateTimeOffset(out var timestamp) || timestamp == default
+                    || !history.TryAdd(property.Name, timestamp)) return null;
+            }
+            // 首次运行没有预算文件。正常预留和损坏重建都至少写一项，空对象无法证明冷却已过。
+            return history.Count == 0 ? null : history;
+        }
+        catch (FileNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
         catch (JsonException) { return null; }
     }
 
@@ -85,7 +99,8 @@ public sealed class RecoveryBudgetDeniedException(string action, RecoveryBudgetR
 }
 
 public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, RecoveryBudget budget, Func<TimeSpan> cooldown,
-    Action<string>? recoveryAttemptCompleted = null, Func<string, bool>? authorized = null) : IHighRiskRecoveryService
+    Action<string>? recoveryAttemptCompleted = null, Func<string, bool>? authorized = null,
+    TimeProvider? timeProvider = null) : IHighRiskRecoveryService
 {
     public Task<SystemCommandResult> RestartWlanServiceAsync(CancellationToken cancellationToken = default) =>
         RunAsync("WlanService", inner.RestartWlanServiceAsync, cancellationToken);
@@ -93,10 +108,14 @@ public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, Reco
     public Task<SystemCommandResult> RestartAdapterAsync(string adapterName, CancellationToken cancellationToken = default) =>
         RunAsync("Adapter", token => inner.RestartAdapterAsync(adapterName, token), cancellationToken);
 
+    public Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
+        CancellationToken cancellationToken) =>
+        RunAsync(action, token => inner.RestartVerifiedAsync(action, target, verify, token), cancellationToken);
+
     private async Task<SystemCommandResult> RunAsync(string action, Func<CancellationToken, Task<SystemCommandResult>> run, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var reservation = budget.Reserve(action, DateTimeOffset.UtcNow, cooldown());
+        var reservation = budget.Reserve(action, (timeProvider ?? TimeProvider.System).GetUtcNow(), cooldown());
         // 未取得预算时动作没有发出，不能伪装成一次普通的命令失败。
         if (!reservation.Granted) throw new RecoveryBudgetDeniedException(action, reservation);
         token.ThrowIfCancellationRequested();
@@ -128,37 +147,4 @@ public static class ComputerRestartPlanner
         DateTimeOffset? failedSince, DateTimeOffset now, int minimumMinutes, bool recoveryAttemptsCompleted = false) =>
         enabled && recoveryAttemptsCompleted && state == NetGuardian.Core.Models.NetworkState.AdapterFault && failedSince is { } since
         && now - since >= TimeSpan.FromMinutes(Math.Max(10, minimumMinutes));
-}
-
-public sealed class DeviceFailureTracker
-{
-    private long _sinceTicks;
-    private int _completedAttempts;
-    public bool RecoveryAttemptsCompleted => Volatile.Read(ref _completedAttempts) == 3;
-
-    public void RecordRecoveryAttempt(string action)
-    {
-        if (FailedSince is null) return;
-        var bit = action switch { "WlanService" => 1, "Adapter" => 2, _ => 0 };
-        Interlocked.Or(ref _completedAttempts, bit);
-    }
-    public DateTimeOffset? FailedSince
-    {
-        get
-        {
-            var ticks = Interlocked.Read(ref _sinceTicks);
-            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
-        }
-    }
-
-    public void Record(NetGuardian.Core.Models.NetworkState state, DateTimeOffset now)
-    {
-        if (state == NetGuardian.Core.Models.NetworkState.AdapterFault)
-            Interlocked.CompareExchange(ref _sinceTicks, now.UtcTicks, 0);
-        else
-        {
-            Interlocked.Exchange(ref _sinceTicks, 0);
-            Interlocked.Exchange(ref _completedAttempts, 0);
-        }
-    }
 }

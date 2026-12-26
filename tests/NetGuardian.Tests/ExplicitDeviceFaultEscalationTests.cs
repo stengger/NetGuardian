@@ -34,6 +34,53 @@ public sealed class ExplicitDeviceFaultEscalationTests : IDisposable
         ProblemCode: 10,
         AdapterEnabled: null);
 
+    [Theory]
+    [InlineData("复测换卡")]
+    [InlineData("回调换卡")]
+    [InlineData("回调改码")]
+    [InlineData("回调恢复")]
+    [InlineData("回调禁用")]
+    [InlineData("回退前换卡")]
+    [InlineData("回退前改码")]
+    public async Task 明确故障改变后不得沿用原设备的恢复授权(string stage)
+    {
+        var fault = Code10Diagnostics();
+        var replacement = fault with { AdapterName = @"USB\OTHER\B", DeviceInstanceId = @"USB\OTHER\B" };
+        var clock = new RecordingTimeProvider();
+        var commands = new FakeCommandRunner();
+        var policy = new MonitorPolicy
+        {
+            ConsecutiveFailuresBeforeRecovery = 1, HighRiskAfterFailedRounds = 1,
+            EnableHighRiskRecovery = true, PreferEthernetWhenHealthy = false
+        };
+        var wifi = new FakeWifiClient { ReadDiagnostics = () => fault };
+        var events = new List<EngineEventKind>();
+        using var engine = new MonitoringEngine(wifi, new FakeConnectivityTester { NextState = NetworkState.AdapterFault },
+            commands, () => policy, () => [], clock)
+        { HighRiskSettleDelay = TimeSpan.Zero };
+        engine.EngineEvent += (_, e) =>
+        {
+            events.Add(e.Kind);
+            if (e.Kind == EngineEventKind.RecoveryStarted && stage == "复测换卡") fault = replacement;
+            if (e.Kind != EngineEventKind.HighRiskActionStarted) return;
+            if (stage.StartsWith("回退前") != (e.Args[0] as string == "WlanService")) return;
+            fault = stage switch
+            {
+                "回调换卡" or "回退前换卡" => replacement,
+                "回调改码" or "回退前改码" => fault with { ProblemCode = 43 },
+                "回调恢复" => fault with { ProblemCode = 0 },
+                "回调禁用" => fault with { ProblemCode = 22, AdapterEnabled = false },
+                _ => fault
+            };
+        };
+        engine.Start();
+        await engine.CheckNowAsync();
+        var expected = stage.StartsWith("回退前") ? 1 : 0;
+        Assert.Equal(expected, commands.Invocations.Count);
+        Assert.Equal(expected, events.Count(e => e == EngineEventKind.HighRiskActionCompleted));
+        if (expected == 1) Assert.Equal("pnputil.exe", commands.Invocations[0].FileName);
+    }
+
     [Fact]
     public async Task 明确代码10故障达到阈值后跳过空转与常规冷却并优先重启设备实例()
     {
@@ -118,7 +165,7 @@ public sealed class ExplicitDeviceFaultEscalationTests : IDisposable
         };
         var commands = new FakeCommandRunner();
         var tracker = new DeviceFailureTracker();
-        tracker.Record(NetworkState.AdapterFault, clock.GetUtcNow());
+        tracker.Record(NetworkState.AdapterFault, clock.GetUtcNow(), Code10Diagnostics());
         var budget = new RecoveryBudget(_tempDir);
         var policy = new MonitorPolicy
         {

@@ -20,6 +20,21 @@ public static class ManualControlRequestStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
+    // 动作边界必须区分“没有接管请求”和“无法读取接管请求”。守护轮询仍按既有协议交接。
+    public static bool BlocksRecovery(string directory, DateTimeOffset now)
+    {
+        try
+        {
+            try { _ = File.GetAttributes(Path.Combine(directory, "stop.request")); return true; }
+            catch (FileNotFoundException) { }
+            var request = JsonSerializer.Deserialize<ManualControlRequest>(AtomicStateFile.Read(PathFor(directory)));
+            // 缺失到期字段会被反序列化为默认时间，不能把不完整的请求当作已经过期。
+            return request is null || request.Id == Guid.Empty || request.ExpiresAt == default || request.ExpiresAt > now;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return true; }
+    }
+
     public static void Write(string directory, ManualControlRequest request)
     {
         var path = PathFor(directory);
