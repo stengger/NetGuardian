@@ -57,7 +57,7 @@ public enum RecoveryOutcome
 
 public sealed class RecoveryCompletedEventArgs(
     RecoveryOutcome outcome, ConnectivityReport report, bool issued, bool retry, string? wifiSuccess,
-    bool verifiedAfterAction = true) : EventArgs
+    bool verifiedAfterAction, bool failureAlreadyReported) : EventArgs
 {
     public RecoveryOutcome Outcome { get; } = outcome;
     public ConnectivityReport Report { get; } = report;
@@ -67,7 +67,7 @@ public sealed class RecoveryCompletedEventArgs(
 
     // 公网自行恢复时更新检测状态，但不把结果归功于未执行的操作。
     public bool ReportSuccess => Issued && verifiedAfterAction && Outcome == RecoveryOutcome.Recovered;
-    public bool ReportFailure => Issued && !Retry && Outcome == RecoveryOutcome.Failed;
+    public bool ReportFailure => Issued && !failureAlreadyReported && Outcome == RecoveryOutcome.Failed;
 }
 
 public sealed class CheckCompletedEventArgs : EventArgs

@@ -9,9 +9,11 @@ public sealed partial class MonitoringEngine
 
     private void RecordIssued(RecoveryRound round, IncidentStepKind kind, string? target, string detail)
     {
-        if (!round.ActionLogged && !round.Retry && !round.Failback)
+        if (!round.Failback && !_attemptLogged)
+        {
+            _attemptLogged = true;
             Observe(IncidentStepKind.RoundStarted, null, $"已达到恢复阈值，连续失败 {_failureStreak} 次");
-        round.ActionLogged = true;
+        }
         Observe(kind, target, detail);
     }
 
@@ -21,8 +23,11 @@ public sealed partial class MonitoringEngine
         round.Latest = report;
         round.Outcome = report.Ok ? RecoveryOutcome.Recovered : null;
         round.WifiSuccess = report.Ok ? wifiSuccess : null;
-        round.VerifiedAfterAction = report.Ok && afterAction && round.Issued;
-        ObserveReport(report, afterAction);
+        round.VerifiedAfterAction = report.Ok && afterAction && round.Issued && !round.Failback;
+        // 主网的计划试探不产生断网事件。原网回滚后仍失败时，另由最终报告确认故障。
+        if (round.Failback && !report.Ok)
+            Observe(IncidentStepKind.ActionResult, report.CurrentSsid, $"回切复测：{report.State} · {report.Summary}", report);
+        else ObserveReport(report, round.VerifiedAfterAction);
     }
 
     private void CompleteRecovery(RecoveryRound round, ConnectivityReport initial)
@@ -47,7 +52,8 @@ public sealed partial class MonitoringEngine
             CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
         }
         var result = new RecoveryCompletedEventArgs(outcome, report, round.Issued, round.Retry, round.WifiSuccess,
-            round.VerifiedAfterAction);
+            round.VerifiedAfterAction, _failureReported);
+        if (result.ReportFailure) _failureReported = true;
         RecoveryCompleted?.Invoke(this, result);
         // 保留已有订阅者使用的分类事件。告警及统计只消费上面的整轮结果。
         if (result.ReportSuccess && result.WifiSuccess is { } wifi) Raise(EngineEventKind.RecoveryWifiConnected, wifi);

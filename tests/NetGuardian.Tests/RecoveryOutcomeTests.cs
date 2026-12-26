@@ -5,6 +5,7 @@ using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Notifications;
 using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Wifi;
+using NetGuardian.Core.SystemCommands;
 using Xunit;
 
 namespace NetGuardian.Tests;
@@ -429,14 +430,21 @@ public sealed class RecoveryOutcomeTests : IDisposable
         Assert.Null(engine.HighRiskCooldownUntilUtc);
     }
 
-    [Fact]
-    public async Task 后一候选出口变化时不重播前一网络的检测结果()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 后一候选出口变化时不沿用前一网络的检测结果或超时(bool firstTimedOut)
     {
         _policy.EnableAutoSwitch = true;
         _wifi.CurrentSsid = "A";
         _profiles.AddRange(new[] { "B", "C" }.Select(s => new WifiProfile { Ssid = s, CredentialSaved = true }));
         _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B", "C"));
-        _wifi.ConnectSucceedsFor.UnionWith(["B", "C"]);
+        _wifi.ConnectHandler = (ssid, _) =>
+        {
+            if (firstTimedOut && ssid == "B") throw new TimeoutException();
+            _wifi.CurrentSsid = ssid;
+            return Task.FromResult(true);
+        };
         using var engine = Create((ssid, _) =>
         {
             if (ssid == "C") _wifi.CurrentSsid = "手动网络";
@@ -446,10 +454,158 @@ public sealed class RecoveryOutcomeTests : IDisposable
         Assert.Equal(["B", "C"], _wifi.ConnectAttempts);
         Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(_rounds).Outcome);
         Assert.Equal("A", Assert.Single(_checks).Report.CurrentSsid);
-        Assert.Single(_profilesRecorded, e => e.Ssid == "B" && !e.Succeeded);
+        var failed = Assert.Single(_profilesRecorded);
+        Assert.Equal("B", failed.Ssid);
+        Assert.False(failed.Succeeded);
         Assert.Equal(1, engine.FailureStreak);
         var incident = Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read());
-        Assert.Contains(incident.Steps, s => s.Kind == IncidentStepKind.Failure && s.Target == "B");
+        Assert.Equal(!firstTimedOut, incident.Steps.Any(s => s.Kind == IncidentStepKind.Failure && s.Target == "B"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 空扫描后首次发令的续试计入尝试且只通知一次(bool healthy)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.RecoveryCooldownSeconds = 300;
+        _profiles.AddRange(new[] { "B", "C" }.Select(name => new WifiProfile { Ssid = name, CredentialSaved = true }));
+        _wifi.CurrentSsid = "A";
+        var visible = "未配置";
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible(visible));
+        _wifi.ConnectSucceedsFor.UnionWith(["B", "C"]);
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(
+            healthy && ssid == "B" ? NetworkState.Healthy : NetworkState.InternetIssue, ssid)));
+        await engine.CheckNowAsync();
+        Assert.Equal(RecoveryOutcome.NotExecuted, Assert.Single(_rounds).Outcome);
+        Assert.Empty(_wifi.ConnectAttempts);
+        var cooldown = engine.RecoveryCooldownUntilUtc;
+        var initialRounds = engine.FailedRecoveryRounds;
+        var journal = new EventJournal(_directory.FullName, _clock);
+        Assert.Equal(new WeeklySummary(1, 0, 0), journal.GetSummary());
+        _clock.Now = _clock.Now.AddSeconds(31);
+        visible = "B";
+        await engine.CheckNowAsync();
+        Assert.True(_rounds[1].Retry);
+        Assert.True(_rounds[1].Issued);
+        Assert.Equal(healthy ? RecoveryOutcome.Recovered : RecoveryOutcome.Failed, _rounds[1].Outcome);
+        Assert.Equal([AlertEventKind.OfflineDetected, healthy ? AlertEventKind.RecoverySucceeded : AlertEventKind.RecoveryFailed],
+            _alerts.Select(alert => alert.EventKind));
+        if (!healthy)
+        {
+            _clock.Now = _clock.Now.AddSeconds(31);
+            visible = "C";
+            await engine.CheckNowAsync();
+            Assert.Equal(["B", "C"], _wifi.ConnectAttempts);
+            Assert.Equal(2, _alerts.Count);
+            Assert.Equal(1, Count(EngineEventKind.RecoveryFailed));
+            Assert.Equal(initialRounds, engine.FailedRecoveryRounds);
+            Assert.Equal(cooldown, engine.RecoveryCooldownUntilUtc);
+        }
+        Assert.Equal(new WeeklySummary(1, 1, healthy ? 1 : 0), journal.GetSummary());
+        var rows = File.ReadLines(Assert.Single(Directory.GetFiles(_directory.FullName, "events-*.jsonl")))
+            .Select(line => System.Text.Json.JsonSerializer.Deserialize<JournalRecord>(line)!)
+            .Where(row => row.Type == "recovery");
+        Assert.Equal(["started", healthy ? "connected" : "failed"], rows.Select(row => row.Action));
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    public async Task 计划回切失败保留试探证据但只在确认原网也失效时记录故障(bool rollbackHealthy, bool rollbackAccepted, bool changed)
+    {
+        _policy.EnablePrimaryFailback = true;
+        _profiles.AddRange(new[] { "B", "A" }.Select((s, i) =>
+            new WifiProfile { Ssid = s, Priority = i + 1, CredentialSaved = true }));
+        _wifi.CurrentSsid = "A";
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("A", "B"));
+        _wifi.ConnectSucceedsFor.Add("B");
+        if (rollbackAccepted) _wifi.ConnectSucceedsFor.Add("A");
+        using var engine = Create((ssid, _) =>
+        {
+            if (changed && _wifi.ConnectAttempts.Count == 2) _wifi.CurrentSsid = "手动网络";
+            return Task.FromResult(Sample(_wifi.ConnectAttempts.Count == 0 || rollbackHealthy && ssid == "A"
+                ? NetworkState.Healthy : NetworkState.InternetIssue, ssid));
+        });
+        await engine.CheckNowAsync();
+        Assert.Equal(["B", "A"], _wifi.ConnectAttempts);
+        Assert.Empty(_rounds);
+        Assert.Equal(2, _checks.Count);
+        Assert.Equal(rollbackHealthy, _checks.Last().Report.Ok);
+        if (changed) Assert.Null(_checks.Last().Report.CurrentSsid);
+        var verifiedOutage = !rollbackHealthy && rollbackAccepted && !changed;
+        var journal = new EventJournal(_directory.FullName, _clock);
+        Assert.Equal(new WeeklySummary(verifiedOutage ? 1 : 0, 0, 0), journal.GetSummary());
+        var incidents = new IncidentHistoryReader([_directory.FullName]).Read();
+        if (verifiedOutage)
+        {
+            var issue = Assert.Single(incidents);
+            Assert.Equal("A", issue.Steps[0].Target);
+            Assert.Equal(IncidentOutcome.Open, issue.Outcome);
+        }
+        else Assert.Empty(incidents);
+        var raw = File.ReadLines(Assert.Single(Directory.GetFiles(_directory.FullName, "events-*.jsonl")))
+            .Select(row => System.Text.Json.JsonSerializer.Deserialize<JournalRecord>(row)!.Incident);
+        Assert.Contains(raw, step => step is { Kind: IncidentStepKind.ActionResult, Target: "B", Evidence.Count: > 0 });
+    }
+
+    [Fact]
+    public async Task 刷新命令尚未返回时已经记录动作但不发布最终结果()
+    {
+        _policy.EnableDnsFlush = true;
+        _wifi.CurrentSsid = "A";
+        var pending = new TaskCompletionSource<SystemCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _commands.PendingResult = pending.Task;
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.DnsIssue, ssid)));
+        var check = engine.CheckNowAsync();
+        try
+        {
+            Assert.Single(_commands.Invocations);
+            Assert.Empty(_rounds);
+            var incident = Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read());
+            Assert.Single(incident.Steps, s => s.Kind == IncidentStepKind.ActionStarted && s.Target == "DNS");
+        }
+        finally
+        {
+            pending.SetResult(new(1, "测试失败"));
+            await check.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        Assert.True(Assert.Single(_rounds).ReportFailure);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    public async Task 网关可达时刷新只复测一次且命令失败不冒认恢复(int exitCode, bool healthy)
+    {
+        _policy.EnableDnsFlush = true;
+        _wifi.CurrentSsid = "A";
+        _commands.ExitCode = exitCode;
+        var probes = 0;
+        using var engine = Create((ssid, _) =>
+        {
+            var sample = Sample(++probes > 1 && healthy ? NetworkState.Healthy : NetworkState.DnsIssue, ssid);
+            sample.Probes.Add(new("Gateway ping", true, 1, "本地网关"));
+            return Task.FromResult(sample);
+        });
+        await engine.CheckNowAsync();
+        Assert.Equal(2, probes);
+        Assert.Single(_commands.Invocations);
+        var result = Assert.Single(_rounds);
+        Assert.True(result.Issued);
+        Assert.Equal(healthy, result.Report.Ok);
+        Assert.Equal(healthy && exitCode == 0, result.ReportSuccess);
+        Assert.Equal(!healthy, result.ReportFailure);
+        Assert.Equal(healthy && exitCode == 0 ? 1 : 0, _alerts.Count(m => m.EventKind == AlertEventKind.RecoverySucceeded));
+        Assert.Equal(new WeeklySummary(1, 1, healthy && exitCode == 0 ? 1 : 0),
+            new EventJournal(_directory.FullName, _clock).GetSummary());
+        var issue = Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read());
+        Assert.Equal(!healthy ? IncidentOutcome.Open : exitCode == 0
+            ? IncidentOutcome.RecoveredAfterAction : IncidentOutcome.CauseUnknown, issue.Outcome);
     }
 
     [Fact]
@@ -532,6 +688,13 @@ public sealed class RecoveryOutcomeTests : IDisposable
             _alerts.Select(m => m.EventKind));
         Assert.Single(_checks, check => check.Report.Ok);
         Assert.Same(_rounds.Last().Report, _checks.Last().Report);
+        var journal = new EventJournal(_directory.FullName, _clock);
+        Assert.Equal(new WeeklySummary(1, 1, 1), journal.GetSummary());
+        // 开始与结果跨越滚动窗口时，成功率只以窗口内开始的轮次为准，原始回放仍保留成功。
+        _clock.Now = _clock.Now.AddDays(7).AddSeconds(-45);
+        Assert.Equal(new WeeklySummary(0, 0, 0), journal.GetSummary());
+        Assert.Equal(IncidentOutcome.RecoveredAfterAction,
+            Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read()).Outcome);
         Assert.Equal(0, engine.FailedRecoveryRounds);
     }
 }

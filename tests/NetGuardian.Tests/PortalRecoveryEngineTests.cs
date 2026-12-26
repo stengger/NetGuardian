@@ -43,6 +43,55 @@ public sealed class PortalRecoveryEngineTests
     };
 
     [Fact]
+    public async Task 认证器确认原网已联网且从未提交时仅视为自行恢复()
+    {
+        var wifi = new FakeWifiClient { CurrentSsid = "校园" };
+        var tester = new PortalAwareTester();
+        tester.NextStateBySsid["校园"] = (NetworkState.InternetIssue, PortalEvidence.Redirect, new("https://portal.campus.invalid/login"));
+        var id = Guid.NewGuid().ToString("N");
+        var credentials = new InMemoryPortalCredentialStore();
+        credentials.Save(id, new("demo", "demo"));
+        var profile = CreatePortalProfile("校园", 1, id);
+        var auth = new FakePortalAuthenticator
+        {
+            OnAuthenticate = _ =>
+            {
+                tester.NextStateBySsid["校园"] = (NetworkState.Healthy, PortalEvidence.None, null);
+                return Task.FromResult(new PortalAuthResult(PortalAuthOutcome.AlreadyOnline, "已联网"));
+            }
+        };
+        using var engine = new MonitoringEngine(wifi, tester, new FakeCommandRunner(), () => Policy(), () => [profile],
+            portalAuthenticator: auth, portalCredentials: credentials);
+        var directory = Directory.CreateTempSubdirectory("NetGuardian-already-online-");
+        try
+        {
+            var journal = new EventJournal(directory.FullName);
+            journal.ObserveIncidents(engine, "模拟桌面");
+            var rounds = new List<RecoveryCompletedEventArgs>();
+            var profiles = new List<ProfileRecoveryResultEventArgs>();
+            engine.RecoveryCompleted += (_, e) => rounds.Add(e);
+            engine.ProfileRecoveryResult += (_, e) => profiles.Add(e);
+            engine.Start();
+            await engine.CheckNowAsync();
+            var result = Assert.Single(rounds);
+            Assert.True(result.Report.Ok);
+            Assert.False(result.Issued);
+            Assert.False(result.ReportSuccess);
+            Assert.Null(result.WifiSuccess);
+            Assert.Empty(profiles);
+            Assert.Null(profile.PortalAuth!.LastAuthenticatedAt);
+            Assert.Equal(0, engine.FailureStreak);
+            Assert.Equal(new WeeklySummary(1, 0, 0), journal.GetSummary());
+            Assert.Equal(IncidentOutcome.NaturalRecovery, Assert.Single(new IncidentHistoryReader([directory.FullName]).Read()).Outcome);
+        }
+        finally
+        {
+            engine.Stop();
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task 当前网门户原地认证成功并经公网复测确认时不触发切网()
     {
         var wifi = new FakeWifiClient { CurrentSsid = "CampusNet" };

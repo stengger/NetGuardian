@@ -35,7 +35,6 @@ public sealed partial class MonitoringEngine
         public DateTimeOffset? PreviousAttempt { get; } = previous;
         public bool Started { get; set; }
         public bool AwaitingDeviceThreshold { get; set; }
-        public bool ActionLogged { get; set; }
         public RecoveryOutcome? Outcome { get; set; }
         public ConnectivityReport? Latest { get; set; }
         public string? WifiSuccess { get; set; }

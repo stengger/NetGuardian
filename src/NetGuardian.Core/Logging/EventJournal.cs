@@ -142,16 +142,42 @@ public sealed partial class EventJournal
         IReadOnlyList<IncidentSummary> incidents;
         lock (_summaryReader) incidents = _summaryReader.Read();
         var episodes = incidents.Count(i => i.StartedAt >= cutoff && i.StartedAt <= now);
-        var steps = incidents.SelectMany(i => i.Steps).Where(s => s.At >= cutoff && s.At <= now);
-        var attempts = steps.Count(s => s.Kind == IncidentStepKind.RoundStarted);
-        var successes = steps.Count(s => s.Kind == IncidentStepKind.PublicVerified && s.AfterAction);
+        var attempts = 0;
+        var successes = 0;
+        // 以轮次开始时间归属统计窗口。跨窗和进程交接的原始结果仍保留在回放中。
+        foreach (var incident in incidents)
+        {
+            string? session = null;
+            foreach (var step in incident.Steps)
+            {
+                if (step.At < cutoff || step.At > now) continue;
+                if (step.Kind == IncidentStepKind.RoundStarted)
+                {
+                    attempts++;
+                    session = step.Session;
+                }
+                else if (step.Kind == IncidentStepKind.PublicVerified && step.AfterAction && step.Session == session)
+                    successes++;
+            }
+        }
 
-        // v1 只有汇总动作，在原口径中保留。v2 的兼容行不能再次计入。
+        // v1 没有轮次标识。普通失败后还可能升级设备恢复，同一轮最多承认一次成功。
+        var pending = false;
         foreach (var record in ReadRecords(cutoff, now))
         {
-            if (record.Schema is not null || record.Type != "recovery") continue;
-            if (record.Action == "started") attempts++;
-            if (record.Action == "connected") successes++;
+            if (record.Schema is not null) continue;
+            if (record.Type == "check" && record.Ok == true) pending = false;
+            if (record.Type != "recovery") continue;
+            if (record.Action == "started")
+            {
+                attempts++;
+                pending = true;
+            }
+            else if (record.Action == "connected" && pending)
+            {
+                successes++;
+                pending = false;
+            }
         }
         return new WeeklySummary(episodes, attempts, successes);
     }

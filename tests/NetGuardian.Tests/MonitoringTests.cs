@@ -356,12 +356,14 @@ internal sealed class FakeCommandRunner : ISystemCommandRunner
     public List<(string FileName, string Args)> Invocations { get; } = [];
 
     public Action<string>? OnRun { get; set; }
+    public int ExitCode { get; set; }
+    public Task<SystemCommandResult>? PendingResult { get; set; }
 
     public Task<SystemCommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
     {
         Invocations.Add((fileName, string.Join(' ', arguments)));
         OnRun?.Invoke(fileName);
-        return Task.FromResult(new SystemCommandResult(0, ""));
+        return PendingResult ?? Task.FromResult(new SystemCommandResult(ExitCode, ""));
     }
 }
 

@@ -10,6 +10,9 @@ public sealed partial class MonitoringEngine
     private readonly HashSet<string> _handledBackupSsids = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pendingBackupSsids = new(StringComparer.Ordinal);
     private DateTimeOffset? _lastBackupSwitchAt;
+    // 首轮可能只扫描，冷却期内实际发出的首个动作仍须计入同一轮次。
+    private bool _attemptLogged;
+    private bool _failureReported;
     internal TimeSpan BackupSwitchRetryInterval { get; set; } = TimeSpan.FromSeconds(30);
     private const int MaxWifiSwitchAttempts = 3;
     private static readonly TimeSpan RecentWifiLifetime = TimeSpan.FromMinutes(15);
@@ -58,6 +61,8 @@ public sealed partial class MonitoringEngine
         _handledBackupSsids.Clear();
         _pendingBackupSsids.Clear();
         _lastBackupSwitchAt = null;
+        _attemptLogged = false;
+        _failureReported = false;
     }
 
     private sealed class SwitchAttempt

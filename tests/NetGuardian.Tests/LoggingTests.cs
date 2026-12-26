@@ -155,6 +155,42 @@ public sealed class EventJournalTests : IDisposable
         Assert.Equal(new WeeklySummary(1, 1, 1), journal.GetSummary());
     }
 
+    [Fact]
+    public void 旧版结果落入新窗口时不重复计入已过期的尝试()
+    {
+        var clock = new JournalClock(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
+        var journal = new EventJournal(_dir, clock);
+        journal.RecordCheck(NetworkState.DnsIssue, false);
+        journal.RecordRecoveryStarted(1);
+        clock.Now = clock.Now.AddMinutes(1);
+        journal.RecordRecoveryResult(true, "测试网络");
+        journal.RecordCheck(NetworkState.Healthy, true);
+        Assert.Equal(new WeeklySummary(1, 1, 1), journal.GetSummary());
+        clock.Now = clock.Now.AddDays(7).AddSeconds(-30);
+        Assert.Equal(new WeeklySummary(0, 0, 0), journal.GetSummary());
+    }
+
+    [Fact]
+    public void 旧版已开启的轮次仅接纳一次升级恢复结果且忽略孤立结果()
+    {
+        var clock = new JournalClock(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
+        var journal = new EventJournal(_dir, clock);
+        journal.RecordRecoveryResult(true, "孤立结果");
+        journal.RecordCheck(NetworkState.WifiDisconnected, false);
+        journal.RecordRecoveryStarted(1);
+        // 旧版的普通恢复失败后，设备升级成功仍属于同一轮。
+        journal.RecordRecoveryResult(false, null);
+        File.AppendAllText(Path.Combine(_dir, "events-202612.jsonl"),
+            """{"ts":"2026-12-01T12:00:00Z","type":"recovery","action":"connected","severity":"high"}""" + Environment.NewLine);
+        journal.RecordRecoveryResult(true, "重复结果");
+        journal.RecordCheck(NetworkState.Healthy, true);
+        journal.RecordRecoveryStarted(2);
+        clock.Now = clock.Now.AddHours(1); // 健康记录按小时采样，确保恢复边界确实落盘。
+        journal.RecordCheck(NetworkState.Healthy, true);
+        journal.RecordRecoveryResult(true, "已结束");
+        Assert.Equal(new WeeklySummary(1, 2, 1), journal.GetSummary());
+    }
+
     private sealed class JournalClock(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = now;

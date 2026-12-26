@@ -238,6 +238,8 @@ public sealed partial class MonitoringEngine
             () => ConnectAndValidateAsync(round, origin, budget, cancellationToken, alreadyRequested: true),
             cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        if (!rolledBack && !round.Stopped && round.Latest is { Ok: false })
+            await ConfirmRouteAsync(round, cancellationToken);
         PublishFailbackReport(round, effectiveSsid, rolledBack);
         Raise(rolledBack ? EngineEventKind.PrimaryFailbackRolledBack : EngineEventKind.PrimaryFailbackRollbackFailed,
             target.Ssid, effectiveSsid);
@@ -292,6 +294,7 @@ public sealed partial class MonitoringEngine
                 Summary = "主网回切与备用网回滚均未确认联网" };
         healthy = report.Ok;
         if (healthy) PublishProfileResult(ssid, true);
+        else ObserveReport(report);
         lock (_lifecycle)
         {
             _lastCheckHealthy = healthy;

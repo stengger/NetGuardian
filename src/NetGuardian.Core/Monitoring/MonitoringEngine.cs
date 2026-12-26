@@ -501,18 +501,20 @@ public sealed partial class MonitoringEngine : IDisposable
         var policy = _policyProvider();
         ResetBackupRetry();
 
+        var dnsRetested = false;
         if (policy.EnableDnsFlush && report.State == NetworkState.DnsIssue)
         {
             attempted = true;
             Raise(EngineEventKind.RecoveryDnsFlush);
             if (!await ConfirmRouteAsync(round, cancellationToken)
                 || !ActionAllowed(round, cancellationToken, p => p.EnableDnsFlush)) return;
-            MarkAction(round);
             var queryFailed = false;
             var dnsRecovered = await TryRecoveryStepAsync(round, async () =>
             {
-                var command = _commands.RunAsync("ipconfig.exe", ["/flushdns"], cancellationToken);
-                RecordIssued(round, IncidentStepKind.ActionStarted, "DNS", "刷新 DNS 缓存");
+                Task<SystemCommandResult> command;
+                MarkAction(round);
+                try { command = _commands.RunAsync("ipconfig.exe", ["/flushdns"], cancellationToken); }
+                finally { RecordIssued(round, IncidentStepKind.ActionStarted, "DNS", "刷新 DNS 缓存"); }
                 var result = await command.WaitAsync(cancellationToken);
                 Raise(EngineEventKind.RecoveryDnsFlushCompleted, result.Ok, result.ExitCode, result.Output);
                 if (!result.Ok) return false;
@@ -526,6 +528,7 @@ public sealed partial class MonitoringEngine : IDisposable
                     round.Outcome = RecoveryOutcome.Inconclusive;
                     return false;
                 }
+                dnsRetested = true;
                 queryFailed = retest.WifiQueryFailed;
                 AcceptSample(round, retest, afterAction: true);
                 return retest.Ok;
@@ -533,7 +536,7 @@ public sealed partial class MonitoringEngine : IDisposable
             if (dnsRecovered || queryFailed || round.Stopped) return;
         }
 
-        if (report.State == NetworkState.DnsIssue && !string.IsNullOrWhiteSpace(currentSsid) &&
+        if (!dnsRetested && report.State == NetworkState.DnsIssue && !string.IsNullOrWhiteSpace(currentSsid) &&
             report.Probes.Any(probe => probe.Name == "Gateway ping" && probe.Ok))
         {
             var connectionUnknown = false;
@@ -563,7 +566,8 @@ public sealed partial class MonitoringEngine : IDisposable
                         StopRecovery(round, "DNS 复测期间出口发生变化或未知。");
                         return false;
                     }
-                    AcceptSample(round, retest, afterAction: round.Issued);
+                    // 未刷新或刷新命令失败后自愈不能记作命令修复。
+                    AcceptSample(round, retest, afterAction: false);
                     return retest.Ok;
                 }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -1266,8 +1270,8 @@ public sealed partial class MonitoringEngine : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        AcceptSample(round, retest, afterAction: true, identity.Ssid);
-        if (SamePortal([profile]))
+        AcceptSample(round, retest, afterAction: round.Issued, round.Issued ? identity.Ssid : null);
+        if (authResult.Outcome == PortalAuthOutcome.Submitted && SamePortal([profile]))
         {
             profile.PortalAuth!.LastAuthenticatedAt = _time.GetLocalNow();
             profile.PortalAuth.LastFailureSummary = null;
