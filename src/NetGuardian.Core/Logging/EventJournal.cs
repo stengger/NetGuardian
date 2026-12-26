@@ -105,7 +105,7 @@ public sealed partial class EventJournal
         }
     }
 
-    public void RecordHighRisk(string action, bool commandOk, bool? networkOk)
+    public void RecordHighRisk(string action, bool? commandOk, bool? networkOk)
     {
         lock (_syncRoot)
         {
@@ -115,7 +115,7 @@ public sealed partial class EventJournal
                 Type = "high-risk",
                 Action = action,
                 Ok = networkOk,
-                State = commandOk ? "command-ok" : "command-failed",
+                State = commandOk switch { true => "command-ok", false => "command-failed", null => "command-unknown" },
                 Severity = "high"
             });
         }

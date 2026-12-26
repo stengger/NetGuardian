@@ -33,6 +33,20 @@ public sealed class PersistedEventLogReaderTests : IDisposable
     }
 
     [Fact]
+    public void 命令结果未知与命令失败在回放时分别显示()
+    {
+        Write("events-202611.jsonl", """
+{"ts":"2026-11-15T09:00:11+08:00","type":"high-risk","action":"Adapter","ok":true,"state":"command-unknown","severity":"high"}
+{"ts":"2026-11-15T09:00:12+08:00","type":"high-risk","action":"Adapter","ok":true,"state":"command-failed","severity":"high"}
+""" + "\n");
+        var rows = Reader().Read().Entries;
+        Assert.Equal(2, rows.Count);
+        Assert.Contains("未确认", rows[0].DisplayMessage);
+        Assert.DoesNotContain("命令失败", rows[0].DisplayMessage);
+        Assert.Contains("命令失败", rows[1].DisplayMessage);
+    }
+
+    [Fact]
     public void 历史切换与重连尝试在大量例行检测后仍可从恢复历史读取()
     {
         Write("app-20261116.log", "2026-11-16 18:30:00 +08:00  RecoverySwitchWifi：办公网络\n" +

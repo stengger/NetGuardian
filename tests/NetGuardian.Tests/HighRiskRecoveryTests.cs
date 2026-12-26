@@ -1,6 +1,7 @@
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Recovery;
+using NetGuardian.Core.SystemCommands;
 using Xunit;
 
 namespace NetGuardian.Tests;
@@ -61,6 +62,37 @@ public class HighRiskPlannerTests
 
 public class HighRiskRecoveryServiceTests
 {
+    [Fact]
+    public async Task 记录动作异常也不能提前结束仍在进行的服务恢复()
+    {
+        var runner = new PendingStopRunner();
+        IHighRiskRecoveryService service = new HighRiskRecoveryService(runner);
+        var request = service.RestartVerifiedAsync("WlanService", null, _ => Task.CompletedTask,
+            CancellationToken.None, () => throw new IOException("日志异常"));
+        try
+        {
+            Assert.False(request.IsCompleted);
+            Assert.Equal(["stop WlanSvc"], runner.Commands);
+        }
+        finally { runner.Resume.TrySetResult(new(0, "")); }
+        await Assert.ThrowsAsync<IOException>(() => request.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(["stop WlanSvc", "start WlanSvc"], runner.Commands);
+    }
+
+    private sealed class PendingStopRunner : ISystemCommandRunner
+    {
+        public readonly TaskCompletionSource<SystemCommandResult> Resume =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly List<string> Commands = [];
+
+        public Task<SystemCommandResult> RunAsync(
+            string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(string.Join(" ", arguments));
+            return Commands.Count == 1 ? Resume.Task : Task.FromResult(new SystemCommandResult(0, ""));
+        }
+    }
+
     [Fact]
     public async Task RestartWlanService_StopsThenStarts()
     {

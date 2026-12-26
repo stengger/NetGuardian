@@ -15,16 +15,25 @@ public interface IHighRiskRecoveryService
 
     // 带预算的实现将此复核放在持久化预留之后。已发出的 stop/disable 仍由原服务负责收尾。
     async Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action? dispatched = null)
     {
         await verify(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return action switch
+        var operation = action switch
         {
-            "Adapter" when !string.IsNullOrWhiteSpace(target) => await RestartAdapterAsync(target, cancellationToken),
-            "WlanService" => await RestartWlanServiceAsync(cancellationToken),
+            "Adapter" when !string.IsNullOrWhiteSpace(target) => RestartAdapterAsync(target, cancellationToken),
+            "WlanService" => RestartWlanServiceAsync(cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(action))
         };
+        // 已交给执行器即为尝试。任务随后可能因中途取消、超时或异常而没有命令返回值。
+        SystemCommandResult result;
+        try { dispatched?.Invoke(); }
+        finally
+        {
+            // 观察者异常也不能提前释放监控锁，把尚未重启的服务或网卡留给下一轮。
+            result = await operation;
+        }
+        return result;
     }
 }
 
@@ -88,8 +97,8 @@ public sealed class HighRiskRecoveryService : IHighRiskRecoveryService
 public sealed record HighRiskAlert(
     DateTimeOffset Timestamp,
     string Action,
-    bool CommandOk,
-    bool NetworkOkAfter,
+    bool? CommandOk,
+    bool? NetworkOkAfter,
     string? StateBefore,
     string? StateAfter);
 

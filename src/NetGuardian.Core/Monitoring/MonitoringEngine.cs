@@ -523,6 +523,7 @@ public sealed partial class MonitoringEngine : IDisposable
                 {
                     Observe(IncidentStepKind.Inconclusive, currentSsid, "刷新 DNS 后出口已改变或未知", retest);
                     round.Stopped = true;
+                    round.Outcome = RecoveryOutcome.Inconclusive;
                     return false;
                 }
                 queryFailed = retest.WifiQueryFailed;
@@ -687,7 +688,11 @@ public sealed partial class MonitoringEngine : IDisposable
             return;
         }
         var policy = _highRiskPolicy();
-        if (policy is null || policy.IsRecoverySuppressed(_time.GetLocalNow(), out _)) return;
+        if (policy is null || policy.IsRecoverySuppressed(_time.GetLocalNow(), out _))
+        {
+            if (!round.Issued) round.Outcome = RecoveryOutcome.Suppressed;
+            return;
+        }
         var (wiredHealthy, wiredAdapter) = await CheckWiredInternetHealthyAsync(policy, cancellationToken);
         if (wiredHealthy)
         {
@@ -824,18 +829,32 @@ public sealed partial class MonitoringEngine : IDisposable
                 StopRecovery(round, "执行前恢复授权发生变化。", RecoveryOutcome.Suppressed);
                 throw new RecoveryGuardChangedException();
             }
+            token.ThrowIfCancellationRequested();
             _computerRestart?.BeginAttempt(action);
         }
+        var issued = false;
+        void Dispatched()
+        {
+            issued = true;
+            MarkAction(round);
+            lock (_lifecycle) _lastHighRiskAt = _time.GetLocalNow();
+            RecordIssued(round, IncidentStepKind.ActionStarted, action, "已请求重启网络组件");
+        }
+        void PublishAction(bool? commandOk, ConnectivityReport? after) =>
+            Raise(EngineEventKind.HighRiskActionCompleted,
+                action, commandOk, after?.Ok, reportBefore.State.ToString(), after?.State.ToString(), after?.CurrentSsid);
         SystemCommandResult commandResult;
         try
         {
             // 服务内部会在取消后执行有独立时限的必要收尾；完成前继续持有检查锁。
-            commandResult = await _highRisk.RestartVerifiedAsync(action, targetAdapter, VerifyBeforeCommand, cancellationToken);
-            MarkAction(round);
-            RecordIssued(round, IncidentStepKind.ActionStarted, action, "已请求重启网络组件");
-            lock (_lifecycle) _lastHighRiskAt = _time.GetLocalNow();
+            commandResult = await _highRisk.RestartVerifiedAsync(action, targetAdapter, VerifyBeforeCommand,
+                cancellationToken, Dispatched);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException)
+        {
+            if (issued) PublishAction(null, null);
+            throw;
+        }
         catch (RecoveryGuardChangedException) { return true; }
         catch (RecoveryBudgetDeniedException denied)
         {
@@ -846,11 +865,17 @@ public sealed partial class MonitoringEngine : IDisposable
         }
         catch (Exception ex)
         {
-            // 动作失败仍可重新验证；后续验证失败则交给外层结束本轮，不继续升级。
             Raise(EngineEventKind.CheckError, ex.Message);
+            if (!issued) return StopRecovery(round, "设备恢复前的复核异常，未发出命令。");
             Observe(IncidentStepKind.ActionResult, action, "系统命令未确认执行，未记入恢复完成次数。");
-            var fresh = await _wifi.GetAdapterDiagnosticsAsync(cancellationToken).WaitAsync(cancellationToken);
-            var check = await ProbeDeviceAsync(round, fresh, false, cancellationToken);
+            WifiAdapterDiagnostics fresh;
+            ConnectivityReport? check = null;
+            try
+            {
+                fresh = await _wifi.GetAdapterDiagnosticsAsync(cancellationToken).WaitAsync(cancellationToken);
+                check = await ProbeDeviceAsync(round, fresh, false, cancellationToken);
+            }
+            finally { PublishAction(null, check); }
             if (check is null || !check.Ok) round.Outcome = ex is TimeoutException ? RecoveryOutcome.TimedOut : RecoveryOutcome.Inconclusive;
             return check is null || !RecoveryPlanner.IsDeviceLayerFailure(check.State) || fresh.HardwareRadioOn == false
                 || (fault is null ? !string.Equals(targetAdapter, fresh.AdapterName, StringComparison.OrdinalIgnoreCase) : !fault.Matches(fresh))
@@ -870,8 +895,7 @@ public sealed partial class MonitoringEngine : IDisposable
         finally
         {
             // 命令已返回。即使复测中断，也必须保留独立的设备动作记录和告警。
-            Raise(EngineEventKind.HighRiskActionCompleted,
-                action, commandResult.Ok, reportAfter?.Ok == true, reportBefore.State.ToString(), reportAfter?.State.ToString(), reportAfter?.CurrentSsid);
+            PublishAction(commandResult.Ok, reportAfter);
         }
         if (reportAfter is null) return true;
         if (!reportAfter.Ok && commandResult.ExitCode == 124) round.Outcome = RecoveryOutcome.TimedOut;
@@ -1230,6 +1254,7 @@ public sealed partial class MonitoringEngine : IDisposable
         {
             Observe(IncidentStepKind.Inconclusive, identity.Ssid, "网页认证复测时无线出口已改变或断开", retest);
             round.Stopped = true;
+            round.Outcome = RecoveryOutcome.Inconclusive;
             return (false, true);
         }
 

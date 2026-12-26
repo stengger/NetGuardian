@@ -15,7 +15,7 @@ public sealed class Localizer
             ["AlertRecoveredMessage"] = "已自动恢复连接并验证公网可达（{0}）。",
             ["AlertRecoveryFailedTitle"] = "NetGuardian 自动恢复失败",
             ["AlertRecoveryFailedMessage"] = "本轮恢复结束但公网尚未恢复（状态：{0}）。",
-            ["AlertHighRiskTitle"] = "NetGuardian 已执行高风险设备恢复",
+            ["AlertHighRiskTitle"] = "NetGuardian 已请求高风险设备恢复",
             ["AlertHighRiskMessage"] = "设备动作 {0} 的命令{1}，网络{2}。",
             ["BrandSubtitle"] = "网络连接守护",
             ["HomeViewStandard"] = "标准",
@@ -823,9 +823,10 @@ public sealed class Localizer
             ["HighRiskConfirmText"] = "启用后，当低风险恢复（软重连、切换 Wi-Fi）连续多轮失败时，NetGuardian 将自动重启 WLAN 服务或网卡。这可能导致远程会话短暂中断。确定启用吗？",
             ["HighRiskCooldownActive"] = "高风险动作冷却中，剩余 {0}",
             ["HighRiskActionStarted"] = "准备执行设备恢复，正在复核授权与预算（{0}）。",
-            ["HighRiskActionDone"] = "网络{2} · 高风险动作 {0} 命令{1}",
+            ["HighRiskActionDone"] = "网络{2} · 命令{1} · 高风险动作 {0}",
             ["HighRiskCmdOk"] = "成功",
             ["HighRiskCmdFailed"] = "失败",
+            ["HighRiskCmdUnknown"] = "结果未确认",
             ["HighRiskNetRecovered"] = "已恢复",
             ["HighRiskNetStillDown"] = "仍未恢复",
             ["HighRiskNetUnknown"] = "状态未确认",
@@ -1416,8 +1417,8 @@ public sealed class Localizer
             ["AlertRecoveredMessage"] = "Connection restored and Internet access verified ({0}).",
             ["AlertRecoveryFailedTitle"] = "NetGuardian automatic recovery failed",
             ["AlertRecoveryFailedMessage"] = "Recovery round ended without Internet access (state: {0}).",
-            ["AlertHighRiskTitle"] = "NetGuardian performed high-risk device recovery",
-            ["AlertHighRiskMessage"] = "The {0} command {1}. Internet access is {2}.",
+            ["AlertHighRiskTitle"] = "NetGuardian requested high-risk device recovery",
+            ["AlertHighRiskMessage"] = "{0} · Command {1} · Internet {2}",
             ["BrandSubtitle"] = "Network guardian",
             ["HomeViewStandard"] = "Standard",
             ["HomeViewMinimal"] = "Minimal",
@@ -2224,9 +2225,10 @@ public sealed class Localizer
             ["HighRiskConfirmText"] = "When low-risk recovery (soft reconnect, Wi-Fi switching) keeps failing, NetGuardian will restart the WLAN service or the network adapter automatically. This may briefly interrupt remote sessions. Enable it?",
             ["HighRiskCooldownActive"] = "High-risk cooldown active, {0} remaining",
             ["HighRiskActionStarted"] = "Checking permission and recovery limits for {0}.",
-            ["HighRiskActionDone"] = "Internet {2} · High-risk command {0} {1}",
+            ["HighRiskActionDone"] = "Internet {2} · Command {1} · {0} (high risk)",
             ["HighRiskCmdOk"] = "succeeded",
             ["HighRiskCmdFailed"] = "failed",
+            ["HighRiskCmdUnknown"] = "unconfirmed",
             ["HighRiskNetRecovered"] = "recovered",
             ["HighRiskNetStillDown"] = "still down",
             ["HighRiskNetUnknown"] = "unverified",
@@ -2823,6 +2825,15 @@ public sealed class Localizer
     {
         Language = _resources.ContainsKey(language) ? language : "zh-CN";
     }
+
+    public string HighRiskCommand(bool? ok) =>
+        T(ok switch { true => "HighRiskCmdOk", false => "HighRiskCmdFailed", null => "HighRiskCmdUnknown" });
+
+    public string HighRiskNetwork(bool? ok) =>
+        T(ok switch { true => "HighRiskNetRecovered", false => "HighRiskNetStillDown", null => "HighRiskNetUnknown" });
+
+    public string HighRiskAction(string? action, bool? commandOk, bool? networkOk) =>
+        string.Format(T("HighRiskActionDone"), action, HighRiskCommand(commandOk), HighRiskNetwork(networkOk));
 
     public string T(string key)
     {

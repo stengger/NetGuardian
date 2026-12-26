@@ -191,12 +191,11 @@ internal sealed class PersistedEventLogReader
             // 旧日志把单项设备动作也写成 connected / failed。先识别动作，避免显示成整轮结论。
             var legacy = record.Type == "recovery";
             var action = legacy ? record.State!.Split(':')[1] : record.Action;
-            var commandOk = legacy ? !record.State!.EndsWith(":command-failed", StringComparison.Ordinal) : record.State == "command-ok";
+            bool? commandOk = legacy ? !record.State!.EndsWith(":command-failed", StringComparison.Ordinal)
+                : record.State switch { "command-ok" => true, "command-failed" => false, _ => null };
             bool? networkOk = legacy ? record.Action == "connected" : record.Ok;
-            display = string.Format(_localizer.T("HighRiskActionDone"), action,
-                _localizer.T(commandOk ? "HighRiskCmdOk" : "HighRiskCmdFailed"),
-                _localizer.T(networkOk is null ? "HighRiskNetUnknown" : networkOk.Value ? "HighRiskNetRecovered" : "HighRiskNetStillDown"));
-            if (!commandOk || networkOk != true) level = UiLogLevel.Warning;
+            display = _localizer.HighRiskAction(action, commandOk, networkOk);
+            if (commandOk != true || networkOk != true) level = UiLogLevel.Warning;
         }
         else if (record.Type == "recovery")
         {

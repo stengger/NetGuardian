@@ -1180,17 +1180,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             case EngineEventKind.HighRiskActionCompleted:
             {
                 var action = args[0]?.ToString() ?? "";
-                var commandOk = args[1] is true;
-                var networkOk = args[2] is true;
+                var commandOk = args[1] as bool?;
+                var networkOk = args[4] is null ? null : args[2] as bool?;
                 HighRiskAlertWriter.Write(new HighRiskAlert(
                     DateTimeOffset.Now, action, commandOk, networkOk,
                     args[3]?.ToString(), args[4]?.ToString()));
-                var message = string.Format(
-                    _localizer.T("HighRiskActionDone"),
-                    action,
-                    _localizer.T(commandOk ? "HighRiskCmdOk" : "HighRiskCmdFailed"),
-                    _localizer.T(args[4] is null ? "HighRiskNetUnknown" : networkOk ? "HighRiskNetRecovered" : "HighRiskNetStillDown"));
-                EngineLog(message, commandOk && networkOk ? UiLogLevel.Information : UiLogLevel.Warning);
+                var message = _localizer.HighRiskAction(action, commandOk, networkOk);
+                EngineLog(message, commandOk == true && networkOk == true ? UiLogLevel.Information : UiLogLevel.Warning);
                 ShowTrayBalloon(message);
                 UpdateWeeklySummary();
                 break;

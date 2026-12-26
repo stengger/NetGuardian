@@ -41,8 +41,8 @@ public sealed class MonitoringNotifications
             return Message(AlertEventKind.PrimaryFailbackSucceeded, e.Args[0]?.ToString(), text, "Failback", e.Args[0]);
         if (e.Kind == EngineEventKind.HighRiskActionCompleted && settings.ShouldNotify(AlertEventKind.HighRiskActionTriggered))
             return Message(AlertEventKind.HighRiskActionTriggered, e.Args.ElementAtOrDefault(5)?.ToString(), text,
-                "HighRisk", e.Args[0], text.T(e.Args[1] is true ? "HighRiskCmdOk" : "HighRiskCmdFailed"),
-                text.T(e.Args[4] is null ? "HighRiskNetUnknown" : e.Args[2] is true ? "HighRiskNetRecovered" : "HighRiskNetStillDown"));
+                "HighRisk", e.Args[0], text.HighRiskCommand(e.Args[1] as bool?),
+                text.HighRiskNetwork(e.Args[4] is null ? null : e.Args[2] as bool?));
         return null;
     }
 

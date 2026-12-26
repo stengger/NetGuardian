@@ -73,7 +73,7 @@ public sealed partial class EventJournal
         engine.EngineEvent += (_, e) =>
         {
             if (e.Kind == EngineEventKind.HighRiskActionCompleted)
-                RecordHighRisk(e.Args[0]?.ToString() ?? "", e.Args[1] is true, e.Args[4] is null ? null : e.Args[2] is true);
+                RecordHighRisk(e.Args[0]?.ToString() ?? "", e.Args[1] as bool?, e.Args[4] is null ? null : e.Args[2] as bool?);
             if (e.Kind == EngineEventKind.MonitorStarted)
             {
                 lock (_syncRoot) { session = Guid.NewGuid().ToString("N"); healthy = false; Interlocked.Exchange(ref observing, 1); }

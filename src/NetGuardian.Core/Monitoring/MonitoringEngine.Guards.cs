@@ -39,6 +39,7 @@ public sealed partial class MonitoringEngine
         public RecoveryOutcome? Outcome { get; set; }
         public ConnectivityReport? Latest { get; set; }
         public string? WifiSuccess { get; set; }
+        public bool VerifiedAfterAction { get; set; }
         public bool Retry { get; set; }
         public bool Failback { get; set; }
         public bool Issued { get; set; }
@@ -149,6 +150,8 @@ public sealed partial class MonitoringEngine
     {
         if (!round.Issued && !round.Retry && !round.Failback)
             lock (_lifecycle) _lastRecoveryAttemptAt = _time.GetLocalNow();
+        // 上一动作的复测仍保存在故障回放，不再作为下一动作的结束报告。
+        round.Latest = null;
         round.Issued = true;
     }
 

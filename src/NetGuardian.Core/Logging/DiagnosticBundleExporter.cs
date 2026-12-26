@@ -250,12 +250,14 @@ public static class DiagnosticBundleExporter
                 var root = doc.RootElement;
                 if (root.ValueKind == JsonValueKind.Object)
                 {
+                    bool? ReadFlag(string key) => root.TryGetProperty(key, out var flag)
+                        && flag.ValueKind is JsonValueKind.True or JsonValueKind.False ? flag.GetBoolean() : null;
                     lastHighRiskAlert = new
                     {
                         timestamp = root.TryGetProperty("Timestamp", out var ts) ? ts.GetString() : null,
                         action = root.TryGetProperty("Action", out var act) ? act.GetString() : null,
-                        commandOk = root.TryGetProperty("CommandOk", out var cmd) && cmd.ValueKind == JsonValueKind.True,
-                        networkOkAfter = root.TryGetProperty("NetworkOkAfter", out var net) && net.ValueKind == JsonValueKind.True,
+                        commandOk = ReadFlag("CommandOk"),
+                        networkOkAfter = ReadFlag("NetworkOkAfter"),
                         stateBefore = root.TryGetProperty("StateBefore", out var sb) ? sb.GetString() : null,
                         stateAfter = root.TryGetProperty("StateAfter", out var sa) ? sa.GetString() : null
                     };

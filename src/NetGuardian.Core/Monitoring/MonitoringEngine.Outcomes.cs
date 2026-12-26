@@ -21,6 +21,7 @@ public sealed partial class MonitoringEngine
         round.Latest = report;
         round.Outcome = report.Ok ? RecoveryOutcome.Recovered : null;
         round.WifiSuccess = report.Ok ? wifiSuccess : null;
+        round.VerifiedAfterAction = report.Ok && afterAction && round.Issued;
         ObserveReport(report, afterAction);
     }
 
@@ -29,7 +30,7 @@ public sealed partial class MonitoringEngine
         var outcome = round.Outcome ?? (round.Stopped ? RecoveryOutcome.Inconclusive
             : round.Issued ? RecoveryOutcome.Failed : RecoveryOutcome.NotExecuted);
         var report = round.Latest ?? initial;
-        if (outcome is not (RecoveryOutcome.Cancelled or RecoveryOutcome.TimedOut) && round.Latest is not null)
+        if (outcome is not (RecoveryOutcome.Cancelled or RecoveryOutcome.TimedOut or RecoveryOutcome.Inconclusive) && round.Latest is not null)
         {
             if (outcome == RecoveryOutcome.Recovered)
             {
@@ -45,7 +46,8 @@ public sealed partial class MonitoringEngine
             }
             CheckCompleted?.Invoke(this, new CheckCompletedEventArgs(report, _failureStreak));
         }
-        var result = new RecoveryCompletedEventArgs(outcome, report, round.Issued, round.Retry, round.WifiSuccess);
+        var result = new RecoveryCompletedEventArgs(outcome, report, round.Issued, round.Retry, round.WifiSuccess,
+            round.VerifiedAfterAction);
         RecoveryCompleted?.Invoke(this, result);
         // 保留已有订阅者使用的分类事件。告警及统计只消费上面的整轮结果。
         if (result.ReportSuccess && result.WifiSuccess is { } wifi) Raise(EngineEventKind.RecoveryWifiConnected, wifi);

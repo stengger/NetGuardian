@@ -35,11 +35,11 @@ public sealed class RecoveryOutcomeTests : IDisposable
     public void Dispose() => _directory.Delete(true);
 
     private MonitoringEngine Create(Func<string?, CancellationToken, Task<ConnectivityReport>> probe,
-        bool wired = false, IHighRiskRecoveryService? recovery = null)
+        bool wired = false, IHighRiskRecoveryService? recovery = null, Func<MonitorPolicy?>? highRiskPolicy = null)
     {
         var engine = new MonitoringEngine(_wifi, new ScriptedTester(probe), _commands,
             () => _policy, () => _profiles, _clock, recovery,
-            wiredInternetProbe: (_, _) => Task.FromResult<(bool, string?)>((wired, "Ethernet")))
+            wiredInternetProbe: (_, _) => Task.FromResult<(bool, string?)>((wired, "Ethernet")), highRiskPolicy: highRiskPolicy)
         {
             SsidPollInterval = TimeSpan.Zero,
             HighRiskSettleDelay = TimeSpan.Zero,
@@ -355,9 +355,101 @@ public sealed class RecoveryOutcomeTests : IDisposable
         Assert.Equal([AlertEventKind.OfflineDetected, AlertEventKind.HighRiskActionTriggered], _alerts.Select(m => m.EventKind));
         Assert.Contains("确认", _alerts.Last().Body);
         Assert.DoesNotContain(_checks, c => c.Report.Ok);
+        Assert.Single(_checks);
         Assert.DoesNotContain(_commands.Invocations, i => i.FileName == "netsh.exe");
         Assert.Equal(10, _clock.Timer.Due.TotalSeconds);
         Assert.False(engine.IsChecking);
+    }
+
+    [Theory]
+    [InlineData("取消", RecoveryOutcome.Cancelled)]
+    [InlineData("超时", RecoveryOutcome.TimedOut)]
+    [InlineData("异常", RecoveryOutcome.Inconclusive)]
+    [InlineData("异常后已联网", RecoveryOutcome.Recovered)]
+    public async Task 设备命令中断后仍保留尝试与独立告警但不冒认修复(string change, RecoveryOutcome outcome)
+    {
+        _policy.EnableWlanServiceRestart = true;
+        _policy.EnableAdapterRestart = false;
+        using var cancel = new CancellationTokenSource();
+        var budget = new RecoveryBudget(_directory.FullName);
+        var service = new BudgetedRecoveryService(new HighRiskRecoveryService(_commands), budget,
+            () => TimeSpan.FromHours(1), timeProvider: _clock);
+        _commands.OnRun = _ =>
+        {
+            if (_commands.Invocations.Count != 1) return;
+            if (change == "取消")
+            {
+                cancel.Cancel();
+                cancel.Token.ThrowIfCancellationRequested();
+            }
+            if (change == "超时") throw new TimeoutException();
+            throw new IOException();
+        };
+        var recovered = outcome == RecoveryOutcome.Recovered;
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(
+            recovered && _commands.Invocations.Count > 0 ? NetworkState.Healthy : NetworkState.WifiDisconnected, ssid)),
+            recovery: service);
+        if (change == "取消")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.CheckNowAsync(cancel.Token));
+        else await engine.CheckNowAsync(cancel.Token);
+        Assert.Equal(["stop WlanSvc", "start WlanSvc"], _commands.Invocations.Select(c => c.Args));
+        var result = Assert.Single(_rounds);
+        Assert.True(result.Issued);
+        Assert.False(result.ReportSuccess);
+        Assert.False(result.ReportFailure);
+        Assert.Equal(outcome, result.Outcome);
+        Assert.NotNull(engine.HighRiskCooldownUntilUtc);
+        Assert.Equal([AlertEventKind.OfflineDetected, AlertEventKind.HighRiskActionTriggered],
+            _alerts.Select(message => message.EventKind));
+        Assert.Contains("未确认", _alerts.Last().Body);
+        var action = Assert.Single(_events, e => e.Kind == EngineEventKind.HighRiskActionCompleted);
+        Assert.Null(action.Args[1]);
+        Assert.Equal(recovered, action.Args[2] is true);
+        var incident = Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read());
+        Assert.Single(incident.Steps, step => step.Kind == IncidentStepKind.ActionStarted);
+        Assert.Equal(recovered ? IncidentOutcome.CauseUnknown : IncidentOutcome.Open, incident.Outcome);
+        Assert.Equal(new WeeklySummary(1, 1, 0), new EventJournal(_directory.FullName, _clock).GetSummary());
+        Assert.Equal(recovered ? 2 : 1, _checks.Count);
+        Assert.Equal(recovered ? 0 : 1, engine.FailureStreak);
+        Assert.False(budget.TryReserve("WlanService", _clock.Now, TimeSpan.FromHours(1)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 进入设备恢复时策略不可读或已暂停归为抑制(bool paused)
+    {
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.WifiDisconnected, ssid)),
+            highRiskPolicy: () => paused ? new() { PauseRecoveryUntilUtc = _clock.Now.AddHours(1) } : null);
+        await engine.CheckNowAsync();
+        var result = Assert.Single(_rounds);
+        Assert.Equal(RecoveryOutcome.Suppressed, result.Outcome);
+        Assert.False(result.Issued);
+        Assert.Empty(_commands.Invocations);
+        Assert.Null(engine.HighRiskCooldownUntilUtc);
+    }
+
+    [Fact]
+    public async Task 后一候选出口变化时不重播前一网络的检测结果()
+    {
+        _policy.EnableAutoSwitch = true;
+        _wifi.CurrentSsid = "A";
+        _profiles.AddRange(new[] { "B", "C" }.Select(s => new WifiProfile { Ssid = s, CredentialSaved = true }));
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B", "C"));
+        _wifi.ConnectSucceedsFor.UnionWith(["B", "C"]);
+        using var engine = Create((ssid, _) =>
+        {
+            if (ssid == "C") _wifi.CurrentSsid = "手动网络";
+            return Task.FromResult(Sample(ssid == "C" ? NetworkState.Healthy : NetworkState.InternetIssue, ssid));
+        });
+        await engine.CheckNowAsync();
+        Assert.Equal(["B", "C"], _wifi.ConnectAttempts);
+        Assert.Equal(RecoveryOutcome.Inconclusive, Assert.Single(_rounds).Outcome);
+        Assert.Equal("A", Assert.Single(_checks).Report.CurrentSsid);
+        Assert.Single(_profilesRecorded, e => e.Ssid == "B" && !e.Succeeded);
+        Assert.Equal(1, engine.FailureStreak);
+        var incident = Assert.Single(new IncidentHistoryReader([_directory.FullName]).Read());
+        Assert.Contains(incident.Steps, s => s.Kind == IncidentStepKind.Failure && s.Target == "B");
     }
 
     [Fact]

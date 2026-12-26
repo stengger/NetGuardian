@@ -186,6 +186,7 @@ public sealed class DesktopLayoutTests
             journal.RecordRecoveryStarted(3);
             journal.RecordHighRisk("WlanService", true, false);
             journal.RecordHighRisk("Adapter", true, null);
+            journal.RecordHighRisk("WlanService", null, true);
             journal.RecordRecoveryResult(true, "Test Wi-Fi");
             DesktopFixture.Run(window =>
             {
@@ -193,7 +194,7 @@ public sealed class DesktopLayoutTests
                 localizer.SetLanguage(language);
                 DesktopFixture.SetLabels(window, localizer);
                 PanelNavigationPresenter.Show(window, "LogPanel", localizer);
-                PrepareLogView(window, localizer, 4);
+                PrepareLogView(window, localizer, 5);
                 var grid = (DataGrid)window.FindName("LogGrid");
                 var store = new EventLogStore(localizer);
                 var reader = new PersistedEventLogReader([directory.FullName], 50, localizer: localizer);
@@ -201,11 +202,20 @@ public sealed class DesktopLayoutTests
                 EventLogPresentation.ImportHistory(grid, store, reader.Read().Entries, DateTimeOffset.Now);
                 DesktopFixture.Layout(window, 1040, 660);
                 var rows = grid.Items.Cast<UiLogEntry>().ToArray();
-                Assert.Equal(4, rows.Length);
+                Assert.Equal(5, rows.Length);
                 Assert.Single(rows, row => row.Summary.Contains("Test Wi-Fi"));
                 Assert.Single(rows, row => row.Summary.Contains(localizer.T("HighRiskNetUnknown")));
+                Assert.Single(rows, row => row.Summary.Contains(localizer.T("HighRiskCmdUnknown")));
                 Assert.DoesNotContain(rows, row => row.Summary == localizer.T("LogRecoveryFailed"));
                 DesktopFixture.Save(window, $"history-{language}-{theme}.png");
+                grid.SelectedItem = rows.Single(row => row.Summary.Contains(localizer.T("HighRiskCmdUnknown")));
+                ((Expander)window.FindName("LogDetailsExpander")).IsExpanded = true;
+                DesktopFixture.Layout(window, 1040, 660);
+                UiTransitionWait.Settle(window);
+                var original = (TextBox)window.FindName("LogDetailsTextBox");
+                Assert.Contains("command-unknown", original.Text);
+                Assert.Contains("WlanService", original.Text);
+                DesktopFixture.Save(window, $"history-raw-{language}-{theme}.png");
             }, theme);
         }
         finally { directory.Delete(true); }

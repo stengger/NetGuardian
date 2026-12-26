@@ -296,8 +296,8 @@ engine.EngineEvent += (_, e) =>
     }
     if (e.Kind == EngineEventKind.HighRiskActionCompleted)
     {
-        var commandOk = e.Args[1] is true;
-        var networkOk = e.Args[2] is true;
+        var commandOk = e.Args[1] as bool?;
+        var networkOk = e.Args[4] is null ? null : e.Args[2] as bool?;
         HighRiskAlertWriter.Write(new HighRiskAlert(DateTimeOffset.Now, e.Args[0]?.ToString() ?? "", commandOk,
             networkOk, e.Args[3]?.ToString(), e.Args[4]?.ToString()), Path.Combine(directory, "alerts"));
     }

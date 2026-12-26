@@ -398,6 +398,12 @@ public sealed class ExplicitDeviceFaultEscalationTests : IDisposable
                 new HighRiskAlert(nowUtc.AddMinutes(-10), "Adapter", true, true, "AdapterFault", "Healthy"),
                 Path.Combine(_tempDir, "alerts"));
         }
+        else
+        {
+            HighRiskAlertWriter.Write(
+                new HighRiskAlert(nowUtc, "WlanService", null, null, "AdapterFault", null),
+                Path.Combine(_tempDir, "alerts"));
+        }
 
         var settings = new AppSettings
         {
@@ -438,6 +444,13 @@ public sealed class ExplicitDeviceFaultEscalationTests : IDisposable
             Assert.InRange(adapterEntry.GetProperty("cooldownRemainingSeconds").GetInt32(), 1190, 1210);
             Assert.NotNull(archive.GetEntry("alerts/last-high-risk.json"));
             Assert.Equal("Adapter", root.GetProperty("lastHighRiskAlert").GetProperty("action").GetString());
+            Assert.True(root.GetProperty("lastHighRiskAlert").GetProperty("commandOk").GetBoolean());
+        }
+        else
+        {
+            var alert = root.GetProperty("lastHighRiskAlert");
+            Assert.Equal(JsonValueKind.Null, alert.GetProperty("commandOk").ValueKind);
+            Assert.Equal(JsonValueKind.Null, alert.GetProperty("networkOkAfter").ValueKind);
         }
     }
 }

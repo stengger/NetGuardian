@@ -109,8 +109,8 @@ public sealed class BudgetedRecoveryService(IHighRiskRecoveryService inner, Reco
         RunAsync("Adapter", token => inner.RestartAdapterAsync(adapterName, token), cancellationToken);
 
     public Task<SystemCommandResult> RestartVerifiedAsync(string action, string? target, Func<CancellationToken, Task> verify,
-        CancellationToken cancellationToken) =>
-        RunAsync(action, token => inner.RestartVerifiedAsync(action, target, verify, token), cancellationToken);
+        CancellationToken cancellationToken, Action? dispatched = null) =>
+        RunAsync(action, token => inner.RestartVerifiedAsync(action, target, verify, token, dispatched), cancellationToken);
 
     private async Task<SystemCommandResult> RunAsync(string action, Func<CancellationToken, Task<SystemCommandResult>> run, CancellationToken token)
     {
