@@ -112,7 +112,9 @@ public sealed class AddWifiDialog : FluentDialogWindow
             form.Children.Add(required);
         }
 
-        var authError = new TextBlock { Text = localizer.T("WifiAuthRequired"), TextWrapping = TextWrapping.Wrap };
+        var authKey = !namedNetwork || editMode ? "WifiAuthRequired"
+            : network!.IsSecure ? "WifiSecureAuthRequired" : "WifiOpenAuthRequired";
+        var authError = new TextBlock { Text = localizer.T(authKey), TextWrapping = TextWrapping.Wrap };
         authError.SetResourceReference(TextBlock.ForegroundProperty, "StatusDangerBrush");
         authError.SetResourceReference(MarginProperty, "SpacingValidationGap");
         AutomationProperties.SetLiveSetting(authError, AutomationLiveSetting.Polite);

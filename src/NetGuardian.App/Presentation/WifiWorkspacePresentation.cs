@@ -1,12 +1,25 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Monitoring;
 
 namespace NetGuardian.App.Presentation;
 
 // 复用原有按钮的可用性，只切换外观，不决定扫描或连接动作。
 internal static class WifiWorkspacePresentation
 {
+    internal static FluentConfirmationDialog CreateConfirmation(Window owner, Localizer labels, string? currentSsid,
+        string targetSsid, string? replacing)
+    {
+        var key = string.IsNullOrWhiteSpace(currentSsid) ? "WifiNoPreviousConfirm"
+            : RecoveryPlanner.SsidEquals(currentSsid, targetSsid) ? "WifiReconnectConfirm" : "WifiCredentialRemoteConfirmMessage";
+        var message = string.Format(labels.T(key), targetSsid, currentSsid);
+        if (replacing is not null)
+            message = string.Format(labels.T("WifiRenameConfirm"), replacing, targetSsid) + "\n\n" + message;
+        return DialogPresentation.Create(owner, labels.T("WifiCredentialRemoteConfirmTitle"), message,
+            labels.T(replacing is null ? "WifiVerifySave" : "WifiConfirmReplace"), labels.T("Cancel"), defaultCancel: true);
+    }
+
     internal static void ShowOperation(FrameworkElement root, string message, string? action, string brush)
     {
         var panel = (DockPanel)root.FindName("WifiOperationPanel");

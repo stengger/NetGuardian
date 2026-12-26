@@ -1561,14 +1561,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private Task<bool> ConfirmWifiValidationAsync(string? currentSsid, string targetSsid, string? replacing)
     {
-        var key = string.IsNullOrWhiteSpace(currentSsid) ? "WifiNoPreviousConfirm"
-            : SsidEquals(currentSsid, targetSsid) ? "WifiReconnectConfirm" : "WifiCredentialRemoteConfirmMessage";
-        var message = string.Format(_localizer.T(key), targetSsid, currentSsid);
-        if (replacing is not null)
-            message = string.Format(_localizer.T("WifiRenameConfirm"), replacing, targetSsid) + "\n\n" + message;
-        var choice = DialogPresentation.Show(this, _localizer.T("WifiCredentialRemoteConfirmTitle"), message,
-            DialogPresentation.YesButtonText, _localizer.T("Cancel"), defaultCancel: true);
-        return Task.FromResult(choice == Wpf.Ui.Controls.MessageBoxResult.Primary);
+        var dialog = WifiWorkspacePresentation.CreateConfirmation(this, _localizer, currentSsid, targetSsid, replacing);
+        dialog.ShowDialog();
+        return Task.FromResult(dialog.Result == Wpf.Ui.Controls.MessageBoxResult.Primary);
     }
 
     private async Task CleanupTemporaryWifiProfilesAsync()

@@ -215,6 +215,37 @@ public sealed class AddWifiDialogTests
     }
 
     [Theory]
+    [InlineData(true, "Open", "WifiSecureAuthRequired")]
+    [InlineData(false, "WPA2-Personal", "WifiOpenAuthRequired")]
+    public void 认证误选按扫描结果纠正且表单保留(bool secure, string wrong, string key)
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var labels = new Localizer();
+            var source = new WifiNetwork("Lab-Backup", 82, secure ? "WPA2-PSK" : "Open", "", secure, true);
+            var dialog = new AddWifiDialog(labels, source)
+            { Owner = owner, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
+            foreach (var resource in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(resource);
+            try
+            {
+                TestDesktopWindow.Show(dialog);
+                var auth = DesktopFixture.Descendants(dialog).OfType<ComboBox>().Single();
+                var save = DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.IsDefault);
+                auth.Text = wrong;
+                UiTransitionWait.Settle(dialog);
+                Assert.False(save.IsEnabled);
+                Assert.Equal(labels.T(key), save.ToolTip);
+                Assert.Equal(source.Ssid, dialog.Ssid);
+                DesktopFixture.Save(dialog, $"wifi-correct-auth-{secure}.png");
+                auth.Text = source.Authentication;
+                if (secure) DesktopFixture.Descendants(dialog).OfType<PasswordBox>().Single().Password = "demo-pass";
+                Assert.True(save.IsEnabled);
+            }
+            finally { dialog.Close(); }
+        });
+    }
+
+    [Theory]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "zh-CN")]
     [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "en-US")]
     public void 设置密码默认锁名且显式改名清空原密码并阻止重复(Wpf.Ui.Appearance.ApplicationTheme theme, string language)

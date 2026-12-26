@@ -73,6 +73,40 @@ public sealed class WifiTransactionFeedbackTests
     }
 
     [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN", "Office")]
+    [InlineData(ApplicationTheme.Dark, "en-US", "Office")]
+    [InlineData(ApplicationTheme.Light, "en-US", null)]
+    [InlineData(ApplicationTheme.Dark, "zh-CN", null)]
+    public void 验证确认框使用当前语言标明替换且默认取消(ApplicationTheme theme, string language, string? original)
+    {
+        DesktopFixture.Run(owner =>
+        {
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            var dialog = WifiWorkspacePresentation.CreateConfirmation(owner, labels, "Office", Backup.Ssid, original);
+            dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+            dialog.Left = -20000;
+            foreach (var resource in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(resource);
+            try
+            {
+                TestDesktopWindow.Show(dialog);
+                UiTransitionWait.Settle(dialog);
+                var buttons = DesktopFixture.Descendants(dialog).OfType<Button>().ToArray();
+                var cancel = Assert.Single(buttons, b => b.IsDefault);
+                Assert.True(cancel.IsCancel && (cancel.IsFocused || cancel.IsKeyboardFocused));
+                Assert.Equal(labels.T("Cancel"), cancel.Content);
+                var primary = labels.T(original is null ? "WifiVerifySave" : "WifiConfirmReplace");
+                Assert.Contains(buttons, b => Equals(b.Content, primary));
+                if (original is not null)
+                    Assert.Contains(DesktopFixture.Descendants(dialog).OfType<TextBlock>(),
+                        t => t.Text.Contains(string.Format(labels.T("WifiRenameConfirm"), original, Backup.Ssid)));
+                DesktopFixture.Save(dialog, $"wifi-confirm-{theme}-{language}.png");
+            }
+            finally { dialog.Close(); }
+        }, theme);
+    }
+
+    [Theory]
     [InlineData(ApplicationTheme.Light, "zh-CN", 1180, 758)]
     [InlineData(ApplicationTheme.Dark, "zh-CN", 960, 500)]
     [InlineData(ApplicationTheme.Light, "en-US", 960, 500)]
