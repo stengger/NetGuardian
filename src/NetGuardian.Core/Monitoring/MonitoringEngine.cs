@@ -349,6 +349,8 @@ public sealed partial class MonitoringEngine : IDisposable
             try
             {
                 await TryRecoverIfNeededAsync(round, policy, report, adapterName, wifiDiagnostics, roundDeadline, token);
+                if (round.BlockedWifiFailurePolicy is { } blockedPolicy)
+                    await VerifyBlockedWifiFailureAsync(round, blockedPolicy, token);
             }
             catch (OperationCanceledException)
             {
@@ -756,7 +758,10 @@ public sealed partial class MonitoringEngine : IDisposable
         if (policy is null) return;
         var now = _time.GetLocalNow();
         string[] order = fault is null ? ["WlanService", "Adapter"] : ["Adapter", "WlanService"];
-        var planned = order.Where(action => RecoveryPlanner.AllowsHighRiskAction(policy, action, now)).ToArray();
+        var active = _policyProvider();
+        var planned = order.Where(action => RecoveryPlanner.AllowsHighRiskAction(policy, action, now)
+            && RecoveryPlanner.AllowsHighRiskAction(active, action, now)).ToArray();
+        if (planned.Length == 0) round.Outcome = round.BlockedOutcome;
         foreach (var action in planned)
         {
             if (action == "Adapter" && string.IsNullOrWhiteSpace(target)) continue;
@@ -802,7 +807,7 @@ public sealed partial class MonitoringEngine : IDisposable
         var policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy))
         {
-            round.Outcome = round.DeviceBlockedOutcome;
+            round.Outcome = round.BlockedOutcome;
             return true;
         }
         Raise(EngineEventKind.HighRiskActionStarted, action);
@@ -810,7 +815,7 @@ public sealed partial class MonitoringEngine : IDisposable
         policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy))
         {
-            round.Outcome = round.DeviceBlockedOutcome;
+            round.Outcome = round.BlockedOutcome;
             Observe(IncidentStepKind.ActionResult, action, "未执行：恢复策略或授权已变更。");
             return true;
         }
@@ -854,7 +859,7 @@ public sealed partial class MonitoringEngine : IDisposable
                 throw new RecoveryGuardChangedException();
             }
             var final = _highRiskPolicy();
-            var blocked = round.DeviceBlockedOutcome;
+            var blocked = round.BlockedOutcome;
             if (!Allowed(final, persisted) || !ActionAllowed(round, token, deniedOutcome: blocked)
                 || !checkedWired && (final!.PreferEthernetWhenHealthy || _policyProvider().PreferEthernetWhenHealthy))
             {
@@ -1222,7 +1227,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 return StopRecovery(round, "网页登录出口变化，未提交凭据。");
             if (!CanAttemptPortalAuth(profile))
                 return StopRecovery(round, "网页自动认证已暂停。", RecoveryOutcome.Suppressed);
-            return ActionAllowed(round, token, p => !round.Failback || p.EnablePrimaryFailback, identity, SamePortal);
+            return ActionAllowed(round, token, p => !round.Failback || p.EnablePrimaryFailback, identity, SamePortal,
+                deniedOutcome: RecoveryOutcome.Suppressed);
         }
         if (!await AuthorizeAsync(cancellationToken)) return (false, true);
 

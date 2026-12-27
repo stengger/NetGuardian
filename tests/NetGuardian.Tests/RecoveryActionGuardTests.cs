@@ -27,6 +27,7 @@ public sealed class RecoveryActionGuardTests
     private MonitoringEngine Create(Func<AppSettings?>? saved = null)
     {
         var engine = new MonitoringEngine(_wifi, _tester, _commands, () => _policy, () => _profiles, _clock,
+            wiredInternetProbe: (_, _) => Task.FromResult<(bool, string?)>((false, null)),
             isExcluded: _ => _excluded, recoverySettings: saved) { SsidPollInterval = TimeSpan.Zero };
         engine.EngineEvent += (_, e) => _events.Add(e.Kind);
         engine.ProfileRecoveryResult += (_, e) => _results.Add(e);
@@ -206,6 +207,8 @@ public sealed class RecoveryActionGuardTests
         Assert.Single(_results);
         Assert.NotNull(engine.RecoveryCooldownUntilUtc);
         Assert.Equal(0, engine.FailedRecoveryRounds);
+        Assert.Single(_events, e => e == EngineEventKind.RecoveryFailed);
+        Assert.DoesNotContain(EngineEventKind.HighRiskActionStarted, _events);
     }
 
     [Fact]

@@ -186,6 +186,27 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 明确故障只安排双侧允许的服务动作且不会凑齐重启证据(bool legacy)
+    {
+        using var s = new Scenario(_dir.FullName, legacy: legacy);
+        s.Settings.Policy.EnableAdapterRestart = false;
+        s.Settings.Policy.EnableWlanServiceRestart = true;
+        await s.Check(0);
+        await s.Check(10);
+
+        Assert.Equal(["Stop", "Start"], s.Commands.Calls);
+        Assert.Equal("WlanService", Assert.Single(s.Events, e => e.Kind == EngineEventKind.HighRiskActionStarted).Args[0]);
+        Assert.Equal("WlanService", Assert.Single(s.Events, e => e.Kind == EngineEventKind.HighRiskActionCompleted).Args[0]);
+        Assert.Equal(RecoveryOutcome.Failed, Assert.Single(s.Rounds).Outcome);
+        Assert.False(s.Restart.RecoveryAttemptsCompleted);
+        var ledger = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(s.BudgetFile))!;
+        Assert.Equal("WlanService", Assert.Single(ledger).Key);
+        Assert.Empty(s.Results);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

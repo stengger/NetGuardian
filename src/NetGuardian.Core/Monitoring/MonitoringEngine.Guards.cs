@@ -41,8 +41,10 @@ public sealed partial class MonitoringEngine
         public bool Stopped { get; set; }
         public WifiTarget? Requested { get; set; }
 
-        // 拦下下一项设备命令并不撤销前一项的复测，也不能把超时或未知改写成普通抑制。
-        public RecoveryOutcome DeviceBlockedOutcome => Outcome
+        public MonitorPolicy? BlockedWifiFailurePolicy { get; set; }
+
+        // 拦下后续命令不撤销已发动作的复测，也不能把超时或未知改写成普通抑制。
+        public RecoveryOutcome BlockedOutcome => Outcome
             ?? (Issued && Latest is { Ok: false } ? RecoveryOutcome.Failed : RecoveryOutcome.Suppressed);
     }
 
@@ -115,7 +117,7 @@ public sealed partial class MonitoringEngine
     private bool ActionAllowed(RecoveryRound round, CancellationToken token,
         Func<MonitorPolicy, bool>? enabled = null, WifiTarget? target = null,
         Func<IEnumerable<WifiProfile>, bool>? validateProfiles = null, WifiTarget? source = null,
-        RecoveryOutcome deniedOutcome = RecoveryOutcome.Suppressed)
+        RecoveryOutcome? deniedOutcome = null)
     {
         token.ThrowIfCancellationRequested();
         if (round.Stopped) return false;
@@ -143,7 +145,37 @@ public sealed partial class MonitoringEngine
                 && Check(saved.Policy, saved.Profiles, ssid => saved.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal)))
             && Check(_policyProvider(), _profilesProvider(), _isExcluded);
         token.ThrowIfCancellationRequested();
-        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。", deniedOutcome);
+        if (allowed) return true;
+        var outcome = deniedOutcome ?? (round.Failback ? RecoveryOutcome.Suppressed : round.BlockedOutcome);
+        if (deniedOutcome is null && outcome == RecoveryOutcome.Failed)
+        {
+            // 接管期间或主配置不可读时，不能根据过期配置推断当前出口。
+            if (_recoverySettings is not null && saved is null) outcome = RecoveryOutcome.Inconclusive;
+            else round.BlockedWifiFailurePolicy = saved?.Policy.PreferEthernetWhenHealthy == true ? saved.Policy : _policyProvider();
+        }
+        return StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。", outcome);
+    }
+
+    // 轻恢复已复测，下一项被撤权。只读核对出口，避免把过时的无线样本当成当前公网故障。
+    private async Task VerifyBlockedWifiFailureAsync(RecoveryRound round, MonitorPolicy policy, CancellationToken token)
+    {
+        var checkedWired = policy.PreferEthernetWhenHealthy;
+        var wired = await CheckWiredInternetHealthyAsync(policy, token).WaitAsync(token);
+        var current = await ReadConnectionAsync(token);
+        var saved = _recoverySettings?.Invoke();
+        token.ThrowIfCancellationRequested();
+        if (!SameRoute(round.Route, current) || _recoverySettings is not null && saved is null
+            || !checkedWired && (saved?.Policy.PreferEthernetWhenHealthy == true || _policyProvider().PreferEthernetWhenHealthy))
+        {
+            round.Outcome = RecoveryOutcome.Inconclusive;
+            Observe(IncidentStepKind.Inconclusive, null, "恢复终止时出口或接管状态变化，无法确认公网故障。", round.Latest);
+        }
+        else if (wired.Healthy)
+        {
+            round.Outcome = RecoveryOutcome.Suppressed;
+            Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wired.AdapterName ?? "Ethernet");
+        }
+        // 确认单项失败只影响结论与告警。中途被拦下的轻恢复不算完整的设备升级轮次。
     }
 
     private void MarkAction(RecoveryRound round)

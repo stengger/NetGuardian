@@ -4,6 +4,7 @@ using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Notifications;
 using NetGuardian.Core.Recovery;
+using NetGuardian.Core.Settings;
 using NetGuardian.Core.Wifi;
 using NetGuardian.Core.SystemCommands;
 using Xunit;
@@ -36,11 +37,13 @@ public sealed class RecoveryOutcomeTests : IDisposable
     public void Dispose() => _directory.Delete(true);
 
     private MonitoringEngine Create(Func<string?, CancellationToken, Task<ConnectivityReport>> probe,
-        bool wired = false, IHighRiskRecoveryService? recovery = null, Func<MonitorPolicy?>? highRiskPolicy = null)
+        bool wired = false, IHighRiskRecoveryService? recovery = null, Func<MonitorPolicy?>? highRiskPolicy = null,
+        Func<AppSettings?>? recoverySettings = null)
     {
         var engine = new MonitoringEngine(_wifi, new ScriptedTester(probe), _commands,
             () => _policy, () => _profiles, _clock, recovery,
-            wiredInternetProbe: (_, _) => Task.FromResult<(bool, string?)>((wired, "Ethernet")), highRiskPolicy: highRiskPolicy)
+            wiredInternetProbe: (_, _) => Task.FromResult<(bool, string?)>((wired, "Ethernet")), highRiskPolicy: highRiskPolicy,
+            recoverySettings: recoverySettings)
         {
             SsidPollInterval = TimeSpan.Zero,
             HighRiskSettleDelay = TimeSpan.Zero,
@@ -304,6 +307,142 @@ public sealed class RecoveryOutcomeTests : IDisposable
         Assert.Equal(AlertEventKind.OfflineDetected, Assert.Single(_alerts).EventKind);
         Assert.Equal(1, engine.FailureStreak);
         Assert.Equal(0, engine.FailedRecoveryRounds);
+    }
+
+    [Theory]
+    [InlineData("摘要暂停", RecoveryOutcome.Failed)]
+    [InlineData("下一个候选", RecoveryOutcome.Failed)]
+    [InlineData("候选回调", RecoveryOutcome.Failed)]
+    [InlineData("复测超时", RecoveryOutcome.TimedOut)]
+    [InlineData("复测异常", RecoveryOutcome.Inconclusive)]
+    [InlineData("出口变化", RecoveryOutcome.Inconclusive)]
+    [InlineData("健康有线", RecoveryOutcome.Suppressed)]
+    [InlineData("磁盘优先有线", RecoveryOutcome.Suppressed)]
+    [InlineData("接管后授权不明", RecoveryOutcome.Inconclusive)]
+    [InlineData("查询期间接管", RecoveryOutcome.Inconclusive)]
+    public async Task 备用复测后拦下后续动作保留已有结论(string when, RecoveryOutcome expected)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.PreferEthernetWhenHealthy = when == "健康有线";
+        _wifi.CurrentSsid = "A";
+        var two = when is "下一个候选" or "候选回调";
+        _profiles.Add(new() { Ssid = "B", CredentialSaved = true, Priority = 1 });
+        if (two) _profiles.Add(new() { Ssid = "C", CredentialSaved = true, Priority = 2 });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B", "C"));
+        _wifi.ConnectSucceedsFor.Add("B");
+        var timeout = when == "复测超时";
+        var wired = when is "健康有线" or "磁盘优先有线";
+        AppSettings? saved = new() { Policy = _policy, Profiles = _profiles };
+        ConnectivityReport? sample = null;
+        using var engine = Create((ssid, _) =>
+        {
+            if (ssid != "B") return Task.FromResult(Sample(NetworkState.InternetIssue, ssid));
+            if (when == "复测异常") throw new IOException("模拟探针无法读取");
+            return Task.FromResult(sample = Sample(timeout ? NetworkState.WifiDisconnected : NetworkState.InternetIssue, ssid));
+        }, wired: wired, recoverySettings: () => saved);
+        // 假时钟不会自行结束等待关联的定时器，只能由候选的验证时限取消。
+        if (timeout) engine.WifiValidationTimeout = TimeSpan.FromSeconds(1);
+        engine.ProfileRecoveryResult += (_, _) =>
+        {
+            if (when == "下一个候选") _policy.EnableAutoSwitch = false;
+        };
+        engine.EngineEvent += (_, e) =>
+        {
+            if (when == "候选回调" && e.Kind == EngineEventKind.RecoverySwitchWifi && e.Args[0] is "C")
+                _policy.ConsecutiveFailuresBeforeRecovery = 3;
+            if (!two && e.Kind == EngineEventKind.RecoveryWifiSwitchSummary)
+            {
+                if (when == "出口变化") _wifi.CurrentSsid = "手动接管";
+                if (when == "查询期间接管") _wifi.ReadConnection = () =>
+                {
+                    saved = null;
+                    return new(true, true, "B", "Wi-Fi");
+                };
+                if (when == "接管后授权不明") saved = null;
+                else if (when == "磁盘优先有线")
+                {
+                    saved = saved!.CreateSnapshot();
+                    saved.Policy.PreferEthernetWhenHealthy = true;
+                    saved.Policy.PauseRecoveryUntilUtc = _clock.Now.AddHours(1);
+                }
+                else _policy.PauseRecoveryUntilUtc = _clock.Now.AddHours(1);
+            }
+        };
+        await engine.CheckNowAsync().WaitAsync(TimeSpan.FromSeconds(8));
+
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        Assert.Equal(when == "候选回调" ? 2 : 1, Count(EngineEventKind.RecoverySwitchWifi));
+        Assert.Empty(_commands.Invocations);
+        var round = Assert.Single(_rounds);
+        Assert.True(round.Issued);
+        Assert.Equal(expected, round.Outcome);
+        var failed = expected == RecoveryOutcome.Failed;
+        Assert.Equal(failed, round.ReportFailure);
+        Assert.Equal(failed ? 1 : 0, Count(EngineEventKind.RecoveryFailed));
+        Assert.Equal(0, engine.FailedRecoveryRounds);
+        Assert.Equal(failed ? 2 : 1, _alerts.Count);
+        Assert.Equal(wired ? 1 : 0, Count(EngineEventKind.RecoverySuppressedByHealthyEthernet));
+        Assert.Equal(failed || wired ? 2 : 1, _checks.Count);
+        if (timeout || failed) Assert.Same(sample, round.Report);
+        if (failed) Assert.Same(sample, _checks.Last().Report);
+    }
+
+    [Fact]
+    public async Task 冷却续试已复测失败再撤权只通知一次不增加设备升级计数()
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.RecoveryCooldownSeconds = 300;
+        _wifi.CurrentSsid = "A";
+        _profiles.AddRange(new[] { "B", "C" }.Select(s => new WifiProfile { Ssid = s, CredentialSaved = true }));
+        _wifi.ConnectSucceedsFor.Add("B");
+        var visible = FakeWifiClient.Visible("其他");
+        _wifi.ScanHandler = _ => Task.FromResult(visible);
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.InternetIssue, ssid)));
+        await engine.CheckNowAsync();
+        Assert.Equal(RecoveryOutcome.NotExecuted, Assert.Single(_rounds).Outcome);
+        var cooldown = engine.RecoveryCooldownUntilUtc;
+        _clock.Now = _clock.Now.AddSeconds(31);
+        visible = FakeWifiClient.Visible("B", "C");
+        engine.ProfileRecoveryResult += (_, _) => _policy.EnableAutoSwitch = false;
+        await engine.CheckNowAsync();
+
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        Assert.Equal(2, _rounds.Count);
+        Assert.True(_rounds[1].Retry);
+        Assert.Equal(RecoveryOutcome.Failed, _rounds[1].Outcome);
+        Assert.Equal([AlertEventKind.OfflineDetected, AlertEventKind.RecoveryFailed], _alerts.Select(a => a.EventKind));
+        Assert.Equal(0, engine.FailedRecoveryRounds);
+        Assert.Equal(cooldown, engine.RecoveryCooldownUntilUtc);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task 双策略只安排共同允许的设备动作且不漏掉排在后面的网卡(bool service, bool adapter)
+    {
+        _policy.EnableWlanServiceRestart = false;
+        _policy.EnableAdapterRestart = true;
+        var disk = new MonitorPolicy
+        {
+            EnableHighRiskRecovery = true, EnableWlanServiceRestart = service, EnableAdapterRestart = adapter,
+            HighRiskAfterFailedRounds = 1, PreferEthernetWhenHealthy = false
+        };
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.WifiDisconnected, ssid)),
+            highRiskPolicy: () => disk);
+        await engine.CheckNowAsync();
+
+        var allowed = adapter || !service;
+        var round = Assert.Single(_rounds);
+        Assert.Equal(allowed, round.Issued);
+        Assert.Equal(allowed ? RecoveryOutcome.Failed : RecoveryOutcome.Suppressed, round.Outcome);
+        Assert.Equal(allowed ? 1 : 0, Count(EngineEventKind.HighRiskActionStarted));
+        Assert.Equal(allowed ? 1 : 0, Count(EngineEventKind.HighRiskActionCompleted));
+        Assert.Equal(allowed ? 1 : 0, engine.FailedRecoveryRounds);
+        if (!allowed) Assert.Empty(_commands.Invocations);
+        else Assert.Equal(["interface set interface name=Wi-Fi admin=disabled", "interface set interface name=Wi-Fi admin=enabled"],
+            _commands.Invocations.Select(c => c.Args));
     }
 
     [Fact]
