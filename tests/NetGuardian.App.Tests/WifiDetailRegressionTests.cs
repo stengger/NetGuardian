@@ -41,6 +41,55 @@ public sealed class WifiDetailRegressionTests
         }, theme == "Light" ? Wpf.Ui.Appearance.ApplicationTheme.Light : Wpf.Ui.Appearance.ApplicationTheme.Dark);
     }
 
+    [Theory]
+    [InlineData("NearbyGrid", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("NearbyGrid", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("ProfileGrid", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("ProfileGrid", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    public void 无线表格展开时钟首帧前不挤动下一行(string name, Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        DesktopFixture.Run(window =>
+        {
+            DesktopFixture.ShowPage(window, "WifiPanel");
+            var table = (DataGrid)window.FindName(name);
+            const string ssid = "模拟-长网络名称-012345678901234567890123456789";
+            table.ItemsSource = name == "ProfileGrid"
+                ? new[] { new WifiProfile { Ssid = ssid, Priority = 1, CredentialSaved = true }, new WifiProfile { Ssid = "备用", Priority = 2 } }
+                : new[] { new { Ssid = ssid, SignalPercent = 91, Authentication = "WPA2-Personal", PriorityBadge = "可添加" },
+                          new { Ssid = "备用", SignalPercent = 70, Authentication = "WPA2-Personal", PriorityBadge = "可添加" } };
+            DesktopFixture.Layout(window, 1180, 758);
+            UiTransitionWait.Settle(window);
+            var first = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(0);
+            var second = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(1);
+            var presenter = DesktopFixture.Descendants(first).OfType<DataGridDetailsPresenter>().Single();
+            var header = DesktopFixture.Descendants(first).OfType<DataGridRowHeader>().Single();
+            var toggle = DesktopFixture.Descendants(header).OfType<ToggleButton>().Single();
+            var height = first.ActualHeight;
+            double NextTop() => second.TranslatePoint(new Point(), table).Y;
+            var top = NextTop();
+            DesktopFixture.Save(window, $"wifi-expand-{name}-{theme}-closed.png");
+
+            toggle.IsChecked = true;
+            window.UpdateLayout();
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                // 未让出调度器，详情仍为零高。只校验单调递增会漏掉开头凭空多出的空白。
+                DesktopFixture.Save(window, $"wifi-expand-{name}-{theme}-start.png");
+                Assert.True(presenter.ActualHeight == 0 && first.ActualHeight == height && NextTop() == top,
+                    $"详情高 {presenter.ActualHeight}，行高 {height} -> {first.ActualHeight}，次行位置 {top} -> {NextTop()}");
+            }
+            UiTransitionWait.Settle(window);
+            Assert.True(presenter.ActualHeight > 0);
+            Assert.Equal(height + presenter.ActualHeight, first.ActualHeight);
+            Assert.Equal(top + presenter.ActualHeight, NextTop());
+            DesktopFixture.Save(window, $"wifi-expand-{name}-{theme}-opened.png");
+            toggle.IsChecked = false;
+            UiTransitionWait.Settle(window);
+            Assert.Equal(height, first.ActualHeight);
+            Assert.Equal(top, NextTop());
+        }, theme);
+    }
+
     [Fact]
     public void 详情内容在展开和折叠过程中保留过渡且最终恢复自然高度()
     {

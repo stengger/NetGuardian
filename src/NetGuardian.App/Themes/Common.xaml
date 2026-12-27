@@ -270,7 +270,11 @@
                 <Grid Background="{TemplateBinding Background}">
                     <SelectiveScrollingGrid>
                         <SelectiveScrollingGrid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></SelectiveScrollingGrid.ColumnDefinitions>
-                        <SelectiveScrollingGrid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></SelectiveScrollingGrid.RowDefinitions>
+                        <!-- 先由主行承担行头高度，避免跨行测量在零高的详情中预留半个行头。 -->
+                        <SelectiveScrollingGrid.RowDefinitions>
+                            <RowDefinition Height="Auto" MinHeight="{TemplateBinding MinHeight}" />
+                            <RowDefinition Height="Auto" />
+                        </SelectiveScrollingGrid.RowDefinitions>
                         <DataGridCellsPresenter Grid.Column="1" ItemsPanel="{TemplateBinding ItemsPanel}" MinHeight="{TemplateBinding MinHeight}" SnapsToDevicePixels="True" />
                         <DataGridDetailsPresenter Grid.Column="1" Grid.Row="1" Visibility="Collapsed" ClipToBounds="True"
                                                   presentation:ResultTableInteraction.DetailsVisibility="{TemplateBinding DetailsVisibility}"
