@@ -33,12 +33,6 @@
 
         <ui:TitleBar x:Name="TitleBar" Grid.Row="0" Title="NetGuardian" Icon="Assets/app-icon-256.png" />
 
-        <ScrollViewer Grid.Row="1" Style="{StaticResource FeedbackOverlayHostStyle}">
-            <presentation:FeedbackPresenter x:Name="RootSnackbar" HorizontalAlignment="Right"
-                                            Width="{DynamicResource FeedbackWidth}" MaxWidth="{DynamicResource FeedbackMaxWidth}"
-                                            Margin="{DynamicResource SpacingFeedbackArea}" />
-        </ScrollViewer>
-
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -257,6 +251,13 @@
                 </WrapPanel>
 
             </StackPanel>
+
+                <!-- 与页面共用剩余空间，标题和操作栏始终在浮层上方。 -->
+                <ScrollViewer Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource FeedbackOverlayHostStyle}">
+                    <presentation:FeedbackPresenter x:Name="RootSnackbar" HorizontalAlignment="Right"
+                                                    Width="{DynamicResource FeedbackWidth}" MaxWidth="{DynamicResource FeedbackMaxWidth}"
+                                                    Margin="{DynamicResource SpacingFeedbackArea}" />
+                </ScrollViewer>
 
                 <Grid Grid.Row="2" Grid.ColumnSpan="2">
 

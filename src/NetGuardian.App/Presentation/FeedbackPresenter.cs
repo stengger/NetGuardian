@@ -135,7 +135,7 @@ internal sealed class FeedbackCard : Border
         SetResourceReference(BorderBrushProperty, "CardStrokeColorDefaultBrush");
         SetResourceReference(BorderThicknessProperty, "StrokeControlThickness");
         SetResourceReference(CornerRadiusProperty, "CornerCard");
-        SetResourceReference(PaddingProperty, "SpacingCardPadding");
+        SetResourceReference(PaddingProperty, "SpacingCompactCardPadding");
         SetResourceReference(MarginProperty, "SpacingFeedbackGap");
         SetResourceReference(EffectProperty, "FeedbackShadow");
         var (brush, symbol) = severity switch

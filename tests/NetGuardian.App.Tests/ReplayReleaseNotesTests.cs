@@ -102,6 +102,15 @@ public sealed class ReplayReleaseNotesTests
             ["共享配置保存", "自动恢复前复核", "恢复结果与告警", "无人值守体检", "整机重启保护"],
             "2026-12-27-release-1.12.8.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 提示布局版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 12, 8), new(1, 12, 9), ["多条提示完整显示"],
+            "2026-12-27-release-1.12.9.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
+using NetGuardian.Core.Localization;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -8,6 +9,60 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class FeedbackOverlayLayoutTests
 {
+    [Theory]
+    [InlineData(1180, 760, "Dark", false)]
+    [InlineData(1040, 660, "Light", true)]
+    [InlineData(960, 500, "HighContrast", false)]
+    public void 多条普通提示无需滚动即可读完并操作(double width, double height, string theme, bool english)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(Enum.Parse<Wpf.Ui.Appearance.ApplicationTheme>(theme)));
+            var text = new Localizer();
+            text.SetLanguage(english ? "en-US" : "zh-CN");
+            DesktopFixture.SetLabels(window, text);
+            PanelNavigationPresenter.Show(window, "StatusPanel", text);
+            DesktopFixture.Layout(window, width, height);
+            using var frames = new UiTransitionWait.FrameRequests(window);
+            var host = (FeedbackPresenter)window.FindName("RootSnackbar");
+            var scroll = (ScrollViewer)host.Parent;
+            host.ShowMessage(english ? "Policy saved" : "策略已保存", english
+                ? "Check every 90 seconds. Recover after 3 failures. Cooldown 5 minutes."
+                : "策略已保存：检测间隔 1m 30s，连续失败 3 次后恢复，冷却 5m 0s。", "Success");
+            host.ShowMessage(english ? "Software update" : "软件更新", english
+                ? "NetGuardian v1.12.8 is ready to install in Settings → Software update."
+                : "已自动下载并校验 NetGuardian v1.12.8，可在「设置 → 软件更新」中安装。", "Success");
+            CheckCards(2);
+            var clicked = false;
+            host.ShowMessage(english ? "Removed" : "已移除", english ? "Network removed." : "已移除备用网络。", "Info",
+                english ? "Undo" : "撤销", () => clicked = true);
+            CheckCards(3);
+            var undo = DesktopFixture.Descendants(host).OfType<Button>().Single(b => b.Content is string);
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(clicked);
+            UiTransitionWait.Settle(window, () => host.Children.Count == 2);
+
+            void CheckCards(int count)
+            {
+                UiTransitionWait.Settle(window, () => host.Children.Count == count &&
+                    host.Children.OfType<Border>().All(c => c.Opacity == 1 && c.RenderTransform.Value.OffsetY == 0));
+                DesktopFixture.Save(window, $"feedback-stack-{count}-{width}-{theme}.png");
+                Assert.True(scroll.ScrollableHeight <= 1,
+                    $"{count} 条普通提示被裁剪：需要 {scroll.ExtentHeight}，实际可见 {scroll.ViewportHeight}。");
+                var actions = (FrameworkElement)window.FindName("HomeMonitorActions");
+                Assert.True(actions.IsVisible);
+                var bottom = actions.TranslatePoint(new Point(0, actions.ActualHeight), window).Y;
+                foreach (var card in host.Children.OfType<Border>())
+                {
+                    var bounds = card.TransformToAncestor(window).TransformBounds(new Rect(card.RenderSize));
+                    Assert.True(bounds.Top >= bottom && bounds.Bottom <= window.ActualHeight && bounds.Height > 0, bounds.ToString());
+                }
+            }
+        }, theme == "Light" ? Wpf.Ui.Appearance.ApplicationTheme.Light : Wpf.Ui.Appearance.ApplicationTheme.Dark);
+    }
+
     [Theory]
     [InlineData(1180, 758, "Dark")]
     [InlineData(1040, 660, "Dark")]

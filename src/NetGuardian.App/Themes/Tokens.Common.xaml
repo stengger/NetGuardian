@@ -17,9 +17,7 @@
     <sys:Double x:Key="DnsEditorCompactMaxHeight">140</sys:Double>
     <sys:Double x:Key="DnsEditorMaxHeight">290</sys:Double>
     <Thickness x:Key="WifiSelectionCompactPadding">12,4</Thickness>
-    <sys:Double x:Key="FeedbackBodyReserve">580</sys:Double>
-    <sys:Double x:Key="FeedbackViewportMinimum">64</sys:Double>
-    <sys:Double x:Key="FeedbackViewportFraction">0.25</sys:Double>
+    <sys:Double x:Key="FeedbackViewportMaxHeight">420</sys:Double>
     <sys:Double x:Key="FeedbackWidth">360</sys:Double>
     <sys:Double x:Key="FeedbackMaxWidth">420</sys:Double>
     <sys:Double x:Key="FeedbackVisibleLimit">3</sys:Double>
@@ -33,7 +31,7 @@
     <Duration x:Key="FeedbackExitDuration">0:0:0.15</Duration>
     <Thickness x:Key="SpacingFeedbackGap">0,0,0,8</Thickness>
     <Thickness x:Key="SpacingFeedbackAction">0,8,0,0</Thickness>
-    <Thickness x:Key="SpacingFeedbackArea">16,8,16,8</Thickness>
+    <Thickness x:Key="SpacingFeedbackArea">8,8,8,0</Thickness>
     <Thickness x:Key="SpacingIconPadding">4</Thickness>
     <sys:Double x:Key="FontBody">14</sys:Double>
     <sys:Double x:Key="FontSubtitle">20</sys:Double>

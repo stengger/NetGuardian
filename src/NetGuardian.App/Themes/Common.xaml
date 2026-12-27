@@ -46,7 +46,6 @@
         <presentation:AddressLinesConverter x:Key="AddressLinesConverter" />
         <presentation:RowDetailsToggleConverter x:Key="RowDetailsToggleConverter" />
         <presentation:ViewportFractionConverter x:Key="ViewportFractionConverter" />
-        <presentation:FeedbackViewportConverter x:Key="FeedbackViewportConverter" />
         <!-- 与正文共用有界网格行；提示只覆盖右下角，不参与正文和侧栏的高度分配。 -->
         <Style x:Key="FeedbackOverlayHostStyle" TargetType="ScrollViewer">
             <Setter Property="Panel.ZIndex" Value="{DynamicResource FeedbackOverlayZIndex}" />
@@ -55,10 +54,7 @@
             <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
             <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="Visibility" Value="{Binding Content.Visibility, RelativeSource={RelativeSource Self}}" />
-            <Setter Property="MaxHeight"><Setter.Value><MultiBinding Converter="{StaticResource FeedbackViewportConverter}">
-                <Binding Path="ActualHeight" RelativeSource="{RelativeSource AncestorType=Window}" />
-                <Binding RelativeSource="{RelativeSource AncestorType=Window}" />
-            </MultiBinding></Setter.Value></Setter>
+            <Setter Property="MaxHeight" Value="{DynamicResource FeedbackViewportMaxHeight}" />
         </Style>
         <sys:String x:Key="TableDetailLabel">详情</sys:String>
         <sys:String x:Key="TableCopyLabel">复制结果</sys:String>
