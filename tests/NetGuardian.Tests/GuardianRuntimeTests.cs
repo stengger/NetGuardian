@@ -137,5 +137,64 @@ public sealed class GuardianRuntimeTests : IDisposable
         Assert.False(completed);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 守护收尾包括超时全程保留请求且只在引擎停止后清理(bool completed)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "stop.request");
+        File.WriteAllText(path, "停止");
+        var shutdown = new GuardianShutdown(_directory, message => Assert.Fail(message));
+        Assert.True(shutdown.TryAcceptRequest());
+        var stopped = false;
+        Assert.Equal(completed, await shutdown.StopAndWaitAsync(() =>
+        {
+            Assert.True(File.Exists(path));
+            stopped = true;
+        }, () =>
+        {
+            Assert.True(stopped);
+            Assert.True(ManualControlRequestStore.BlocksRecovery(_directory, DateTimeOffset.UtcNow));
+            return !completed;
+        }, TimeSpan.Zero));
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 守护退出时保留未观察到或收尾期间更新的停止请求(bool observed)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "stop.request");
+        var shutdown = new GuardianShutdown(_directory, message => Assert.Fail(message));
+        if (observed)
+        {
+            File.WriteAllText(path, "首个");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        }
+        Assert.Equal(observed, shutdown.TryAcceptRequest());
+        Assert.True(await shutdown.StopAndWaitAsync(() => File.WriteAllText(path, "新请求"), () => false, TimeSpan.Zero));
+        Assert.Equal("新请求", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task 停止请求被占用不阻止引擎退出且保留诊断()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "stop.request");
+        File.WriteAllText(path, "停止");
+        var warnings = new List<string>();
+        var shutdown = new GuardianShutdown(_directory, warnings.Add);
+        using var held = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.True(shutdown.TryAcceptRequest());
+        var stopped = false;
+        Assert.True(await shutdown.StopAndWaitAsync(() => stopped = true, () => false, TimeSpan.Zero));
+        Assert.True(stopped);
+        Assert.True(File.Exists(path));
+        Assert.Contains("stop.request", Assert.Single(warnings));
+    }
+
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 }

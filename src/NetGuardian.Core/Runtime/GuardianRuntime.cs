@@ -79,6 +79,41 @@ public static class GuardianStatusStore
     }
 }
 
+// 主循环和最终收尾由同一实例处理，普通取消不消费未观察到的停止请求。
+public sealed class GuardianShutdown(string directory, Action<string> log)
+{
+    private readonly FileInfo _request = new(Path.Combine(directory, "stop.request"));
+    private DateTime? _acceptedWriteUtc;
+
+    public bool TryAcceptRequest()
+    {
+        _request.Refresh();
+        if (!_request.Exists) return false;
+        // 定时检测不使用主循环的取消令牌，停止引擎前必须保留磁盘上的禁止标记。
+        _acceptedWriteUtc = _request.LastWriteTimeUtc;
+        return true;
+    }
+
+    public async Task<bool> StopAndWaitAsync(Action stop, Func<bool> isChecking, TimeSpan timeout)
+    {
+        var completed = await MonitoringShutdown.StopAndWaitAsync(stop, isChecking, timeout).ConfigureAwait(false);
+        if (_acceptedWriteUtc is not { } observed) return completed;
+        _acceptedWriteUtc = null;
+        try
+        {
+            // 收尾期间脚本重新写入的请求留给下一次启动。核对与删除期间不允许脚本写入。
+            using var handle = File.OpenHandle(_request.FullName, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (File.GetLastWriteTimeUtc(handle) == observed) _request.Delete();
+        }
+        catch (FileNotFoundException) { }
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex))
+        {
+            log($"后台已停止，无法清理停止请求：{AtomicStateFile.Describe(_request.FullName, ex)}");
+        }
+        return completed;
+    }
+}
+
 public static class MonitoringShutdown
 {
     public static async Task<bool> StopAndWaitAsync(

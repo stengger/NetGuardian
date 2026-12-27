@@ -682,6 +682,31 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task 守护接受停止请求后引擎停稳前独立检测不能触发重启()
+    {
+        using var s = new Scenario(_dir.FullName);
+        await s.BeforeThreshold();
+        var request = Path.Combine(s.Directory, "stop.request");
+        var shutdown = new GuardianShutdown(s.Directory, message => Assert.Fail(message));
+        Assert.False(shutdown.TryAcceptRequest());
+        File.WriteAllText(request, "停止并等待网络恢复收尾");
+        Assert.True(shutdown.TryAcceptRequest());
+
+        // 和定时器一样不使用主循环取消令牌，固定在收到停止请求与调用引擎 Stop 之间完成复核。
+        await s.Check(1);
+        Assert.DoesNotContain("Restart", s.Commands.Calls);
+        Assert.DoesNotContain("ComputerRestart", File.ReadAllText(s.BudgetFile));
+        Assert.True(await shutdown.StopAndWaitAsync(() =>
+        {
+            Assert.True(ManualControlRequestStore.BlocksRecovery(s.Directory, s.Clock.Now));
+            s.Engine.Stop();
+        }, () => s.Engine.IsChecking, TimeSpan.Zero));
+        Assert.False(s.Engine.IsMonitoring);
+        Assert.False(File.Exists(request));
+        Assert.False(ManualControlRequestStore.BlocksRecovery(s.Directory, s.Clock.Now));
+    }
+
+    [Fact]
     public async Task 同时预留的独立预算实例仅一个获得许可()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

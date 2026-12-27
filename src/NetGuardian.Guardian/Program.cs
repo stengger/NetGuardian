@@ -305,6 +305,7 @@ engine.EngineEvent += (_, e) =>
 engine.StateChanged += (_, _) => Interlocked.Exchange(ref progressTicks, DateTimeOffset.UtcNow.UtcTicks);
 using var control = new GuardianControlSession(directory, lease,
     engine.Stop, () => engine.IsChecking, () => { engine.Start(TimeSpan.FromSeconds(30)); Volatile.Write(ref state, "Running"); });
+var shutdown = new GuardianShutdown(directory, message => log.Write(message));
 
 try
 {
@@ -325,10 +326,8 @@ try
     while (!cancellation.IsCancellationRequested)
     {
         operation = "检查 stop.request";
-        var stopRequest = Path.Combine(directory, "stop.request");
-        if (File.Exists(stopRequest))
+        if (shutdown.TryAcceptRequest())
         {
-            File.Delete(stopRequest);
             cancellation.Cancel();
             break;
         }
@@ -386,7 +385,7 @@ catch (Exception ex)
 finally
 {
     // 等待已经发出的网络恢复完成收尾，再释放跨进程控制锁。
-    if (!await MonitoringShutdown.StopAndWaitAsync(
+    if (!await shutdown.StopAndWaitAsync(
         engine.Stop,
         () => engine.IsChecking,
         TimeSpan.FromSeconds(90)))
