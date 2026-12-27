@@ -40,6 +40,10 @@ public sealed partial class MonitoringEngine
         public bool Issued { get; set; }
         public bool Stopped { get; set; }
         public WifiTarget? Requested { get; set; }
+
+        // 拦下下一项设备命令并不撤销前一项的复测，也不能把超时或未知改写成普通抑制。
+        public RecoveryOutcome DeviceBlockedOutcome => Outcome
+            ?? (Issued && Latest is { Ok: false } ? RecoveryOutcome.Failed : RecoveryOutcome.Suppressed);
     }
 
     private RecoveryRound CaptureRound(WifiConnectionInfo? connection)
@@ -110,7 +114,8 @@ public sealed partial class MonitoringEngine
 
     private bool ActionAllowed(RecoveryRound round, CancellationToken token,
         Func<MonitorPolicy, bool>? enabled = null, WifiTarget? target = null,
-        Func<IEnumerable<WifiProfile>, bool>? validateProfiles = null, WifiTarget? source = null)
+        Func<IEnumerable<WifiProfile>, bool>? validateProfiles = null, WifiTarget? source = null,
+        RecoveryOutcome deniedOutcome = RecoveryOutcome.Suppressed)
     {
         token.ThrowIfCancellationRequested();
         if (round.Stopped) return false;
@@ -138,7 +143,7 @@ public sealed partial class MonitoringEngine
                 && Check(saved.Policy, saved.Profiles, ssid => saved.ExcludedWifiSsids.Contains(ssid, StringComparer.Ordinal)))
             && Check(_policyProvider(), _profilesProvider(), _isExcluded);
         token.ThrowIfCancellationRequested();
-        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。", RecoveryOutcome.Suppressed);
+        return allowed || StopRecovery(round, "恢复策略、授权或网络配置已变化，未继续执行。", deniedOutcome);
     }
 
     private void MarkAction(RecoveryRound round)

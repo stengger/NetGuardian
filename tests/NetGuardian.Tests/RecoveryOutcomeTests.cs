@@ -281,6 +281,57 @@ public sealed class RecoveryOutcomeTests : IDisposable
     }
 
     [Theory]
+    [InlineData(NetworkState.WifiDisconnected)]
+    [InlineData(NetworkState.AdapterFault)]
+    public async Task 备用连接失败后确认有线健康不误发公网失败告警(NetworkState state)
+    {
+        _policy.EnableAutoSwitch = true;
+        _policy.PreferEthernetWhenHealthy = true;
+        _profiles.Add(new() { Ssid = "B", CredentialSaved = true });
+        _wifi.ScanHandler = _ => Task.FromResult(FakeWifiClient.Visible("B"));
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(state, ssid)), wired: true);
+        await engine.CheckNowAsync();
+
+        Assert.Equal(["B"], _wifi.ConnectAttempts);
+        Assert.Empty(_commands.Invocations);
+        var round = Assert.Single(_rounds);
+        Assert.True(round.Issued);
+        Assert.Equal(RecoveryOutcome.Suppressed, round.Outcome);
+        Assert.False(round.ReportSuccess);
+        Assert.False(round.ReportFailure);
+        Assert.Equal(1, Count(EngineEventKind.RecoverySuppressedByHealthyEthernet));
+        Assert.Equal(0, Count(EngineEventKind.RecoveryFailed));
+        Assert.Equal(AlertEventKind.OfflineDetected, Assert.Single(_alerts).EventKind);
+        Assert.Equal(1, engine.FailureStreak);
+        Assert.Equal(0, engine.FailedRecoveryRounds);
+    }
+
+    [Fact]
+    public async Task 服务重启复测失败再撤销网卡授权只保留一条动作告警和一条整轮失败()
+    {
+        _policy.EnableAdapterRestart = true;
+        _policy.EnableWlanServiceRestart = true;
+        using var engine = Create((ssid, _) => Task.FromResult(Sample(NetworkState.WifiDisconnected, ssid)));
+        engine.EngineEvent += (_, e) =>
+        {
+            if (e.Kind == EngineEventKind.HighRiskActionStarted && e.Args[0] is "Adapter")
+                _policy.EnableAdapterRestart = false;
+        };
+        await engine.CheckNowAsync();
+
+        Assert.Equal(["stop WlanSvc", "start WlanSvc"], _commands.Invocations.Select(c => c.Args));
+        Assert.Equal(RecoveryOutcome.Failed, Assert.Single(_rounds).Outcome);
+        Assert.Equal([AlertEventKind.OfflineDetected, AlertEventKind.HighRiskActionTriggered, AlertEventKind.RecoveryFailed],
+            _alerts.Select(m => m.EventKind));
+        Assert.Equal(1, Count(EngineEventKind.RecoveryFailed));
+        Assert.Equal(1, engine.FailedRecoveryRounds);
+        var records = File.ReadLines(Assert.Single(Directory.EnumerateFiles(_directory.FullName, "events-*.jsonl")))
+            .Select(line => System.Text.Json.JsonSerializer.Deserialize<JournalRecord>(line)!).ToArray();
+        Assert.Single(records, r => r.Type == "high-risk");
+        Assert.Single(records, r => r.Type == "recovery" && r.Action == "failed");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task 刷新缓存只使用最终复测结果(bool recovered)

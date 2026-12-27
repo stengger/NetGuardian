@@ -922,6 +922,63 @@ public sealed class ComputerRestartIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("before", 0, RecoveryOutcome.Failed)]
+    [InlineData("before", 124, RecoveryOutcome.TimedOut)]
+    [InlineData("started", 5, RecoveryOutcome.Failed)]
+    [InlineData("started", -1, RecoveryOutcome.Inconclusive)]
+    [InlineData("paused", 0, RecoveryOutcome.Failed)]
+    [InlineData("paused", 124, RecoveryOutcome.TimedOut)]
+    [InlineData("threshold", 0, RecoveryOutcome.Failed)]
+    [InlineData("threshold", -1, RecoveryOutcome.Inconclusive)]
+    [InlineData("ethernet", 0, RecoveryOutcome.Suppressed)]
+    [InlineData("ethernet", 124, RecoveryOutcome.TimedOut)]
+    [InlineData("ethernet", -1, RecoveryOutcome.Inconclusive)]
+    public async Task 第二项设备动作被拦截不能覆盖首项实测或未确认的结论(string when, int exitCode, RecoveryOutcome expected)
+    {
+        using var s = new Scenario(_dir.FullName);
+        s.Commands.Run = (_, _) => exitCode == -1
+            ? Task.FromException<SystemCommandResult>(new IOException("模拟设备命令无法确认"))
+            : Task.FromResult(new SystemCommandResult(exitCode, ""));
+        s.Engine.EngineEvent += (_, e) =>
+        {
+            if (when == "before" && e.Kind == EngineEventKind.HighRiskActionCompleted && e.Args[0] is "Adapter"
+                || when == "started" && e.Kind == EngineEventKind.HighRiskActionStarted && e.Args[0] is "WlanService")
+                s.ChangeDisk(a => a.Policy.EnableWlanServiceRestart = false);
+        };
+        s.Wifi.ReadDiagnostics = () =>
+        {
+            if (File.Exists(s.BudgetFile) && File.ReadAllText(s.BudgetFile).Contains("WlanService", StringComparison.Ordinal))
+            {
+                s.Wifi.ReadDiagnostics = null;
+                if (when == "paused") s.ChangeDisk(a => a.Policy.PauseRecoveryUntilUtc = s.Clock.Now.AddHours(1));
+                if (when == "threshold") s.ChangeDisk(a => a.Policy.ConsecutiveFailuresBeforeRecovery = 5);
+                if (when == "ethernet") s.Wired = true;
+            }
+            return Fault();
+        };
+
+        await s.Check(0);
+        await s.Check(10);
+
+        Assert.Equal(["PnP"], s.Commands.Calls);
+        Assert.Equal("Adapter", Assert.Single(s.Events, e => e.Kind == EngineEventKind.HighRiskActionCompleted).Args[0]);
+        Assert.Equal(when == "before" ? 1 : 2, s.Events.Count(e => e.Kind == EngineEventKind.HighRiskActionStarted));
+        Assert.Equal(when is "paused" or "threshold" or "ethernet",
+            File.ReadAllText(s.BudgetFile).Contains("WlanService", StringComparison.Ordinal));
+        var round = Assert.Single(s.Rounds);
+        Assert.True(round.Issued);
+        Assert.Equal(expected, round.Outcome);
+        Assert.Equal(NetworkState.AdapterFault, round.Report.State);
+        Assert.Equal(expected == RecoveryOutcome.Failed, round.ReportFailure);
+        Assert.Equal(expected == RecoveryOutcome.Failed ? 1 : 0, s.Events.Count(e => e.Kind == EngineEventKind.RecoveryFailed));
+        var unconfirmed = expected is RecoveryOutcome.TimedOut or RecoveryOutcome.Inconclusive;
+        Assert.Equal(unconfirmed ? 2 : 3, s.Checks.Count);
+        Assert.Equal(unconfirmed ? null : Start, s.Restart.FailedSince);
+        Assert.False(s.Restart.RecoveryAttemptsCompleted);
+        Assert.Empty(s.Results);
+    }
+
+    [Theory]
     [InlineData("Adapter")]
     [InlineData("WlanService")]
     public async Task 设备发令前查询期间出现健康有线出口时只保留已经执行的动作(string action)

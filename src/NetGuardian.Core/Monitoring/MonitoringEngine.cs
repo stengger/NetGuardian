@@ -669,7 +669,7 @@ public sealed partial class MonitoringEngine : IDisposable
             {
                 _failedRecoveryRounds = 0;
                 var wired = await CheckWiredInternetHealthyAsync(_policyProvider(), cancellationToken);
-                if (!round.Issued) round.Outcome = RecoveryOutcome.Suppressed;
+                if (wired.Healthy || !round.Issued) round.Outcome ??= RecoveryOutcome.Suppressed;
                 if (wired.Healthy) Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wired.AdapterName ?? "Ethernet");
                 Observe(IncidentStepKind.ActionResult, null, "无线扫描正常且附近仍有热点，暂缓设备重启。");
                 return;
@@ -677,7 +677,8 @@ public sealed partial class MonitoringEngine : IDisposable
         }
         // 门槛判断包含当前这轮。被拦截的动作不能先行增加失败计数。
         await TryHighRiskRecoveryAsync(round, report, wifiDiagnostics, fastTrackHighRisk, cancellationToken);
-        if (round.Outcome != RecoveryOutcome.Recovered && (round.Issued || round.AwaitingDeviceThreshold))
+        if (round.Outcome is not (RecoveryOutcome.Recovered or RecoveryOutcome.Suppressed)
+            && (round.Issued || round.AwaitingDeviceThreshold))
             _failedRecoveryRounds++;
     }
 
@@ -692,18 +693,26 @@ public sealed partial class MonitoringEngine : IDisposable
             StopRecovery(round, "设备处于管理禁用状态，未执行高风险重启。", RecoveryOutcome.Suppressed);
             return;
         }
-        var policy = _highRiskPolicy();
-        if (policy is null || policy.IsRecoverySuppressed(_time.GetLocalNow(), out _))
+        MonitorPolicy? ReadPolicy()
         {
-            if (!round.Issued) round.Outcome = RecoveryOutcome.Suppressed;
-            return;
+            var current = _highRiskPolicy();
+            if (current is not null && !current.IsRecoverySuppressed(_time.GetLocalNow(), out _)) return current;
+            if (!round.Issued) round.Outcome ??= RecoveryOutcome.Suppressed;
+            return null;
         }
-        var (wiredHealthy, wiredAdapter) = await CheckWiredInternetHealthyAsync(policy, cancellationToken);
-        if (wiredHealthy)
+        var policy = ReadPolicy();
+        if (policy is null) return;
+        if (policy.PreferEthernetWhenHealthy)
         {
-            if (!round.Issued) round.Outcome = RecoveryOutcome.Suppressed;
-            Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wiredAdapter ?? "Ethernet");
-            return;
+            var wired = await CheckWiredInternetHealthyAsync(policy, cancellationToken);
+            if (wired.Healthy)
+            {
+                round.Outcome ??= RecoveryOutcome.Suppressed;
+                Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wired.AdapterName ?? "Ethernet");
+                return;
+            }
+            policy = ReadPolicy();
+            if (policy is null) return;
         }
         var decision = RecoveryPlanner.EvaluateHighRisk(policy, _failedRecoveryRounds + 1, _lastHighRiskAt, _time.GetLocalNow(),
             isExplicitDeviceFault: fastTrackExplicitFault, activePolicy: _policyProvider());
@@ -742,14 +751,16 @@ public sealed partial class MonitoringEngine : IDisposable
         var previousAttempt = _lastHighRiskAt;
         var target = fault?.InstanceId ?? diagnostics.AdapterName;
 
-        // 有明确 PnP 故障时优先重启设备实例，其余场景保持原先的 WLAN 服务优先顺序。
-        var first = fault is null ? "WlanService" : "Adapter";
-        var second = fault is null ? "Adapter" : "WlanService";
-        foreach (var action in new[] { first, second })
+        // 明确 PnP 故障优先处理实例。先固定候选范围，每项准备时、回调后和发令前均复核最新策略。
+        policy = ReadPolicy();
+        if (policy is null) return;
+        var now = _time.GetLocalNow();
+        string[] order = fault is null ? ["WlanService", "Adapter"] : ["Adapter", "WlanService"];
+        var planned = order.Where(action => RecoveryPlanner.AllowsHighRiskAction(policy, action, now)).ToArray();
+        foreach (var action in planned)
         {
             if (action == "Adapter" && string.IsNullOrWhiteSpace(target)) continue;
-            if (RecoveryPlanner.AllowsHighRiskAction(policy, action, _time.GetLocalNow())
-                && await RunHighRiskActionAsync(round, previousAttempt, report, target, action, fault, cancellationToken))
+            if (await RunHighRiskActionAsync(round, previousAttempt, report, target, action, fault, cancellationToken))
                 return;
         }
     }
@@ -791,7 +802,7 @@ public sealed partial class MonitoringEngine : IDisposable
         var policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy))
         {
-            round.Outcome = RecoveryOutcome.Suppressed;
+            round.Outcome = round.DeviceBlockedOutcome;
             return true;
         }
         Raise(EngineEventKind.HighRiskActionStarted, action);
@@ -799,7 +810,7 @@ public sealed partial class MonitoringEngine : IDisposable
         policy = _highRiskPolicy();
         if (policy is null || !Allowed(policy))
         {
-            round.Outcome = RecoveryOutcome.Suppressed;
+            round.Outcome = round.DeviceBlockedOutcome;
             Observe(IncidentStepKind.ActionResult, action, "未执行：恢复策略或授权已变更。");
             return true;
         }
@@ -829,7 +840,8 @@ public sealed partial class MonitoringEngine : IDisposable
                 if (wired.Healthy)
                 {
                     Raise(EngineEventKind.RecoverySuppressedByHealthyEthernet, wired.AdapterName ?? "Ethernet");
-                    StopRecovery(round, "执行前发现健康有线出口。", RecoveryOutcome.Suppressed);
+                    // 已知有线可以上网，不能根据无线复测发送“公网尚未恢复”的告警。
+                    StopRecovery(round, "执行前发现健康有线出口。", round.Outcome ?? RecoveryOutcome.Suppressed);
                     throw new RecoveryGuardChangedException();
                 }
                 await VerifyDeviceAsync(token);
@@ -842,10 +854,11 @@ public sealed partial class MonitoringEngine : IDisposable
                 throw new RecoveryGuardChangedException();
             }
             var final = _highRiskPolicy();
-            if (!Allowed(final, persisted) || !ActionAllowed(round, token)
+            var blocked = round.DeviceBlockedOutcome;
+            if (!Allowed(final, persisted) || !ActionAllowed(round, token, deniedOutcome: blocked)
                 || !checkedWired && (final!.PreferEthernetWhenHealthy || _policyProvider().PreferEthernetWhenHealthy))
             {
-                StopRecovery(round, "执行前恢复授权发生变化。", RecoveryOutcome.Suppressed);
+                StopRecovery(round, "执行前恢复授权发生变化。", blocked);
                 throw new RecoveryGuardChangedException();
             }
             token.ThrowIfCancellationRequested();
