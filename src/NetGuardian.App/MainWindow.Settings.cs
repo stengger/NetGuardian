@@ -48,7 +48,7 @@ public partial class MainWindow
             if (selected is not null && _profiles.Contains(selected)) ProfileGrid.SelectedItem = selected;
         }
         var policyChanged = !ReferenceEquals(oldPolicy, _settings.Policy);
-        _policyFeedback?.SyncPublishedPolicy(policyChanged || restartChanged, policyConflict, ApplyPolicyToUi);
+        _policyFeedback?.SyncPublishedPolicy(_policyFormSnapshot, policyChanged || restartChanged, policyConflict, ApplyPolicyToUi);
         if (policyChanged)
         {
             UpdatePauseRecoveryBannerUi();

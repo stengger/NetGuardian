@@ -222,7 +222,7 @@ public sealed class SharedSettingsPresentationTests
                     form = live.CreateSnapshot();
                     field.Text = form.Policy.CheckIntervalSeconds.ToString();
                 }
-                feedback.SyncPublishedPolicy(oldRestart != live.EnableComputerRestart || !ReferenceEquals(oldPolicy, live.Policy),
+                feedback.SyncPublishedPolicy(form, oldRestart != live.EnableComputerRestart || !ReferenceEquals(oldPolicy, live.Policy),
                     conflict: dirty, LoadForm);
                 Assert.False(feedback.IsDirty);
                 Assert.False(form.EnableComputerRestart);
@@ -233,6 +233,63 @@ public sealed class SharedSettingsPresentationTests
                 Assert.Equal(240, result.Policy.CheckIntervalSeconds);
                 Assert.False(result.EnableComputerRestart);
                 Assert.Equal(!dirty, result.Policy.EnableHighRiskRecovery);
+            }
+            finally { directory.Delete(true); }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 只读启动后重载相同策略仅刷新未编辑表单的保存基线(bool dirty)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var directory = Directory.CreateTempSubdirectory("NetGuardian-policy-reload-");
+            try
+            {
+                var store = new SettingsStore(Path.Combine(directory.FullName, "settings.json"));
+                store.Save(new AppSettings());
+                AppSettings live;
+                using (File.Open(store.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    live = store.Load();
+                var form = live.CreateSnapshot();
+                var field = (TextBox)window.FindName("DnsProbeHostsTextBox");
+                field.Text = form.Policy.CheckIntervalSeconds.ToString();
+                var feedback = new PolicyEditFeedback((Border)window.FindName("PolicyPanel"),
+                    (TextBlock)window.FindName("PolicyStatusText"), new Localizer(), () => field.Text);
+                if (dirty) field.Text = "240";
+
+                // 文件刚恢复可读，第一次偏好编辑必须先拒绝覆盖，随后回读主配置。
+                var published = false;
+                Assert.False(SettingsEditTransaction.TryCommit(store, live.CreateSnapshot(), draft => draft.Theme = "dark",
+                    latest =>
+                    {
+                        published = true;
+                        var oldPolicy = live.Policy;
+                        live.AcceptSavedSnapshot(latest);
+                        Assert.Same(oldPolicy, live.Policy);
+                        feedback.SyncPublishedPolicy(form, changed: false, conflict: false, () =>
+                        {
+                            form = live.CreateSnapshot();
+                            field.Text = form.Policy.CheckIntervalSeconds.ToString();
+                        });
+                    }, error => Assert.IsType<SettingsConflictException>(error)));
+                Assert.True(published);
+                Assert.Equal(dirty, feedback.IsDirty);
+                Assert.Equal(dirty, form.IsReadOnlySnapshot);
+                Assert.False(live.IsReadOnlySnapshot);
+                Assert.DoesNotContain(nameof(AppSettings.IsReadOnlySnapshot), File.ReadAllText(store.Path), StringComparison.OrdinalIgnoreCase);
+                if (dirty) Assert.Equal("240", field.Text);
+                else field.Text = "240";
+
+                var policy = form.CreateSnapshot().Policy;
+                policy.CheckIntervalSeconds = int.Parse(field.Text);
+                void Save() => PolicySaveTransaction.Commit(form, policy, store.Save);
+                if (dirty) Assert.Throws<SettingsConflictException>(Save);
+                else Save();
+                Assert.Equal(dirty ? live.Policy.CheckIntervalSeconds : 240, store.Load().Policy.CheckIntervalSeconds);
+                Assert.False(store.Load().Policy.EnableHighRiskRecovery);
             }
             finally { directory.Delete(true); }
         });

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using NetGuardian.Core.Localization;
+using NetGuardian.Core.Settings;
 
 namespace NetGuardian.App.Presentation;
 
@@ -52,10 +53,11 @@ internal sealed class PolicyEditFeedback
         UpdateColor();
     }
 
-    public void SyncPublishedPolicy(bool changed, bool conflict, Action restore)
+    public void SyncPublishedPolicy(AppSettings? form, bool changed, bool conflict, Action restore)
     {
-        // 其他页面保存时保留正在编辑的策略。只有本表单冲突且成功读回时才放弃旧基线。
-        if (conflict || changed && !IsDirty) Revert(restore);
+        // 主配置已保存或成功回读。只读启动留下的基线即使策略值相同也不能用于下次保存。
+        // 正在编辑时仍保留原基线，只有本表单自身的冲突才允许放弃草稿。
+        if (conflict || !IsDirty && (changed || form?.IsReadOnlySnapshot == true)) Revert(restore);
     }
 
     public void Revert(Action restore)

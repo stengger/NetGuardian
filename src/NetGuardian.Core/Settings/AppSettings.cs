@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Notifications;
 
@@ -8,6 +9,8 @@ public sealed class AppSettings
 {
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new();
     internal SettingsSource? Source { get; set; }
+    [JsonIgnore]
+    public bool IsReadOnlySnapshot => Source?.ReadOnly == true;
 
     public int SchemaVersion { get; set; } = 1;
     public string Language { get; set; } = "zh-CN";
