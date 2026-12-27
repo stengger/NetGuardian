@@ -1,6 +1,9 @@
 using System.IO;
 using System.Text;
 using NetGuardian.App.Presentation;
+using NetGuardian.Core.Localization;
+using NetGuardian.Core.Logging;
+using NetGuardian.Core.Recovery;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -14,6 +17,80 @@ public sealed class PersistedEventLogReaderTests : IDisposable
     private PersistedEventLogReader Reader(int capacity = 500) => new(new[] { _directory, _directory }, capacity, new FixedTime(_now));
     private void Write(string name, string text) => File.WriteAllText(FilePath(name), text, new UTF8Encoding(false));
     private void Append(string name, string text) => File.AppendAllText(FilePath(name), text, new UTF8Encoding(false));
+
+    [Theory]
+    [InlineData(ComputerRestartStage.Suppressed, null, false, "条件不满足", "conditions not met")]
+    [InlineData(ComputerRestartStage.DeviceChanged, null, false, "设备或连接", "device or connection")]
+    [InlineData(ComputerRestartStage.Unverified, null, false, "无法核实", "could not verify")]
+    [InlineData(ComputerRestartStage.BudgetUnavailable, null, true, "预算不可用", "budget unavailable")]
+    [InlineData(ComputerRestartStage.CoolingDown, null, false, "冷却", "cooldown")]
+    [InlineData(ComputerRestartStage.Reserved, null, false, "已预留", "reserved")]
+    [InlineData(ComputerRestartStage.Requested, null, false, "已请求", "requested")]
+    [InlineData(ComputerRestartStage.Accepted, 0, false, "实际重启未确认", "restart unconfirmed")]
+    [InlineData(ComputerRestartStage.Rejected, 5, true, "非零", "nonzero")]
+    [InlineData(ComputerRestartStage.TimedOut, 124, true, "超时", "timed out")]
+    [InlineData(ComputerRestartStage.Cancelled, null, false, "取消", "cancelled")]
+    [InlineData(ComputerRestartStage.Failed, null, true, "异常", "error")]
+    public void 整机重启各阶段进入恢复筛选且摘要随语言更新保留原文(ComputerRestartStage stage, int? code,
+        bool error, string chinese, string english)
+    {
+        var localizer = new Localizer();
+        var store = new EventLogStore(localizer);
+        var journal = new EventJournal(_directory, new FixedTime(_now));
+        var dispatched = stage is ComputerRestartStage.Requested or ComputerRestartStage.Accepted or ComputerRestartStage.Rejected
+            or ComputerRestartStage.TimedOut or ComputerRestartStage.Failed;
+        journal.RecordComputerRestart(new(_now.AddSeconds(-1), stage, dispatched || stage == ComputerRestartStage.Reserved, dispatched, code));
+        Write("app-20261116.log", $"2026-11-16 19:59:59 +08:00  整机重启阶段={stage}，未确认实际重启。\n");
+        var reader = Reader();
+        var batch = reader.Read();
+        Assert.Empty(batch.Errors);
+        store.Import(batch.Entries, _now);
+        store.Import(reader.Read().Entries, _now);
+        Assert.Single(store.Entries, r => r.Source == UiLogSource.Background);
+        var row = Assert.Single(store.Entries, r => r.Matches(null, null, UiLogSource.Recovery, true));
+        Assert.True(row.IsRecoveryEvent);
+        Assert.Equal(error ? UiLogLevel.Error : UiLogLevel.Warning, row.Level);
+        Assert.Contains("整机重启", row.Summary);
+        Assert.Contains(chinese, row.Summary);
+        Assert.DoesNotContain("已重启", row.Summary);
+        var raw = File.ReadAllLines(Directory.GetFiles(_directory, "events-*.jsonl").Single()).Single();
+        Assert.Equal(raw, row.Message);
+        if (code is not null) Assert.Contains($"\"state\":\"{code}\"", raw);
+        localizer.SetLanguage("en-US");
+        var refreshed = false;
+        row.PropertyChanged += (_, change) => refreshed |= change.PropertyName == nameof(UiLogEntry.Summary);
+        store.RefreshLanguage();
+        Assert.True(refreshed);
+        Assert.Contains("restart", row.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(english, row.Summary, StringComparison.OrdinalIgnoreCase);
+        Assert.True(row.Matches(english, null, UiLogSource.Recovery, true));
+        Assert.Equal(raw, row.Message);
+    }
+
+    [Fact]
+    public void 同时写入的重启阶段按文件偏移数值排列且未知或矛盾结果不冒充成功()
+    {
+        var localizer = new Localizer();
+        var store = new EventLogStore(localizer);
+        var records = new[] { ("Reserved", ""), ("Requested", ""), ("Accepted", "0"),
+            ("FutureStage", ""), ("Accepted", "5"), ("7", "0") };
+        Write("events-202611.jsonl", new string(' ', 899) + "\n" + string.Concat(records.Select(item =>
+            $"{{\"ts\":\"2026-11-16T19:59:00+08:00\",\"type\":\"computer-restart\",\"action\":\"{item.Item1}\",\"state\":\"{item.Item2}\"}}\n")));
+        var batch = Reader().Read();
+        Assert.Empty(batch.Errors);
+        store.Import(batch.Entries, _now);
+        Assert.Equal(records.Length, store.Entries.Count);
+        Assert.Contains("已预留", store.Entries[0].Summary);
+        Assert.Contains("已请求", store.Entries[1].Summary);
+        Assert.Contains("已接受", store.Entries[2].Summary);
+        Assert.All(store.Entries.Skip(3), row =>
+        {
+            Assert.True(row.IsRecoveryEvent);
+            Assert.Equal(UiLogLevel.Warning, row.Level);
+            Assert.Contains("无法识别", row.Summary);
+            Assert.DoesNotContain("已接受", row.Summary);
+        });
+    }
 
     [Fact]
     public void 新旧设备动作单独显示不能被解读为整轮失败()

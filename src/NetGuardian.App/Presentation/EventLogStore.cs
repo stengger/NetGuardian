@@ -11,13 +11,14 @@ internal enum UiLogLevel { Information, Warning, Error }
 internal enum UiLogSource { Interface, Monitor, Diagnostic, Network, Background, Recovery }
 
 internal sealed class UiLogEntry(DateTimeOffset time, string message, UiLogLevel level, UiLogSource source, Localizer localizer,
-    string? displayMessage = null, bool isRecoveryEvent = false, string? persistedId = null) : INotifyPropertyChanged
+    string? displayMessage = null, bool isRecoveryEvent = false, string? persistedId = null, string? displayKey = null) : INotifyPropertyChanged
 {
     public DateTimeOffset Time { get; private set; } = time;
     public string TimeText => Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
     public string Message { get; private set; } = message;
     private string? _displayMessage = displayMessage;
-    public string Summary => (_displayMessage ?? Message).ReplaceLineEndings(" ");
+    private string? _displayKey = displayKey;
+    public string Summary => (_displayKey is null ? _displayMessage ?? Message : localizer.T(_displayKey)).ReplaceLineEndings(" ");
     public UiLogLevel Level { get; private set; } = level;
     public UiLogSource Source { get; private set; } = source;
     public bool IsRecoveryEvent { get; private set; } = isRecoveryEvent || source == UiLogSource.Recovery;
@@ -42,6 +43,7 @@ internal sealed class UiLogEntry(DateTimeOffset time, string message, UiLogLevel
         Time = entry.Time;
         Message = entry.Message;
         _displayMessage = entry.DisplayMessage;
+        _displayKey = entry.DisplayKey;
         Level = entry.Level;
         Source = entry.Source;
         IsRecoveryEvent = entry.IsRecoveryEvent;
@@ -54,6 +56,7 @@ internal sealed class UiLogEntry(DateTimeOffset time, string message, UiLogLevel
     {
         PropertyChanged?.Invoke(this, new(nameof(LevelText)));
         PropertyChanged?.Invoke(this, new(nameof(SourceText)));
+        if (_displayKey is not null) PropertyChanged?.Invoke(this, new(nameof(Summary)));
     }
 }
 
@@ -95,7 +98,7 @@ internal sealed class EventLogStore
                 if (timeChanged) Insert(existing);
             }
             else Insert(new(record.Time, record.Message, record.Level, record.Source, _localizer,
-                record.DisplayMessage, record.IsRecoveryEvent, record.Id));
+                record.DisplayMessage, record.IsRecoveryEvent, record.Id, record.DisplayKey));
         }
     }
 

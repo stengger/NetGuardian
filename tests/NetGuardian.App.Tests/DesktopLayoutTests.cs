@@ -11,6 +11,7 @@ using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Recovery;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -216,6 +217,70 @@ public sealed class DesktopLayoutTests
                 Assert.Contains("command-unknown", original.Text);
                 Assert.Contains("WlanService", original.Text);
                 DesktopFixture.Save(window, $"history-raw-{language}-{theme}.png");
+            }, theme);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("zh-CN", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("zh-CN", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("en-US", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("en-US", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 恢复筛选显示整机重启阶段并保留所选事件原文(string language, Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        var directory = Directory.CreateTempSubdirectory("NetGuardian-restart-log-");
+        try
+        {
+            var journal = new NetGuardian.Core.Logging.EventJournal(directory.FullName);
+            var now = DateTimeOffset.Now;
+            journal.RecordComputerRestart(new(now.AddDays(-2), ComputerRestartStage.Rejected, true, true, 5));
+            journal.RecordComputerRestart(new(now.AddDays(-1), ComputerRestartStage.TimedOut, true, true, 124));
+            journal.RecordComputerRestart(new(now.AddSeconds(-4), ComputerRestartStage.Reserved, true, false));
+            journal.RecordComputerRestart(new(now.AddSeconds(-3), ComputerRestartStage.Requested, true, true));
+            journal.RecordComputerRestart(new(now.AddSeconds(-2), ComputerRestartStage.Accepted, true, true, 0));
+
+            DesktopFixture.Run(window =>
+            {
+                var localizer = new Localizer();
+                localizer.SetLanguage(language);
+                DesktopFixture.SetLabels(window, localizer);
+                PanelNavigationPresenter.Show(window, "LogPanel", localizer);
+                PrepareLogView(window, localizer, 5);
+                EventLogPresentation.ResetFilters(window, recoveryOnly: true);
+                var grid = (DataGrid)window.FindName("LogGrid");
+                var store = new EventLogStore(localizer);
+                var reader = new PersistedEventLogReader([directory.FullName], 50, localizer: localizer);
+                var view = EventLogPresentation.CreateView(grid, store);
+                view.Filter = item => item is UiLogEntry entry && entry.Matches(null, null, UiLogSource.Recovery);
+                store.Add("普通后台记录", UiLogLevel.Information, UiLogSource.Background);
+                EventLogPresentation.ImportHistory(grid, store, reader.Read().Entries, DateTimeOffset.Now);
+                DesktopFixture.Layout(window, 1040, 660);
+                var rows = grid.Items.Cast<UiLogEntry>().ToArray();
+                Assert.Equal(5, rows.Length);
+                Assert.Equal(localizer.T("LogComputerRestartAccepted"), rows[0].Summary);
+                var cell = DesktopFixture.Descendants(grid).OfType<TextBlock>().Single(text => text.Text == rows[0].Summary);
+                var dpi = VisualTreeHelper.GetDpi(cell);
+                var font = new Typeface(cell.FontFamily, cell.FontStyle, cell.FontWeight, cell.FontStretch);
+                var overflow = new List<string>();
+                foreach (var key in localizer.KeysForLanguage(language).Where(k => k.StartsWith("LogComputerRestart", StringComparison.Ordinal)))
+                {
+                    var line = new FormattedText(localizer.T(key), cell.Language.GetEquivalentCulture(), cell.FlowDirection,
+                        font, cell.FontSize, cell.Foreground, null, TextOptions.GetTextFormattingMode(cell), dpi.PixelsPerDip);
+                    var width = Math.Round(line.WidthIncludingTrailingWhitespace * dpi.DpiScaleX) / dpi.DpiScaleX;
+                    if (width > cell.ActualWidth) overflow.Add($"{key} {width}/{cell.ActualWidth}");
+                }
+                Assert.Empty(overflow);
+                Assert.Equal(2, rows.Count(row => row.Level == UiLogLevel.Error));
+                DesktopFixture.Save(window, $"restart-{language}-{theme}.png");
+                grid.SelectedItem = rows[0];
+                ((Expander)window.FindName("LogDetailsExpander")).IsExpanded = true;
+                DesktopFixture.Layout(window, 1040, 660);
+                UiTransitionWait.Settle(window);
+                var original = (TextBox)window.FindName("LogDetailsTextBox");
+                Assert.Contains("computer-restart", original.Text);
+                Assert.Contains("Accepted", original.Text);
+                DesktopFixture.Save(window, $"restart-raw-{language}-{theme}.png");
             }, theme);
         }
         finally { directory.Delete(true); }

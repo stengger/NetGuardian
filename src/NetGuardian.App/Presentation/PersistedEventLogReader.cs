@@ -9,11 +9,12 @@ using System.Text.RegularExpressions;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Models;
+using NetGuardian.Core.Recovery;
 
 namespace NetGuardian.App.Presentation;
 
 internal sealed record PersistedLogEntry(string Id, DateTimeOffset Time, string Message,
-    UiLogLevel Level, UiLogSource Source, string? DisplayMessage = null, bool IsRecoveryEvent = false);
+    UiLogLevel Level, UiLogSource Source, string? DisplayMessage = null, bool IsRecoveryEvent = false, string? DisplayKey = null);
 
 internal sealed record PersistedLogReadResult(IReadOnlyList<PersistedLogEntry> Entries, IReadOnlyList<string> Errors);
 
@@ -80,7 +81,7 @@ internal sealed class PersistedEventLogReader
                                         "yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp))
                                     {
                                         if (cursor.Current is not null && cursor.Changed) AddCurrent(cursor, normal, recovery, from, now);
-                                        cursor.Current = new($"{path}|{cursor.Generation}|{offset}", timestamp, match.Groups["message"].Value,
+                                        cursor.Current = new($"{path}|{cursor.Generation}|{offset:D20}", timestamp, match.Groups["message"].Value,
                                             UiLogLevel.Information, UiLogSource.Background);
                                         cursor.Changed = true;
                                     }
@@ -172,6 +173,7 @@ internal sealed class PersistedEventLogReader
         var record = JsonSerializer.Deserialize<JournalRecord>(line);
         if (record is null || record.Timestamp < from || record.Timestamp > now) return null;
         string? display = null;
+        string? displayKey = null;
         var level = UiLogLevel.Information;
         var directory = Path.GetDirectoryName(path)!;
         if (record.Type == "check" && record.Ok is bool ok)
@@ -184,6 +186,16 @@ internal sealed class PersistedEventLogReader
                 level = UiLogLevel.Warning;
             }
             else if (ok && !previous) display = _localizer.T("LogConnectivityRestored");
+        }
+        else if (record.Type == "computer-restart")
+        {
+            // 文本日志仍可在后台来源查看。恢复筛选只认结构化记录，不能把命令接受等同于实际重启。
+            var stage = ReadRestartStage(record);
+            level = stage is ComputerRestartStage.Rejected or ComputerRestartStage.Failed
+                or ComputerRestartStage.TimedOut or ComputerRestartStage.BudgetUnavailable
+                ? UiLogLevel.Error : UiLogLevel.Warning;
+            displayKey = stage is null ? "LogComputerRestartUnknown" : $"LogComputerRestart{stage}";
+            display = _localizer.T(displayKey);
         }
         else if (record.Type == "high-risk" || record.Type == "recovery" && record.Severity == "high"
             && record.State?.StartsWith("high-risk:", StringComparison.Ordinal) == true)
@@ -210,7 +222,24 @@ internal sealed class PersistedEventLogReader
             if (record.Severity == "high" && display is not null)
                 display += " " + string.Format(_localizer.T("LogHighRiskDetails"), record.State ?? "—");
         }
-        return display is null ? null : new($"{path}|{_files[path].Generation}|{offset}", record.Timestamp, line, level, UiLogSource.Recovery, display, true);
+        // 时间戳相同时按数值偏移排序，跨过十进制位数边界也保留原有阶段顺序。
+        return display is null ? null : new($"{path}|{_files[path].Generation}|{offset:D20}", record.Timestamp,
+            line, level, UiLogSource.Recovery, display, true, displayKey);
+    }
+
+    private static ComputerRestartStage? ReadRestartStage(JournalRecord record)
+    {
+        if (!Enum.TryParse<ComputerRestartStage>(record.Action, out var stage)
+            || !Enum.IsDefined(stage) || stage.ToString() != record.Action) return null;
+        // 日志由协调器按实际退出码生成。冲突或未来格式仅显示原文供复核。
+        return stage switch
+        {
+            ComputerRestartStage.Accepted when record.State != "0" => null,
+            ComputerRestartStage.Rejected when !int.TryParse(record.State, NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var code) || code is 0 or 124 => null,
+            ComputerRestartStage.TimedOut when record.State is not (null or "124") => null,
+            _ => stage
+        };
     }
 
     private string StateText(string? state) => Enum.TryParse<NetworkState>(state, out var parsed)
