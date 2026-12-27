@@ -351,31 +351,31 @@ public static class ResultTableInteraction
         DataGridRow row, DataGridDetailsPresenter presenter, Transition transition, int version,
         bool compact, double fromHeight, double targetHeight, double fromOpacity, double targetOpacity, Duration duration)
     {
+        // 新时钟在首个渲染周期前尚未提供动画值。基值必须保留当前画面，
+        // 否则同步布局会先跳到终点，下一帧又退回起点。完成时再撤下时钟。
+        presenter.Height = fromHeight;
         var animation = new DoubleAnimation(fromHeight, targetHeight, duration)
         {
-            FillBehavior = FillBehavior.Stop,
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
         };
-        presenter.Height = targetHeight;
         animation.Completed += (_, _) =>
         {
             if (version != transition.Version) return;
-            presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
+            presenter.Visibility = row.DetailsVisibility;
             presenter.Height = double.NaN;
+            presenter.BeginAnimation(FrameworkElement.HeightProperty, null);
             if (compact)
             {
-                presenter.BeginAnimation(UIElement.OpacityProperty, null);
                 presenter.Opacity = 1;
+                presenter.BeginAnimation(UIElement.OpacityProperty, null);
             }
-            presenter.Visibility = row.DetailsVisibility;
         };
         presenter.BeginAnimation(FrameworkElement.HeightProperty, animation);
         if (compact)
         {
-            presenter.Opacity = targetOpacity;
+            presenter.Opacity = fromOpacity;
             presenter.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(fromOpacity, targetOpacity, duration)
             {
-                FillBehavior = FillBehavior.Stop,
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
             });
         }

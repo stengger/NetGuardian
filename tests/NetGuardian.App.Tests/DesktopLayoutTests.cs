@@ -286,7 +286,7 @@ public sealed class DesktopLayoutTests
         finally { directory.Delete(true); }
     }
 
-    private static void PrepareLogView(Window window, Localizer localizer, int count)
+    internal static void PrepareLogView(Window window, Localizer localizer, int count)
     {
         foreach (var (name, key) in new[] { ("LogSearchLabel", "LogSearch"), ("LogLevelLabel", "LogLevel"), ("LogSourceLabel", "LogSource"), ("LogEmptyText", "LogNoMatches") })
             ((TextBlock)window.FindName(name)).Text = localizer.T(key);

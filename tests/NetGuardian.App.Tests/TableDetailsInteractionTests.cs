@@ -227,6 +227,63 @@ public sealed class TableDetailsInteractionTests
     }
 
     [Theory]
+    [InlineData("LogPanel", "LogGrid", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("LogPanel", "LogGrid", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("NetworkPanel", "AdapterGrid", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData("NetworkPanel", "AdapterGrid", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("WifiPanel", "ProfileGrid", Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    [InlineData("WifiPanel", "ProfileGrid", Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    public void 详情折叠时钟首帧前保持行高透明度和箭头角度(string page, string name, Wpf.Ui.Appearance.ApplicationTheme theme)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var text = new NetGuardian.Core.Localization.Localizer();
+            DesktopFixture.ShowPage(window, page);
+            if (name == "LogGrid") DesktopLayoutTests.PrepareLogView(window, text, 1);
+            var grid = (DataGrid)window.FindName(name);
+            grid.ItemsSource = name switch
+            {
+                "LogGrid" => new[] { new NetGuardian.App.Presentation.UiLogEntry(DateTimeOffset.Now,
+                    text.T("LogComputerRestartAccepted"), NetGuardian.App.Presentation.UiLogLevel.Information,
+                    NetGuardian.App.Presentation.UiLogSource.Recovery, text) },
+                "ProfileGrid" => new[] { new NetGuardian.Core.Models.WifiProfile { Ssid = "Test-WiFi-01", Priority = 1, CredentialSaved = true } },
+                _ => new[] { new { Name = "接口", Type = "无线", Status = "已连接", Ipv4 = "192.0.2.1", Gateway = "", DnsServers = "" } }
+            };
+            DesktopFixture.Layout(window, 1040, 660);
+            var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            var presenter = DesktopFixture.Descendants(row).OfType<DataGridDetailsPresenter>().Single();
+            row.DetailsVisibility = Visibility.Visible;
+            UiTransitionWait.Settle(window);
+            var header = DesktopFixture.Descendants(row).OfType<DataGridRowHeader>().Single();
+            var glyph = DesktopFixture.Descendants(header).OfType<FrameworkElement>().Single(e => e.Name == "ExpansionGlyph");
+            double Angle() => ((System.Windows.Media.RotateTransform)glyph.RenderTransform).Angle;
+            Assert.Equal(90d, Angle());
+            var height = presenter.ActualHeight;
+            var expanded = row.ActualHeight;
+            Assert.True(height > 0);
+            DesktopFixture.Save(window, $"details-{name}-expanded-{theme}.png");
+
+            row.DetailsVisibility = Visibility.Collapsed;
+            // 动画时钟尚未给出值时，WPF 会使用基值完成布局。此刻不向调度器让出执行权。
+            window.UpdateLayout();
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                DesktopFixture.Save(window, $"details-{name}-before-clock-{theme}.png");
+                Assert.True(presenter.ActualHeight == height && presenter.Opacity == 1 && row.ActualHeight == expanded && Angle() == 90,
+                    $"详情 {height} -> {presenter.ActualHeight}，不透明度 {presenter.Opacity}，行高 {expanded} -> {row.ActualHeight}，角度 {Angle()}");
+            }
+            UiTransitionWait.Settle(window);
+            Assert.Equal(0d, Angle());
+            Assert.False(((System.Windows.Media.RotateTransform)glyph.RenderTransform).HasAnimatedProperties);
+            Assert.False(presenter.IsVisible);
+            Assert.True(double.IsNaN(presenter.Height));
+            Assert.Equal(1, presenter.Opacity);
+            Assert.False(DependencyPropertyHelper.GetValueSource(presenter, FrameworkElement.HeightProperty).IsAnimated);
+            Assert.False(DependencyPropertyHelper.GetValueSource(presenter, UIElement.OpacityProperty).IsAnimated);
+        }, theme);
+    }
+
+    [Theory]
     [InlineData(960, 500, Wpf.Ui.Appearance.ApplicationTheme.Dark)]
     [InlineData(1180, 760, Wpf.Ui.Appearance.ApplicationTheme.Dark)]
     [InlineData(1180, 760, Wpf.Ui.Appearance.ApplicationTheme.Light)]
