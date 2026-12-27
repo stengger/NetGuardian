@@ -111,6 +111,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 12, 8), new(1, 12, 9), ["多条提示完整显示"],
             "2026-12-27-release-1.12.9.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 双端诊断助手版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 12, 9), new(1, 13, 0), ["AI 双端诊断", "单独授权操作"],
+            "2026-12-28-release-1.13.0.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {

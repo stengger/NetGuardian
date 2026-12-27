@@ -154,6 +154,7 @@ public partial class PeerDiagnosticsView : UserControl
     public void Shutdown()
     {
         _closed = true;
+        McpRead.IsChecked = false;
         _shutdown.Cancel();
         SetNetworkChangeSubscription(false);
         _addressDebounce.Stop();
@@ -218,6 +219,7 @@ public partial class PeerDiagnosticsView : UserControl
 
     private void StopMonitoring()
     {
+        ReleaseMcpOwnership();
         _connection?.Cancel();
         _monitor?.Cancel();
         _monitor = null;
@@ -246,17 +248,18 @@ public partial class PeerDiagnosticsView : UserControl
     private void MarkClick(object sender, RoutedEventArgs e) =>
         MarkNow(sender == Stutter ? Marker.Stutter : (Marker)(OtherEvent.SelectedIndex + 1));
 
-    private void MarkNow(Marker kind)
+    private bool MarkNow(Marker kind)
     {
-        if (_monitor == null || _recorder.Latest == null) return;
+        if (_monitor == null || _recorder.Latest == null) return false;
         if (_unsaved.Count > 0) Persist([]);
         if (_unsaved.Count >= 12 || _recorder.Pending >= 12)
         {
             Notice.Text = T("待保存记录已满，请等待写入或检查目录权限。", "Pending queue full. Wait for writes or check folder permissions.");
-            return;
+            return false;
         }
         _recorder.Mark(DateTimeOffset.UtcNow, kind);
         Render();
+        return true;
     }
 
     private void RefreshClick(object sender, RoutedEventArgs e) => Try(() =>
@@ -440,6 +443,7 @@ public partial class PeerDiagnosticsView : UserControl
                     "Note: This address is not on an active local adapter. If using port forwarding or overlay VPN, ensure port 48736 is reachable.");
             }
         }
+        ReleaseMcpOwnership();
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
         Notice.Text = nonLocalHint ?? "";
@@ -484,6 +488,7 @@ public partial class PeerDiagnosticsView : UserControl
                 return;
             }
         }
+        ReleaseMcpOwnership();
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
         Notice.Text = "";

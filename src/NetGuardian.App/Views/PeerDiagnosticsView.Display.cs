@@ -13,6 +13,13 @@ public partial class PeerDiagnosticsView
     internal void SetLanguage(bool english)
     {
         _english = english;
+        McpTitle.Text = T("AI 诊断 · 本机 MCP", "AI diagnostics · Local MCP");
+        McpCopy.Content = T("复制 MCP 配置", "Copy MCP config");
+        McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
+        McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
+        McpHint.Text = T(
+            "仅本次运行有效。当前 Windows 用户的本机程序可访问脱敏数据，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
+            "For this session only. Local apps under your Windows account can read anonymized data. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
         Stutter.Content = T("刚才卡了", "Stutter");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
         OtherEvent.SelectedIndex = 0;
@@ -193,6 +200,7 @@ public partial class PeerDiagnosticsView
     private string EventLabel(Marker kind) => kind switch
     {
         Marker.Stutter => T("卡顿", "Stutter"),
+        Marker.AiStutter => T("AI 标记 · 卡顿", "AI mark · Stutter"),
         Marker.Hang => T("应用卡死", "App hang"),
         Marker.Crash => T("应用崩溃", "App crash"),
         Marker.SessionLost => T("会话掉线", "Session lost"),
@@ -261,6 +269,7 @@ public partial class PeerDiagnosticsView
         Mini.IsEnabled = active;
         Progress.Text = _unsaved.Count > 0 ? T("写入失败 · 待保存 ", "Write failed · Pending ") + _unsaved.Count :
             _recorder.Pending > 0 ? T("采集中 · 待保存 ", "Capturing · Pending ") + _recorder.Pending :
+            _mcpOwner != null ? T("AI 独立采样中", "AI sampling") :
             active ? T("采样中", "Sampling") : T("未采样", "Stopped");
         Apps.IsEnabled = Refresh.IsEnabled = !active;
         Rolling.IsEnabled = latest != null;
@@ -287,7 +296,7 @@ public partial class PeerDiagnosticsView
         var link = frame?.Direct;
         var peer = link?.Peer;
         Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
-            : (_clip.Kind == Marker.Rolling ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind) +
+            : (_clip.Kind is Marker.Rolling or Marker.AiStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind) +
               (_clip.Kind != Marker.Rolling && !_clip.Complete ? T(" · 片段不完整", " · Partial") : "") +
               (_compared ? T(" · 离线对照", " · Offline comparison") : "");
         var sourceBrush = _clip == null && connected

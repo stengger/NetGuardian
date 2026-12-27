@@ -31,12 +31,14 @@ try {
     & (Join-Path $PSScriptRoot 'publish.ps1') -OutputDirectory $package -Runtime win-x64 -SelfContained
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     foreach ($relative in @('NetGuardian.exe', 'coreclr.dll', 'PresentationFramework.dll', 'guardian\NetGuardian.Guardian.exe',
+        'NetGuardian.Mcp.exe', 'NetGuardian.Mcp.dll', 'NetGuardian.Mcp.runtimeconfig.json', 'NetGuardian.Mcp.deps.json',
         'guardian\coreclr.dll', 'scripts\guardian-task-ownership.ps1', 'scripts\installer-maintenance.ps1', 'scripts\update-netguardian.ps1')) {
         if (-not (Test-Path -LiteralPath (Join-Path $package $relative) -PathType Leaf)) { throw "自包含发布缺少文件：$relative" }
     }
     $appVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $package 'NetGuardian.dll')).ProductVersion -split '\+')[0]
     $guardianVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $package 'guardian\NetGuardian.Guardian.dll')).ProductVersion -split '\+')[0]
-    if ($appVersion -ne $Version -or $guardianVersion -ne $Version) { throw '发布程序集与安装包版本不一致。' }
+    $mcpVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $package 'NetGuardian.Mcp.dll')).ProductVersion -split '\+')[0]
+    if ($appVersion -ne $Version -or $guardianVersion -ne $Version -or $mcpVersion -ne $Version) { throw '发布程序集与安装包版本不一致。' }
     & $CompilerPath ('/DAppVersion=' + $Version) ('/DPackageDirectory=' + $package) ('/DOutputDirectory=' + $out) (Join-Path $root 'installer\NetGuardian.iss')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $installer = Join-Path $out "NetGuardian-$Version-win-x64-Setup.exe"

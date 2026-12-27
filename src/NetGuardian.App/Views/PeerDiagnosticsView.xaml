@@ -118,6 +118,20 @@
                         </WrapPanel>
                     </StackPanel>
                 </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button x:Name="McpCopy" DockPanel.Dock="Right" Click="CopyMcpConfig" Margin="8,0,0,0"/>
+                            <TextBlock x:Name="McpTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <WrapPanel Margin="0,6,0,0">
+                            <CheckBox x:Name="McpRead" Margin="0,0,20,4" Checked="McpAccessChanged" Unchecked="McpAccessChanged"/>
+                            <CheckBox x:Name="McpControl" Margin="0,0,16,4" IsEnabled="False" Unchecked="McpControlRevoked"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="McpHint" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+                        <TextBlock x:Name="McpNotice" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </Grid>

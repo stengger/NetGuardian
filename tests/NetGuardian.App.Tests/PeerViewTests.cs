@@ -91,6 +91,20 @@ public sealed class PeerViewTests
                     Click(view.Accept);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500),
                         $"回环端口 {port}，对端阶段 {remote.Status.Phase}，详情 {remote.LastDetail}，{view.Notice.Text}");
+                    view.McpRead.IsChecked = true;
+                    view.McpControl.IsChecked = true;
+                    using (var ai = new PeerMcpTests.Session())
+                    {
+                        Assert.True(UiTransitionWait.UntilFrame(() => view.Rolling.IsEnabled, 1500));
+                        var status = ai.Call("get_status");
+                        Assert.Contains("\"wifiPercent\":84", status);
+                        Assert.DoesNotContain(invite, status);
+                        Assert.DoesNotContain("127.0.0.1", status);
+                        ai.Call("stop_sampling", error: true);
+                        ai.Call("start_sampling", error: true);
+                    }
+                    view.McpRead.IsChecked = false;
+                    Assert.True(view.IsSamplingActive);
                     Click(view.Stutter);
                     Assert.Contains("待保存", view.Progress.Text);
                     UiTransitionWait.Settle(window);

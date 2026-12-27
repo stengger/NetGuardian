@@ -6,7 +6,7 @@ namespace NetGuardian.Core.PeerDiagnostics;
 // 导出和线上摘要只允许固定字段，不接收名称、地址、进程参数等自由文本。
 public enum ExitKind { Unknown, Ethernet, Wireless, Tunnel, Other }
 public enum AppState { Unknown, Responsive, Hung, Exited, AbnormalExit }
-public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling }
+public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling, AiStutter }
 public sealed record Reading(DateTimeOffset At, ExitKind Exit = ExitKind.Unknown, int Route = 0,
     int? Gateway = null, int? PublicA = null, int? PublicB = null, int? Signal = null,
     long? Down = null, long? Up = null, int? Cpu = null, int? Delay = null, AppState App = AppState.Unknown)
@@ -145,6 +145,11 @@ public sealed class ClipStore(string directory)
     }
 
     public FileInfo[] History()
+        => EnumerateHistory(prune: true);
+
+    public FileInfo[] ReadOnlyHistory() => EnumerateHistory(prune: false);
+
+    private FileInfo[] EnumerateHistory(bool prune)
     {
         if (!Directory.Exists(directory)) return [];
         long total = 0;
@@ -154,7 +159,10 @@ public sealed class ClipStore(string directory)
                      .OrderByDescending(f => f.LastWriteTimeUtc))
         {
             if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-            if (file.LastWriteTimeUtc < cutoff || (total += file.Length) > 100L * 1024 * 1024) file.Delete();
+            if (file.LastWriteTimeUtc < cutoff || (total += file.Length) > 100L * 1024 * 1024)
+            {
+                if (prune) file.Delete();
+            }
             else kept.Add(file);
         }
         return kept.ToArray();

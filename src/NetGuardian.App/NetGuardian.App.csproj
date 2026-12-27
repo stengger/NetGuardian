@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NetGuardian.Core\NetGuardian.Core.csproj" />
+    <ProjectReference Include="..\NetGuardian.Mcp\NetGuardian.Mcp.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
