@@ -279,6 +279,54 @@ public sealed partial class UnattendedHealthCheckTests
     }
 
     [Theory]
+    [InlineData("RunAccountKind", "\"RunAccountKind\":\"StandardUser\",")]
+    [InlineData("HeartbeatAt", "\"Heartbe\\u0061tAt\":\"2000-01-01T00:00:00Z\",")]
+    [InlineData("Candidates", "\"Candidates\":0,")]
+    [InlineData("Candidates", "\"\\uD800\":0,")]
+    public async Task 体检和诊断包均拒绝字段冲突或名称损坏的机器心跳(string field, string prefix)
+    {
+        var dir = Directory.CreateTempSubdirectory("NetGuardian-health-invalid-");
+        try
+        {
+            var reader = new WindowsUnattendedHealthEnvironment(new FakeCommandRunner(), dir.FullName);
+            Assert.False(reader.ReadMachineGuardianStatus().FileExists);
+            var settings = Networks();
+            var env = WithInventory(settings);
+            GuardianStatusStore.Write(dir.FullName, env.MachineStatus.Status!);
+            env.MachineStatus = reader.ReadMachineGuardianStatus();
+            var healthy = await Inspect(env);
+            Assert.Equal(HealthCheckSeverity.Healthy, healthy.Items.Single(x => x.Id == "guardian-heartbeat").Severity);
+            Assert.Equal(HealthCheckSeverity.Healthy, healthy.Items.Single(x => x.Id == "system-wifi").Severity);
+
+            var path = Path.Combine(dir.FullName, "guardian-status.json");
+            var json = File.ReadAllText(path);
+            var key = $"\"{field}\":";
+            Assert.Contains(key, json);
+            File.WriteAllText(path, json.Replace(key, prefix + key, StringComparison.Ordinal));
+            Assert.Null(GuardianStatusStore.Read(dir.FullName));
+            env.MachineStatus = reader.ReadMachineGuardianStatus();
+            var report = await Inspect(env);
+            Assert.Equal(HealthCheckSeverity.Unknown, report.Items.Single(x => x.Id == "guardian-heartbeat").Severity);
+            Assert.Equal(HealthCheckSeverity.Unknown, report.Items.Single(x => x.Id == "system-wifi").Severity);
+            Assert.True(env.MachineStatus.FileExists);
+            Assert.Null(env.MachineStatus.Status);
+            Assert.NotNull(env.MachineStatus.Error);
+
+            var zip = Path.Combine(dir.FullName, "audit.zip");
+            var proxy = new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], Now);
+            DiagnosticBundleExporter.ExportAt(zip, settings, dir.FullName, proxy, 3, DiagnosticExportMode.Privacy, Now, env);
+            using var archive = ZipFile.OpenRead(zip);
+            using var summary = archive.GetEntry("runtime/recovery-summary.json")!.Open();
+            using var doc = JsonDocument.Parse(summary);
+            var guardian = doc.RootElement.GetProperty("guardian");
+            Assert.False(guardian.GetProperty("statusPresent").GetBoolean());
+            Assert.False(guardian.GetProperty("machineHeartbeatVerified").GetBoolean());
+            Assert.Equal("Unknown", guardian.GetProperty("systemWifi").GetProperty("severity").GetString());
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(DiagnosticExportMode.Privacy, true)]
     [InlineData(DiagnosticExportMode.Detailed, true)]
     [InlineData(DiagnosticExportMode.Privacy, false)]
