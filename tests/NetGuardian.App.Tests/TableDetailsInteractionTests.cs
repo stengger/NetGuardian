@@ -274,19 +274,7 @@ public sealed class TableDetailsInteractionTests
             {
                 var frames = new List<(double, double, double)>();
                 void Sample() => frames.Add((row0.ActualHeight, row1.TranslatePoint(new Point(), grid).Y, glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y));
-                EventHandler onRender = (_, _) => Sample();
-                Sample();
-                System.Windows.Media.CompositionTarget.Rendering += onRender;
-                try
-                {
-                    trigger();
-                    ExpansionInteractionTests.Settle(window);
-                    Sample();
-                }
-                finally
-                {
-                    System.Windows.Media.CompositionTarget.Rendering -= onRender;
-                }
+                UiTransitionWait.RecordFrames(window, trigger, Sample);
                 return frames;
             }
 
@@ -370,19 +358,7 @@ public sealed class TableDetailsInteractionTests
             {
                 var frames = new List<(double, double, double)>();
                 void Sample() => frames.Add((row0.ActualHeight, row1.TranslatePoint(new Point(), grid).Y, glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), row0).Y));
-                EventHandler onRender = (_, _) => Sample();
-                Sample();
-                System.Windows.Media.CompositionTarget.Rendering += onRender;
-                try
-                {
-                    trigger();
-                    ExpansionInteractionTests.Settle(window);
-                    Sample();
-                }
-                finally
-                {
-                    System.Windows.Media.CompositionTarget.Rendering -= onRender;
-                }
+                UiTransitionWait.RecordFrames(window, trigger, Sample);
                 return frames;
             }
 

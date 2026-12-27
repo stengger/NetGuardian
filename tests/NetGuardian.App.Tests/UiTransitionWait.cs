@@ -46,6 +46,30 @@ internal static class UiTransitionWait
     internal static void Settle(Window window, Func<bool>? completed = null)
     {
         Drain(window);
+        WaitForStableLayout(window, DispatcherPriority.ContextIdle, completed);
+        Drain(window);
+    }
+
+    internal static void RecordFrames(Window window, Action trigger, Action sample)
+    {
+        // 持续订阅 Rendering 时，空闲优先级可能长时间得不到调度。采样期间与渲染同级检查，
+        // 布局稳定后先解除订阅，再等空闲并核对最终位置。
+        EventHandler onRender = (_, _) => sample();
+        sample();
+        CompositionTarget.Rendering += onRender;
+        try
+        {
+            trigger();
+            window.UpdateLayout();
+            WaitForStableLayout(window, DispatcherPriority.Render);
+        }
+        finally { CompositionTarget.Rendering -= onRender; }
+        Drain(window);
+        sample();
+    }
+
+    private static void WaitForStableLayout(Window window, DispatcherPriority priority, Func<bool>? completed = null)
+    {
         var duration = new[] { "ExpansionAnimationDuration", "WifiDetailsTransitionDuration", "FeedbackEnterDuration", "FeedbackExitDuration" }
             .Select(key => (Duration)window.FindResource(key)).Max(value => value.TimeSpan);
         var minimum = duration + TimeSpan.FromMilliseconds(300);
@@ -54,7 +78,7 @@ internal static class UiTransitionWait
         string? previous = null;
         var settled = false;
         var frame = new DispatcherFrame();
-        var timer = new DispatcherTimer(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromMilliseconds(25) };
+        var timer = new DispatcherTimer(priority) { Interval = TimeSpan.FromMilliseconds(25) };
         timer.Tick += (_, _) =>
         {
             window.UpdateLayout();
@@ -68,7 +92,6 @@ internal static class UiTransitionWait
         timer.Start();
         try { Dispatcher.PushFrame(frame); }
         finally { timer.Stop(); }
-        Drain(window);
         Assert.True(settled, "UI 动画与渲染布局未在 3 秒内稳定并达到预期状态。");
     }
 
