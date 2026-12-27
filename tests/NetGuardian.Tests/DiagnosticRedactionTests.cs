@@ -13,6 +13,32 @@ public sealed class DiagnosticRedactionTests : IDisposable
 {
     private readonly string directory = Directory.CreateTempSubdirectory("NetGuardian-redaction-").FullName;
 
+    [Theory]
+    [InlineData(DiagnosticExportMode.Privacy)]
+    [InlineData(DiagnosticExportMode.Detailed)]
+    public void 事件中间一行含残缺字符时不留半行内容也不覆盖相邻记录(DiagnosticExportMode mode)
+    {
+        var logs = Directory.CreateDirectory(Path.Combine(directory, "logs"));
+        File.WriteAllText(Path.Combine(logs.FullName, "events-202612.jsonl"), """
+            {"ts":"2026-12-25T07:00:00Z","type":"computer-restart","action":"Reserved"}
+            {"ts":"2026-12-25T07:00:01Z","type":"partial-text","detail":"\uD800"}
+            {"ts":"2026-12-25T07:00:02Z","type":"computer-restart","action":"Cancelled"}
+            """);
+        var now = new DateTimeOffset(2026, 12, 25, 8, 0, 0, TimeSpan.Zero);
+        var zip = Path.Combine(directory, "mixed.zip");
+        var proxy = new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], now);
+        DiagnosticBundleExporter.ExportAt(zip, new(), directory, proxy, 3, mode, now);
+        using var archive = ZipFile.OpenRead(zip);
+        using var reader = new StreamReader(archive.GetEntry("logs/events-202612.jsonl")!.Open());
+        var text = reader.ReadToEnd();
+        Assert.DoesNotContain("partial-text", text);
+        var rows = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        Assert.Equal(3, rows.Length);
+        Assert.Equal("Reserved", rows[0].GetProperty("action").GetString());
+        Assert.Equal("invalid-json", rows[1].GetProperty("redacted").GetString());
+        Assert.Equal("Cancelled", rows[2].GetProperty("action").GetString());
+    }
+
     [Fact]
     public void 默认隐私包跨文件关联网络标识并保留诊断数据()
     {

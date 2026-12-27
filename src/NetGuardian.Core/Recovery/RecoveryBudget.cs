@@ -20,7 +20,7 @@ public sealed class RecoveryBudget(string directory)
 {
     private const string FileName = "recovery-budget.json";
     // 损坏后无法得知上次执行时间，按“所有动作在重建时刻刚执行过”处理。
-    private const string RecordResetKey = "RecordReset";
+    internal const string RecordResetKey = "RecordReset";
     private readonly object _sync = new();
 
     public bool TryReserve(string action, DateTimeOffset now, TimeSpan cooldown) => Reserve(action, now, cooldown).Granted;
@@ -51,10 +51,17 @@ public sealed class RecoveryBudget(string directory)
 
     private static Dictionary<string, DateTimeOffset>? Load(string path)
     {
+        // 不用 File.Exists 把权限错误视为首次运行。
+        try { return ParseHistory(File.ReadAllText(path)); }
+        catch (FileNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    internal static Dictionary<string, DateTimeOffset>? ParseHistory(string text)
+    {
         try
         {
-            // 不用 File.Exists 把权限错误视为首次运行。重复键不能由 JSON 的末项覆盖较新的预算。
-            using var json = JsonDocument.Parse(File.ReadAllText(path));
+            // 诊断与预留拒绝相同的歧义记录，重复键不能由末项覆盖较新的预算。
+            using var json = JsonDocument.Parse(text);
             if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
             var history = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
             foreach (var property in json.RootElement.EnumerateObject())
@@ -67,11 +74,10 @@ public sealed class RecoveryBudget(string directory)
             // 首次运行没有预算文件。正常预留和损坏重建都至少写一项，空对象无法证明冷却已过。
             return history.Count == 0 ? null : history;
         }
-        catch (FileNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
         catch (JsonException) { return null; }
     }
 
-    private static DateTimeOffset? LastRun(Dictionary<string, DateTimeOffset> history, string action)
+    internal static DateTimeOffset? LastRun(Dictionary<string, DateTimeOffset> history, string action)
     {
         DateTimeOffset? last = history.TryGetValue(action, out var previous) ? previous : null;
         if (history.TryGetValue(RecordResetKey, out var reset) && (last is null || reset > last)) last = reset;

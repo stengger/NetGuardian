@@ -26,7 +26,7 @@ public sealed record ComputerRestartResult(DateTimeOffset AtUtc, ComputerRestart
 public sealed class ComputerRestartCoordinator(string settingsPath, Func<AppSettings> currentSettings,
     RecoveryBudget budget, Action<ComputerRestartResult> record)
 {
-    private static readonly TimeSpan RestartCooldown = TimeSpan.FromHours(24);
+    internal static readonly TimeSpan RestartCooldown = TimeSpan.FromHours(24);
     private readonly SettingsStore _store = new(settingsPath);
     private readonly string _directory = GuardianPaths.GetDirectoryForSettingsPath(settingsPath);
     private readonly DeviceFailureTracker _tracker = new();

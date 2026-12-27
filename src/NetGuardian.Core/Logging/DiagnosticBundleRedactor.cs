@@ -108,16 +108,21 @@ internal sealed class DiagnosticBundleRedactor
             var record = lines ? input.ReadLine() : content;
             if (record is null) break;
             if (string.IsNullOrWhiteSpace(record)) continue;
+            var recordStart = output.Position;
             try
             {
                 using var doc = JsonDocument.Parse(record);
                 using var writer = discover ? null : new Utf8JsonWriter(output, new() { Indented = !lines });
                 Visit(doc.RootElement, "", writer);
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
-                // 并发写入时可能读到半行。无法可靠识别字段时禁止回退到原文。
-                if (!discover) output.Write("""{"redacted":"invalid-json"}"""u8);
+                // 残缺的转义字符可能在读取属性名或值时才报错，丢弃该条已经写出的片段。
+                if (!discover)
+                {
+                    output.SetLength(recordStart);
+                    output.Write("""{"redacted":"invalid-json"}"""u8);
+                }
             }
             if (lines && !discover) output.WriteByte((byte)'\n');
         } while (lines);

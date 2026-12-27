@@ -369,6 +369,96 @@ public sealed class ExplicitDeviceFaultEscalationTests : IDisposable
         Assert.Empty(commands.Invocations);
     }
 
+    private JsonElement ReadRecoverySummary(DateTimeOffset now, DiagnosticExportMode mode = DiagnosticExportMode.Privacy,
+        Action? atCapture = null)
+    {
+        var path = Path.Combine(_tempDir, "summary.zip");
+        var proxy = new ProxyAndVpnSnapshot(false, null, null, null, null, null, [], [], now);
+        var settings = new AppSettings { Policy = new() { HighRiskCooldownMinutes = 30 } };
+        DiagnosticBundleExporter.ExportCore(path, settings, _tempDir, proxy, 3, mode, () => { atCapture?.Invoke(); return now; });
+        using var archive = ZipFile.OpenRead(path);
+        using var summary = JsonDocument.Parse(archive.GetEntry("runtime/recovery-summary.json")!.Open());
+        if (File.Exists(Path.Combine(_tempDir, "recovery-budget.json")))
+        {
+            using var original = JsonDocument.Parse(archive.GetEntry("runtime/recovery-budget.json")!.Open());
+            if (atCapture is not null) Assert.True(original.RootElement.TryGetProperty("Adapter", out _));
+        }
+        return summary.RootElement.Clone();
+    }
+
+    [Theory]
+    [InlineData(10, 1200, 85800, DiagnosticExportMode.Privacy)]
+    [InlineData(60, 0, 82800, DiagnosticExportMode.Detailed)]
+    [InlineData(1440, 0, 0, DiagnosticExportMode.Privacy)]
+    public void 损坏重建后诊断按设备和整机两个冷却期分别列出剩余秒数(int minutes, int device, int restart, DiagnosticExportMode mode)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "recovery-budget.json");
+        File.WriteAllText(path, "{损坏");
+        var reset = new DateTimeOffset(2026, 12, 25, 4, 0, 0, TimeSpan.Zero);
+        var budget = new RecoveryBudget(_tempDir);
+        Assert.False(budget.TryReserve("Adapter", reset, TimeSpan.FromMinutes(30)));
+        var now = reset.AddMinutes(minutes);
+        var details = ReadRecoverySummary(now, mode).GetProperty("highRiskBudget");
+        Assert.True(details.GetProperty("corruptBackupExists").GetBoolean());
+        var record = details.GetProperty("entries").GetProperty("RecordReset");
+        Assert.Equal(reset, record.GetProperty("lastRunUtc").GetDateTimeOffset());
+        Assert.Equal(device, record.GetProperty("cooldownRemainingSeconds").GetInt32());
+        Assert.Equal(device, record.GetProperty("deviceCooldownRemainingSeconds").GetInt32());
+        Assert.Equal(restart, record.GetProperty("computerRestartCooldownRemainingSeconds").GetInt32());
+        Assert.Equal(TimeSpan.FromSeconds(device), budget.Reserve("Adapter", now, TimeSpan.FromMinutes(30)).Remaining);
+        Assert.Equal(TimeSpan.FromSeconds(restart), budget.Reserve("ComputerRestart", now, TimeSpan.FromHours(24)).Remaining);
+    }
+
+    [Fact]
+    public void 诊断与预算共用较晚的记录时间且与脱敏附件使用同一份快照()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "recovery-budget.json");
+        var now = new DateTimeOffset(2026, 12, 25, 4, 0, 0, TimeSpan.Zero);
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            Adapter = now.AddHours(-1), recordReset = now.AddMinutes(-15), computerRestart = now.AddMinutes(-5)
+        }));
+        var budget = new RecoveryBudget(_tempDir);
+        var adapter = budget.Reserve("Adapter", now, TimeSpan.FromMinutes(30));
+        var restart = budget.Reserve("ComputerRestart", now, TimeSpan.FromHours(24));
+        var data = ReadRecoverySummary(now, atCapture: () => File.WriteAllText(path, "{}"))
+            .GetProperty("highRiskBudget").GetProperty("entries");
+        Assert.Equal((long)adapter.Remaining.TotalSeconds, data.GetProperty("Adapter").GetProperty("cooldownRemainingSeconds").GetInt64());
+        Assert.Equal((long)restart.Remaining.TotalSeconds, data.GetProperty("computerRestart").GetProperty("cooldownRemainingSeconds").GetInt64());
+        Assert.Equal(85500, data.GetProperty("recordReset").GetProperty("computerRestartCooldownRemainingSeconds").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"Adapter":"2026-12-24T03:00:00Z","adapter":"2026-12-25T03:00:00Z"}""")]
+    [InlineData("""{"Adapter":"2026-12-24T03:00:00Z","\uD800":"2026-12-25T03:00:00Z"}""")]
+    [InlineData("""{"Adapter":"2026-12-24T03:00:00Z","RecordReset":"\uD800"}""")]
+    [InlineData("{}")]
+    public void 诊断遇到无效预算不采信局部数据也不触发重建(string content)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "recovery-budget.json");
+        File.WriteAllText(path, content);
+        var budget = ReadRecoverySummary(DateTimeOffset.UtcNow).GetProperty("highRiskBudget");
+        Assert.Equal("InvalidJson", budget.GetProperty("readError").GetString());
+        Assert.Empty(budget.GetProperty("entries").EnumerateObject());
+        Assert.Equal(content, File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".corrupt"));
+    }
+
+    [Fact]
+    public void 诊断不得从冲突的心跳字段报告已接受命令()
+    {
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllText(Path.Combine(_tempDir, "guardian-status.json"),
+            """{"ComputerRestart":{"Stage":"Rejected","Stage":"Accepted"}}""");
+        Assert.Null(GuardianStatusStore.Read(_tempDir));
+        var guardian = ReadRecoverySummary(DateTimeOffset.UtcNow).GetProperty("guardian");
+        Assert.False(guardian.GetProperty("statusPresent").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, guardian.GetProperty("computerRestart").ValueKind);
+    }
+
     [Theory]
     [InlineData(DiagnosticExportMode.Privacy, true)]
     [InlineData(DiagnosticExportMode.Detailed, false)]

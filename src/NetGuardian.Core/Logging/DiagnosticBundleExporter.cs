@@ -4,9 +4,11 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using NetGuardian.Core.Diagnostics;
+using NetGuardian.Core.Models;
 using NetGuardian.Core.Network;
 using NetGuardian.Core.Notifications;
 using NetGuardian.Core.Optimization;
+using NetGuardian.Core.Recovery;
 using NetGuardian.Core.Runtime;
 using NetGuardian.Core.Settings;
 
@@ -74,11 +76,17 @@ public static class DiagnosticBundleExporter
         var redactor = new DiagnosticBundleRedactor(settings, mode);
         var settingsJson = JsonSerializer.Serialize(BuildRedactedSettingsPayload(settings), JsonOptions);
         var proxyJson = JsonSerializer.Serialize(proxySnapshotOverride ?? ProxyAndVpnInspector.Inspect(), JsonOptions);
-        // 心跳通常每五秒更新，摘要与脱敏原文必须来自同一次读取。
+        // 心跳和预算随时会被替换，各自的摘要与脱敏原文必须来自同一次读取。
         var statusDetail = new FileDetail("runtime/guardian-status.json");
         var statusText = ReadOptionalFile(Path.Combine(baseDir, "guardian-status.json"), statusDetail);
         if (statusDetail.ReadFailed) details.Add(statusDetail);
         if (statusText is not null && mode == DiagnosticExportMode.Privacy) redactor.Discover(statusDetail.Entry, statusText);
+        var budgetPath = Path.Combine(baseDir, "recovery-budget.json");
+        var budgetDetail = new FileDetail("runtime/recovery-budget.json");
+        var budgetText = ReadOptionalFile(budgetPath, budgetDetail);
+        var corruptBackupExists = File.Exists(budgetPath + ".corrupt");
+        if (budgetDetail.ReadFailed) details.Add(budgetDetail);
+        if (budgetText is not null && mode == DiagnosticExportMode.Privacy) redactor.Discover(budgetDetail.Entry, budgetText);
         if (machineEnvironment is null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),
                 GuardianPaths.MachineDirectory, StringComparison.OrdinalIgnoreCase))
             machineEnvironment = new WindowsUnattendedHealthEnvironment();
@@ -90,7 +98,6 @@ public static class DiagnosticBundleExporter
 
         var files = new List<(string Source, string Entry)>
         {
-            (Path.Combine(baseDir, "recovery-budget.json"), "runtime/recovery-budget.json"),
             (Path.Combine(baseDir, "alerts", "last-high-risk.json"), "alerts/last-high-risk.json"),
             (Path.Combine(baseDir, "alerts", "pending-notifications.json"), "alerts/pending-notifications.json")
         };
@@ -141,10 +148,12 @@ public static class DiagnosticBundleExporter
                 Write(new FileDetail("settings.redacted.json"), settingsJson);
                 Write(new FileDetail("environment/proxy-vpn.json"), proxyJson);
                 var recoverySummaryJson = JsonSerializer.Serialize(
-                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc, statusText, machineEnvironment, machine),
+                    BuildRecoverySummaryPayload(settings, baseDir, nowUtc, statusText, machineEnvironment, machine,
+                        BuildBudgetSummary(settings.Policy, nowUtc, budgetText, budgetDetail.ReadError, corruptBackupExists)),
                     new JsonSerializerOptions(JsonOptions) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 Write(new FileDetail("runtime/recovery-summary.json"), recoverySummaryJson);
                 if (statusText is not null) Write(statusDetail, statusText);
+                if (budgetText is not null) Write(budgetDetail, budgetText);
                 foreach (var (source, detail) in sources)
                 {
                     if (mode == DiagnosticExportMode.Privacy && (detail.ReadFailed || detail.OriginalBytes is null))
@@ -193,61 +202,60 @@ public static class DiagnosticBundleExporter
         }
     }
 
-    private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc,
-        string? statusText, IUnattendedHealthEnvironment? machineEnvironment, MachineSettingsReadResult machine)
+    private static object BuildBudgetSummary(MonitorPolicy policy, DateTimeOffset nowUtc, string? text,
+        string? readError, bool corruptBackupExists)
     {
-        var budgetPath = Path.Combine(baseDir, "recovery-budget.json");
-        var budgetCorruptPath = budgetPath + ".corrupt";
+        var entries = new Dictionary<string, object>(StringComparer.Ordinal);
+        var history = text is null ? null : RecoveryBudget.ParseHistory(text);
+        if (text is not null && history is null) readError = "InvalidJson";
+        if (history is not null)
+        {
+            var deviceCooldown = TimeSpan.FromMinutes(Math.Max(1, policy.HighRiskCooldownMinutes));
+            var restartCooldown = ComputerRestartCoordinator.RestartCooldown;
+            long Remaining(DateTimeOffset last, TimeSpan duration) =>
+                Math.Max(0L, (long)Math.Ceiling((duration - (nowUtc - last)).TotalSeconds));
+
+            foreach (var pair in history.OrderBy(item => item.Key, StringComparer.Ordinal))
+            {
+                if (pair.Key.Equals(RecoveryBudget.RecordResetKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 重建标记对两种预算均生效。旧字段仍表示设备冷却，单项预留另按较晚的时间计算。
+                    var device = Remaining(pair.Value, deviceCooldown);
+                    entries[pair.Key] = new
+                    {
+                        lastRunUtc = pair.Value,
+                        cooldownRemainingSeconds = device,
+                        deviceCooldownRemainingSeconds = device,
+                        computerRestartCooldownRemainingSeconds = Remaining(pair.Value, restartCooldown)
+                    };
+                    continue;
+                }
+                var cooldown = pair.Key.Equals("ComputerRestart", StringComparison.OrdinalIgnoreCase)
+                    ? restartCooldown : deviceCooldown;
+                entries[pair.Key] = new
+                {
+                    lastRunUtc = pair.Value,
+                    cooldownRemainingSeconds = Remaining(RecoveryBudget.LastRun(history, pair.Key) ?? pair.Value, cooldown)
+                };
+            }
+        }
+        return new { fileExists = text is not null, corruptBackupExists, readError, entries };
+    }
+
+    private static object BuildRecoverySummaryPayload(AppSettings settings, string baseDir, DateTimeOffset nowUtc,
+        string? statusText, IUnattendedHealthEnvironment? machineEnvironment, MachineSettingsReadResult machine, object highRiskBudget)
+    {
         var alertPath = Path.Combine(baseDir, "alerts", "last-high-risk.json");
 
         GuardianStatus? guardian = null;
         if (statusText is not null)
         {
-            try { guardian = JsonSerializer.Deserialize<GuardianStatus>(statusText); }
+            try { guardian = StateJson.DeserializeObject<GuardianStatus>(statusText); }
             catch (JsonException) { }
         }
         var verified = machineEnvironment is not null && UnattendedHealthCheckService.EvaluateGuardianHeartbeat(
             nowUtc, machine.FileExists, new(guardian, true, statusText is not null), machineEnvironment).Severity == HealthCheckSeverity.Healthy;
         var wifi = SystemWifiAssessment.Evaluate(machine, verified ? guardian : null, nowUtc);
-
-        var budgetExists = false;
-        var budgetCorruptExists = false;
-        Dictionary<string, object>? budgetEntries = null;
-        string? budgetReadError = null;
-        try { budgetCorruptExists = File.Exists(budgetCorruptPath); } catch { }
-        var budgetDetail = new FileDetail("runtime/recovery-budget.json");
-        if (ReadOptionalFile(budgetPath, budgetDetail) is { } budgetText)
-        {
-            budgetExists = true;
-            try
-            {
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(budgetText);
-                if (parsed is not null)
-                {
-                    budgetEntries = new Dictionary<string, object>(StringComparer.Ordinal);
-                    foreach (var pair in parsed.OrderBy(item => item.Key, StringComparer.Ordinal))
-                    {
-                        var cooldown = pair.Key.Equals("ComputerRestart", StringComparison.OrdinalIgnoreCase)
-                            ? TimeSpan.FromHours(24)
-                            : TimeSpan.FromMinutes(Math.Max(1, settings.Policy.HighRiskCooldownMinutes));
-                        var remaining = pair.Value + cooldown - nowUtc;
-                        budgetEntries[pair.Key] = new
-                        {
-                            lastRunUtc = pair.Value,
-                            cooldownRemainingSeconds = remaining > TimeSpan.Zero ? (int)Math.Ceiling(remaining.TotalSeconds) : 0
-                        };
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                budgetReadError = "InvalidJson";
-            }
-        }
-        else if (budgetDetail.ReadFailed)
-        {
-            budgetReadError = budgetDetail.ReadError;
-        }
 
         object? lastHighRiskAlert = null;
         if (ReadOptionalFile(alertPath, new FileDetail("alerts/last-high-risk.json")) is { } alertText)
@@ -330,13 +338,7 @@ public static class DiagnosticBundleExporter
                 recoverySuppressedNow = suppressed,
                 recoverySuppressReason = suppressed ? suppressReason : null
             },
-            highRiskBudget = new
-            {
-                fileExists = budgetExists,
-                corruptBackupExists = budgetCorruptExists,
-                readError = budgetReadError,
-                entries = budgetEntries ?? new Dictionary<string, object>()
-            },
+            highRiskBudget,
             lastHighRiskAlert
         };
     }
