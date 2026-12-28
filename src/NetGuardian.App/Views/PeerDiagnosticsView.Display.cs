@@ -25,6 +25,9 @@ public partial class PeerDiagnosticsView
         OtherEvent.SelectedIndex = 0;
         Mark.Content = T("标记", "Mark");
         Mini.Content = T("置顶小窗", "Mini window");
+        CaptureAnomalies.Content = T("自动保存异常", "Auto-save anomalies");
+        CaptureAnomalies.ToolTip = T("仅在采样时保存本机和对端异常前后的数据。不会启动诊断或调整网络。",
+            "Save samples around local or peer anomalies during monitoring. Does not start monitoring or change networks.");
         Live.Content = T("返回实时", "Back to live");
         Legend.Text = T("公网 A / B 分别探测阿里和腾讯 DNS。× 表示 Ping 未响应，— 表示未知。探针路径可能与远控不同。", "A / B ping Alibaba and Tencent DNS. × means no reply, — unknown. Remote control may use a different path.");
         ConnectionTip.Text = T(
@@ -51,7 +54,8 @@ public partial class PeerDiagnosticsView
         Open.Content = T("回放", "Replay");
         Export.Content = T("脱敏导出", "Export");
         Import.Content = T("导入对照", "Compare file");
-        HistoryTip.Text = T("标记保留前 20 秒和后 10 秒，最多 7 天 / 100 MB。选择本机记录后导入对方同一事件，按标记对齐。导出含时间和性能指标。", "Marks retain 20 s before and 10 s after, up to 7 days / 100 MB. Select a local mark and import its counterpart to align by mark. Exports include time and performance.");
+        HistoryTip.Text = T("保存前 20 秒和后 10 秒，最多 7 天 / 100 MB。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
+            "Clips cover 20 s before and 10 s after, up to 7 days / 100 MB. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
         ProcessLabel.Text = T("可选 · 观察应用窗口", "Optional · app window");
         Refresh.Content = T("刷新应用", "Refresh apps");
         var selection = Math.Max(0, Apps.SelectedIndex);
@@ -70,7 +74,7 @@ public partial class PeerDiagnosticsView
             AutomationProperties.SetName(control, label);
             control.ToolTip = label;
         }
-        if (_devices != null && IsVisible) Try(LoadAddresses);
+        if (_devices != null && IsVisible) { Try(LoadAddresses); Try(LoadHistory); }
         Pause();
         Render();
     }
@@ -197,6 +201,28 @@ public partial class PeerDiagnosticsView
             "Coordinator connection ended. Check HTTPS reachability and trust status. Local sampling continues.")
     };
 
+    private string TriggerLabel(CaptureTrigger trigger)
+    {
+        string Signals(Anomaly value) => string.Join(T("、", ", "), Enum.GetValues<Anomaly>()
+            .Where(a => a != Anomaly.None && value.HasFlag(a)).Select(a => a switch
+            {
+                Anomaly.Gateway => T("网关", "Gateway"),
+                Anomaly.Public => T("公网探测", "Public ping"),
+                Anomaly.HighUpload => T("同时高上传", "Concurrent high upload"),
+                Anomaly.Cpu => "CPU",
+                Anomaly.SamplingDelay => T("采样延迟", "Sampling delay"),
+                Anomaly.Application => T("应用状态", "Application"),
+                Anomaly.Rtt => "RTT",
+                Anomaly.OutgoingLoss => T("发出探针缺包", "Outgoing probe loss"),
+                Anomaly.IncomingLoss => T("接收探针缺包", "Incoming probe loss"),
+                _ => ""
+            }));
+        return T("自动捕获", "Auto capture") +
+            (trigger.Local != 0 ? T(" · 本机 ", " · Local ") + Signals(trigger.Local) : "") +
+            (trigger.Peer != 0 ? T(" · 对端 ", " · Peer ") + Signals(trigger.Peer) : "") +
+            (trigger.Link != 0 ? T(" · 直连 ", " · Direct ") + Signals(trigger.Link) : "");
+    }
+
     private string EventLabel(Marker kind) => kind switch
     {
         Marker.Stutter => T("卡顿", "Stutter"),
@@ -296,7 +322,8 @@ public partial class PeerDiagnosticsView
         var link = frame?.Direct;
         var peer = link?.Peer;
         Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
-            : (_clip.Kind is Marker.Rolling or Marker.AiStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind) +
+            : (_clip.Trigger is { } trigger ? TriggerLabel(trigger) :
+                (_clip.Kind is Marker.Rolling or Marker.AiStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind)) +
               (_clip.Kind != Marker.Rolling && !_clip.Complete ? T(" · 片段不完整", " · Partial") : "") +
               (_compared ? T(" · 离线对照", " · Offline comparison") : "");
         var sourceBrush = _clip == null && connected

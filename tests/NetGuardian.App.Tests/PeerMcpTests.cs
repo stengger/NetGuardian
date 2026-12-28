@@ -17,6 +17,139 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class PeerMcpTests
 {
+    [Fact]
+    public void 自动写入失败暂停新捕获且停止时重试()
+    {
+        var folder = Directory.CreateTempSubdirectory("ng-write-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "clips");
+            File.WriteAllText(path, "模拟目录不可写");
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.Initialize(folder.FullName, null);
+                view.LocalAddresses = () => ["127.0.0.1"];
+                var done = new TaskCompletionSource();
+                view.SampleSource = async (publish, token) =>
+                {
+                    var start = DateTimeOffset.UtcNow.AddSeconds(-40);
+                    for (int i = 0; i <= 40; i++)
+                        await publish(new(start.AddSeconds(i), Cpu: i % 15 == 0 ? 99 : 23));
+                    done.SetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                };
+                try
+                {
+                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    using var frames = new UiTransitionWait.FrameRequests(window);
+                    view.Monitor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(UiTransitionWait.UntilFrame(() => done.Task.IsCompleted && view.Progress.Text.Contains("写入失败"), 4500));
+                    Assert.True(view.IsSamplingActive);
+                    Assert.Empty(view.History.Items);
+                    File.Delete(path);
+                    view.Monitor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Single(view.History.Items);
+                    Assert.False(ClipStore.Read(Assert.Single(Directory.GetFiles(path))).Complete);
+                }
+                finally { view.Shutdown(); }
+            });
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void 列表可翻页且坏片段不阻断其他记录()
+    {
+        var folder = Directory.CreateTempSubdirectory("ng-page-");
+        try
+        {
+            var store = new ClipStore(folder.FullName);
+            var at = DateTimeOffset.UtcNow;
+            for (int i = 0; i < 31; i++)
+                store.Save(new(at, Marker.Automatic, [new(new(at, Cpu: 99))]) { Trigger = new(Anomaly.Cpu, 0, 0) });
+            File.WriteAllText(store.History()[0].FullName, "bad");
+            JsonElement Page(int offset) => JsonSerializer.SerializeToElement(PeerReport.History(
+                new("list_clips", JsonSerializer.SerializeToElement(new { offset }), true), store).Data).GetProperty("clips");
+            var first = Page(0);
+            Assert.Equal(30, first.GetArrayLength());
+            Assert.Contains("clip_unavailable", first.ToString());
+            var id = Assert.Single(Page(30).EnumerateArray()).GetProperty("id").GetString();
+            Assert.False(PeerReport.History(new("read_clip", JsonSerializer.SerializeToElement(new { id }), true), store).IsError);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false)]
+    [InlineData(ApplicationTheme.Dark, false)]
+    [InlineData(ApplicationTheme.Dark, true)]
+    [InlineData(ApplicationTheme.HighContrast, true)]
+    public void 离线自动捕获后只读助手可回看同一片段(ApplicationTheme theme, bool english)
+    {
+        var folder = Directory.CreateTempSubdirectory("ng-auto-");
+        try
+        {
+            DesktopFixture.Run(window =>
+            {
+                if (theme == ApplicationTheme.HighContrast)
+                    window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(theme));
+                var labels = new Localizer();
+                labels.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, labels);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["127.0.0.1"];
+                view.Initialize(folder.FullName, null);
+                view.SampleSource = async (publish, token) =>
+                {
+                    var start = DateTimeOffset.UtcNow.AddSeconds(-10);
+                    for (int i = -20; i <= 10; i++)
+                        await publish(new(start.AddSeconds(i), ExitKind.Wireless, 1, 2, i == 0 ? -1 : 18,
+                            i == 0 ? -1 : 30, 85, 500000, 13000000, i == 0 ? 98 : 45, 2));
+                    await Task.Delay(Timeout.Infinite, token);
+                };
+                try
+                {
+                    view.SetLanguage(english);
+                    PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
+                    window.MinWidth = 960;
+                    window.MinHeight = 560;
+                    DesktopFixture.Layout(window, english ? 960 : 1180, english ? 560 : 760);
+                    using var frames = new UiTransitionWait.FrameRequests(window);
+                    Assert.True(view.CaptureAnomalies.IsChecked);
+                    view.Monitor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 4500), view.Notice.Text);
+                    Assert.False(view.McpRead.IsChecked);
+                    view.Monitor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    view.Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    UiTransitionWait.Settle(window);
+                    Assert.Contains(english ? "Auto capture" : "自动捕获", view.Source.Text);
+                    Assert.Contains("CPU", view.Source.Text);
+                    Assert.Equal(20, view.Seek.Value);
+                    Assert.True(view.Scroll.ExtentWidth <= view.Scroll.ViewportWidth + 1);
+                    DesktopFixture.Save(window, $"auto-replay-{theme}-{english}.png");
+                    view.History.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"auto-history-{theme}-{english}.png");
+                    view.CaptureAnomalies.IsChecked = false;
+                    view.McpRead.IsChecked = true;
+                    using var client = new Session();
+                    Assert.Contains("\"autoCaptureEnabled\":false", client.Call("get_status"));
+                    client.Call("list_clips", new { offset = -1 }, true);
+                    var clip = JsonSerializer.Deserialize<JsonElement>(client.Call("list_clips")).GetProperty("clips")[0];
+                    Assert.Equal("Automatic", clip.GetProperty("kind").GetString());
+                    Assert.Contains("HighUpload", clip.GetProperty("trigger").GetProperty("local").GetString());
+                    var replay = client.Call("read_clip", new { id = clip.GetProperty("id").GetString() });
+                    Assert.Equal(31, JsonSerializer.Deserialize<JsonElement>(replay).GetProperty("samples").GetArrayLength());
+                    Assert.DoesNotContain(folder.Name, replay);
+                    client.Call("mark_stutter", error: true);
+                }
+                finally { view.Shutdown(); }
+            }, theme == ApplicationTheme.HighContrast ? ApplicationTheme.Dark : theme);
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Theory]
     [InlineData(ApplicationTheme.Light, false)]
     [InlineData(ApplicationTheme.Dark, false)]

@@ -6,7 +6,7 @@ namespace NetGuardian.Core.PeerDiagnostics;
 // 导出和线上摘要只允许固定字段，不接收名称、地址、进程参数等自由文本。
 public enum ExitKind { Unknown, Ethernet, Wireless, Tunnel, Other }
 public enum AppState { Unknown, Responsive, Hung, Exited, AbnormalExit }
-public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling, AiStutter }
+public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling, AiStutter, Automatic }
 public sealed record Reading(DateTimeOffset At, ExitKind Exit = ExitKind.Unknown, int Route = 0,
     int? Gateway = null, int? PublicA = null, int? PublicB = null, int? Signal = null,
     long? Down = null, long? Up = null, int? Cpu = null, int? Delay = null, AppState App = AppState.Unknown)
@@ -30,6 +30,9 @@ public sealed record Link(Reading? Peer, int? Rtt, Delivery? Outgoing, Delivery?
 public sealed record Frame(Reading Local, Link? Direct = null);
 public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool Interrupted = false, int Schema = 1)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CaptureTrigger? Trigger { get; init; }
+
     public bool Complete => !Interrupted && Frames.Length > 0 && Frames[0].Local.At <= At.AddSeconds(-19)
         && Frames[^1].Local.At >= At.AddSeconds(9)
         && !Frames.Zip(Frames.Skip(1)).Any(p => (p.Second.Local.At - p.First.Local.At).TotalSeconds > 2.5);
@@ -52,19 +55,20 @@ public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool I
 public sealed class Recorder
 {
     private readonly Queue<Frame> _rolling = new();
-    private readonly List<(DateTimeOffset At, Marker Kind)> _pending = [];
+    private readonly List<(DateTimeOffset At, Marker Kind, CaptureTrigger? Trigger)> _pending = [];
+    private AutoCapture? _auto;
     public int Pending => _pending.Count;
     public Frame? Latest { get; private set; }
 
     public void Mark(DateTimeOffset at, Marker kind)
     {
-        if (kind == Marker.Rolling || _pending.Count >= 12) throw new InvalidOperationException();
-        _pending.Add((at, kind));
+        if (kind is Marker.Rolling or Marker.Automatic || _pending.Count >= 12) throw new InvalidOperationException();
+        _pending.Add((at, kind, null));
     }
 
     public Clip Snapshot() => new(Latest?.Local.At ?? default, Marker.Rolling, _rolling.ToArray());
 
-    public Clip[] Add(Frame sample)
+    public Clip[] Add(Frame sample, bool autoCapture = false)
     {
         var now = sample.Local.At;
         var clips = new List<Clip>();
@@ -77,19 +81,24 @@ public sealed class Recorder
         _rolling.Enqueue(sample);
         while (_rolling.Count > 1801 || (now - _rolling.Peek().Local.At).TotalMinutes > 30) _rolling.Dequeue();
         while (Pending > 0 && now >= _pending[0].At.AddSeconds(10)) clips.Add(Take(false));
+        if (!autoCapture) _auto = null;
+        else if (Pending < 11 && (_auto ??= new()).Observe(sample) is { } trigger)
+            _pending.Add((now, Marker.Automatic, trigger));
         return clips.ToArray();
     }
 
     public IEnumerable<Clip> Finish()
     {
+        _auto = null;
         while (Pending > 0) yield return Take(true);
     }
 
     private Clip Take(bool interrupted)
     {
-        var (at, kind) = _pending[0];
+        var (at, kind, trigger) = _pending[0];
         _pending.RemoveAt(0);
-        return new(at, kind, _rolling.Where(f => (f.Local.At - at).TotalSeconds is >= -20 and <= 10).ToArray(), interrupted);
+        return new(at, kind, _rolling.Where(f => (f.Local.At - at).TotalSeconds is >= -20 and <= 10).ToArray(), interrupted)
+            { Trigger = trigger };
     }
 }
 
@@ -109,6 +118,7 @@ public sealed class ClipStore(string directory)
         stream.ReadExactly(data);
         var clip = JsonSerializer.Deserialize<Clip>(data, Options);
         if (clip is not { Schema: 1, Frames.Length: > 0 and <= 64 } || !Enum.IsDefined(clip.Kind)
+            || (clip.Kind == Marker.Automatic ? clip.Trigger is not { Valid: true } : clip.Trigger != null)
             || clip.Kind == Marker.Rolling || clip.At.Year is < 2000 or > 9900) throw new InvalidDataException();
         DateTimeOffset previous = default;
         foreach (var frame in clip.Frames)
@@ -140,7 +150,8 @@ public sealed class ClipStore(string directory)
     public void Save(Clip clip)
     {
         Directory.CreateDirectory(directory);
-        Export(Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}.ngclip"), clip);
+        var suffix = clip.Kind == Marker.Automatic ? "-auto" : "";
+        Export(Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}{suffix}.ngclip"), clip);
         History();
     }
 
@@ -149,22 +160,27 @@ public sealed class ClipStore(string directory)
 
     public FileInfo[] ReadOnlyHistory() => EnumerateHistory(prune: false);
 
+    public static bool IsAutomatic(FileInfo file) => file.Name.EndsWith("-auto.ngclip", StringComparison.OrdinalIgnoreCase);
+
     private FileInfo[] EnumerateHistory(bool prune)
     {
         if (!Directory.Exists(directory)) return [];
         long total = 0;
+        int automatic = 0;
         var kept = new List<FileInfo>();
         var cutoff = DateTime.UtcNow.AddDays(-7);
         foreach (var file in new DirectoryInfo(directory).EnumerateFiles("mark-*.ngclip")
-                     .OrderByDescending(f => f.LastWriteTimeUtc))
+                     .OrderBy(IsAutomatic).ThenByDescending(f => f.LastWriteTimeUtc))
         {
             if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-            if (file.LastWriteTimeUtc < cutoff || (total += file.Length) > 100L * 1024 * 1024)
+            // 优先保留用户和 AI 标记，限制自动片段数量，避免持续波动拖慢历史查询。
+            if (file.LastWriteTimeUtc < cutoff || (IsAutomatic(file) && ++automatic > 240) ||
+                (total += file.Length) > 100L * 1024 * 1024)
             {
                 if (prune) file.Delete();
             }
             else kept.Add(file);
         }
-        return kept.ToArray();
+        return kept.OrderByDescending(f => f.LastWriteTimeUtc).ToArray();
     }
 }

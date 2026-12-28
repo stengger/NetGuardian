@@ -113,18 +113,39 @@ internal static class PeerReport
         return new(new { lastAt, first = Window(frames, seconds, first), second = Window(frames, seconds, second), limits = Limits });
     }
 
+    private static object? Trigger(Clip clip) => clip.Trigger is { } t
+        ? new { local = t.Local.ToString(), peer = t.Peer.ToString(), link = t.Link.ToString() } : null;
+
+    private static object ClipInfo(FileInfo file, string id)
+    {
+        try
+        {
+            var clip = ClipStore.Read(file.FullName);
+            return new { id, at = clip.At, kind = clip.Kind.ToString(), complete = clip.Complete, trigger = Trigger(clip) };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            return new { id, error = "clip_unavailable" };
+        }
+    }
+
     public static McpReply History(McpCall call, ClipStore history)
     {
         var files = history.ReadOnlyHistory().Select(f => (File: f, Parts: Path.GetFileNameWithoutExtension(f.Name).Split('-')))
-            .Where(x => x.Parts.Length == 3 && Guid.TryParseExact(x.Parts[2], "N", out _) &&
-                long.TryParse(x.Parts[1], out var t) && t > 0 && t <= DateTime.MaxValue.Ticks).Take(30).ToArray();
+            .Where(x => (x.Parts.Length == 3 || (x.Parts.Length == 4 && ClipStore.IsAutomatic(x.File))) &&
+                Guid.TryParseExact(x.Parts[2], "N", out _) &&
+                long.TryParse(x.Parts[1], out var t) && t > 0 && t <= DateTime.MaxValue.Ticks).ToArray();
         if (call.Name == "list_clips")
-            return new(new { clips = files.Select(x => new { id = x.Parts[2], at = new DateTimeOffset(long.Parse(x.Parts[1]), TimeSpan.Zero) }).ToArray() });
+        {
+            var offset = call.Arguments.ValueKind == System.Text.Json.JsonValueKind.Object ? call.Number("offset") : 0;
+            return new(new { total = files.Length, offset, clips = files.Skip(offset).Take(30)
+                .Select(x => ClipInfo(x.File, x.Parts[2])).ToArray() });
+        }
         var id = call.Arguments.GetProperty("id").GetString();
         var file = files.FirstOrDefault(x => string.Equals(x.Parts[2], id, StringComparison.OrdinalIgnoreCase)).File;
         if (file == null || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return McpReply.Fail("clip_unavailable");
         var clip = ClipStore.Read(file.FullName);
-        return new(new { at = clip.At, kind = clip.Kind.ToString(), complete = clip.Complete,
+        return new(new { at = clip.At, kind = clip.Kind.ToString(), complete = clip.Complete, trigger = Trigger(clip),
             samples = clip.Frames.Select(Describe).ToArray(), limits = Limits });
     }
 }

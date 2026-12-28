@@ -27,6 +27,7 @@ public partial class PeerDiagnosticsView : UserControl
     private readonly DispatcherTimer _play = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _addressDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly Queue<Clip> _unsaved = new();
+    private long _retrySaveAt;
     internal Func<string[]> LocalAddresses { get; set; } = DefaultLocalAddressesFunc;
     private LocalAddressChoice[] _localChoices = [];
     private DirectDiagnosticDetail? _lastDirectFailureDetail;
@@ -203,7 +204,10 @@ public partial class PeerDiagnosticsView : UserControl
                 return Dispatcher.InvokeAsync(() =>
                 {
                     if (_monitor != lifetime || _closed) return;
-                    var completed = _recorder.Add(new(sample, ActiveStatus.Link));
+                    if (_unsaved.Count > 0 && Environment.TickCount64 >= _retrySaveAt) Persist([]);
+                    var status = ActiveStatus;
+                    var link = status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly ? status.Link : null;
+                    var completed = _recorder.Add(new(sample, link), CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
                     if (completed.Length > 0) Persist(completed);
                 }, DispatcherPriority.Background, lifetime.Token).Task;
             }, lifetime.Token));
@@ -234,6 +238,7 @@ public partial class PeerDiagnosticsView : UserControl
         foreach (var item in clips)
             if (item.Frames.Length > 0) _unsaved.Enqueue(item);
         if (_unsaved.Count == 0 || _history == null) return;
+        _retrySaveAt = Environment.TickCount64 + 30000;
         Try(() =>
         {
             while (_unsaved.TryPeek(out var clip))
@@ -241,7 +246,7 @@ public partial class PeerDiagnosticsView : UserControl
                 _history.Save(clip);
                 _unsaved.Dequeue();
             }
-            LoadHistory();
+            LoadHistory(preserveSelection: _clip != null || History.IsDropDownOpen);
         });
     }
 
@@ -252,7 +257,7 @@ public partial class PeerDiagnosticsView : UserControl
     {
         if (_monitor == null || _recorder.Latest == null) return false;
         if (_unsaved.Count > 0) Persist([]);
-        if (_unsaved.Count >= 12 || _recorder.Pending >= 12)
+        if (_unsaved.Count + _recorder.Pending >= 12)
         {
             Notice.Text = T("待保存记录已满，请等待写入或检查目录权限。", "Pending queue full. Wait for writes or check folder permissions.");
             return false;
@@ -553,15 +558,20 @@ public partial class PeerDiagnosticsView : UserControl
         if (_session?.Invitation is { } invite) Clipboard.SetText(invite);
     });
 
-    private void LoadHistory()
+    private void LoadHistory() => LoadHistory(preserveSelection: true);
+
+    private void LoadHistory(bool preserveSelection)
     {
+        var selected = preserveSelection ? SelectedFile : null;
         History.ItemsSource = _history!.History().Select(f =>
         {
             var at = long.TryParse(f.Name.Split('-').ElementAtOrDefault(1), out var ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks
                 ? new DateTime(ticks, DateTimeKind.Utc).ToLocalTime() : f.LastWriteTime;
-            return new Choice<string>($"{at:yyyy-MM-dd HH:mm:ss}", f.FullName);
+            var suffix = ClipStore.IsAutomatic(f) ? T(" · 自动", " · Auto") : "";
+            return new Choice<string>($"{at:yyyy-MM-dd HH:mm:ss}{suffix}", f.FullName);
         }).ToArray();
-        History.SelectedIndex = History.Items.Count == 0 ? -1 : 0;
+        History.SelectedItem = History.Items.Cast<Choice<string>>().FirstOrDefault(c => c.Value == selected)
+            ?? History.Items.Cast<Choice<string>>().FirstOrDefault();
         Open.IsEnabled = Export.IsEnabled = History.Items.Count > 0;
     }
 

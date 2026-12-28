@@ -121,6 +121,7 @@ public partial class PeerDiagnosticsView
                 return Done(new(new
                 {
                     sampling = IsSamplingActive, canControl = McpControl.IsChecked == true, ownedByCaller = _mcpOwner == owner,
+                    autoCaptureEnabled = CaptureAnomalies.IsChecked == true, autoCaptureBlocked = _unsaved.Count > 0,
                     phase = status.Phase.ToString(), pending = _recorder.Pending, unsaved = _unsaved.Count,
                     now = DateTimeOffset.UtcNow, current = live, lastRecordedAt = latest?.Local.At,
                     limits = PeerReport.Limits

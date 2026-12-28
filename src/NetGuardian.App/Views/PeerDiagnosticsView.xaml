@@ -20,6 +20,7 @@
             <ComboBox x:Name="OtherEvent" MinWidth="132" Margin="0,0,8,6"/>
             <Button x:Name="Mark" Click="MarkClick" Margin="0,0,8,6" />
             <Button x:Name="Mini" Click="MiniClick" Margin="0,0,8,6"/>
+            <CheckBox x:Name="CaptureAnomalies" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,6"/>
             <TextBlock x:Name="Progress" VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
         </WrapPanel>
         <ScrollViewer x:Name="Scroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -105,7 +106,7 @@
                         <TextBlock x:Name="HistoryTitle" FontWeight="SemiBold" Margin="0,0,0,8"/>
                         <WrapPanel>
                             <Button x:Name="Rolling" Click="RollingClick" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="History" Width="224" DisplayMemberPath="Label" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="History" Width="254" DisplayMemberPath="Label" Margin="0,0,8,6"/>
                             <Button x:Name="Open" Click="OpenClick" Margin="0,0,8,6"/>
                             <Button x:Name="Export" Click="ExportClick" Margin="0,0,8,6"/>
                             <Button x:Name="Import" Click="ImportClick" Margin="0,0,8,6"/>
