@@ -33,8 +33,10 @@ public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool I
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CaptureTrigger? Trigger { get; init; }
 
-    public bool Complete => !Interrupted && Frames.Length > 0 && Frames[0].Local.At <= At.AddSeconds(-19)
-        && Frames[^1].Local.At >= At.AddSeconds(9)
+    // 窗口严格截取 [-20, 10] 秒。边沿允许一个采样周期及 250 ms 调度偏差，不补造样本。
+    private const double EdgeAllowanceSeconds = 1.25;
+    public bool Complete => !Interrupted && Frames.Length > 0 && Frames[0].Local.At <= At.AddSeconds(-20 + EdgeAllowanceSeconds)
+        && Frames[^1].Local.At >= At.AddSeconds(10 - EdgeAllowanceSeconds)
         && !Frames.Zip(Frames.Skip(1)).Any(p => (p.Second.Local.At - p.First.Local.At).TotalSeconds > 2.5);
 
     // 离线文件不具备同步时钟证据，只按双方手动标记的相对时间对照。

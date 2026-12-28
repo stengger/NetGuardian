@@ -6,6 +6,24 @@ namespace NetGuardian.Tests;
 public sealed class AutoCaptureTests
 {
     [Fact]
+    public void 秒级采样的边界抖动不误判中断但实际缺口仍不完整()
+    {
+        var recorder = new Recorder();
+        for (var i = -20; i <= 9; i++)
+        {
+            var jitter = i switch { -20 => -5, -19 => 6, 9 => -1, _ => 0 };
+            recorder.Add(new(Sample(i) with { At = Start.AddSeconds(i).AddMilliseconds(jitter), Cpu = i == 0 ? 98 : 40 }), true);
+        }
+        var clip = Assert.Single(recorder.Add(new(new(Start.AddMilliseconds(10003))), true));
+        Assert.Equal(29, clip.Frames.Length);
+        Assert.True(clip.Complete);
+        Assert.False((clip with { Interrupted = true }).Complete);
+        Assert.False((clip with { Frames = clip.Frames[1..] }).Complete);
+        Assert.False((clip with { Frames = clip.Frames[..^1] }).Complete);
+        Assert.False((clip with { Frames = clip.Frames.Where((_, i) => i is not (6 or 7)).ToArray() }).Complete);
+    }
+
+    [Fact]
     public void 自动片段限制数量且优先保留手动记录并拒绝非法原因()
     {
         var folder = Directory.CreateTempSubdirectory("ng-capture-");
