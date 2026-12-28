@@ -20,6 +20,9 @@ public sealed class UiModernizationTests
         {
             DesktopFixture.ShowPage(window, "WifiPanel");
             DesktopFixture.Layout(window, width, height);
+            // 等待初次导航的侧栏动画结束，再比较通知出现前后的正文边界。
+            using var frames = new UiTransitionWait.FrameRequests(window);
+            UiTransitionWait.Settle(window);
             var panel = (FrameworkElement)window.FindName("WifiPanel");
             var before = panel.TransformToAncestor(window).TransformBounds(new Rect(panel.RenderSize));
             var host = (FeedbackPresenter)window.FindName("RootSnackbar");
@@ -27,7 +30,6 @@ public sealed class UiModernizationTests
                 host.ShowMessage("审查错误" + i, "摘要\n" + new string('长', 500), "Danger");
             foreach (var expander in DesktopFixture.Descendants(host).OfType<Expander>()) expander.IsExpanded = true;
             DesktopFixture.Layout(window, width, height);
-            using var frames = new UiTransitionWait.FrameRequests(window);
             UiTransitionWait.Settle(window);
             var scroller = (ScrollViewer)host.Parent;
             // 浮层与页面共用同一行，直接验证正文没有被挤压、浮层没有越过正文边界。
