@@ -31,14 +31,19 @@ public sealed record PeerStatus(
     Link? Link = null,
     string? CoordinatorHost = null,
     PeerSyncInfo? Sync = null,
-    DirectDiagnosticDetail? DirectDetail = null);
+    DirectDiagnosticDetail? DirectDetail = null,
+    PeerObservation? Observation = null);
 
 public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int port = 48736, Action<string>? diagnosticLog = null)
 {
     private sealed record Hello(Guid Id, string Token);
     private sealed record Grant(Guid Id, string Token, string Code);
     private sealed record ChannelKeys(byte[] Keys, int Port);
-    private sealed record Pulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time);
+    internal sealed record LegacyPulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time);
+    internal sealed record Pulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time,
+        int TimingVersion = 0, long Request = 0, PeerClockEcho? Echo = null, PeerProgress? Progress = null);
+    public Func<PeerProgress?>? Progress { get; init; }
+    internal bool EnableTiming { get; init; } = true;
     private readonly Action<string>? _diagnosticLog = diagnosticLog;
     private volatile PeerStatus _status = new(PeerPhase.Idle);
     private volatile DirectDiagnosticDetail? _lastDetail;
@@ -246,15 +251,15 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     }
 
     private Task Exchange(SslStream tls, TcpClient tcp, bool host, CancellationToken token) =>
-        RunDirectExchangeAsync(tls, tcp, host, port, latest, link =>
+        RunDirectExchangeAsync(tls, tcp, host, port, latest, (link, observation) =>
         {
             var now = Environment.TickCount64;
             Interlocked.Exchange(ref _lastPulse, now);
             var started = Interlocked.Read(ref _exchangeStartedTick);
             var udpSilent = link.Rtt == null && started > 0 && now - started >= 4000;
             _lastDetail = new(udpSilent ? DirectStage.UdpSilent : DirectStage.Exchanging, UdpEchoReceived: link.Rtt != null);
-            _status = new(PeerPhase.Connected, Link: link, DirectDetail: _lastDetail);
-        }, token);
+            _status = new(PeerPhase.Connected, Link: link, DirectDetail: _lastDetail, Observation: observation);
+        }, token, Progress, EnableTiming);
 
     internal static string ClassifyDirectFailure(DirectStage stage, Exception ex, bool inviteExpired)
     {
@@ -323,8 +328,8 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
         bool host,
         int hostUdpPort,
         Func<Reading?> latest,
-        Action<Link> onLink,
-        CancellationToken token)
+        Action<Link, PeerObservation?> onLink,
+        CancellationToken token, Func<PeerProgress?>? progress = null, bool enableTiming = true)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(7000);
@@ -349,23 +354,50 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             long announced = 0;
+            var clock = new PeerClockEstimate();
+            long request = 0, previousSend = 0, previousTick = 0;
+            long remoteRequest = 0, received = 0, receivedTick = 0;
+            static long Tick() => System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks / TimeSpan.TicksPerMillisecond;
             do
             {
                 if (receiver.IsCompleted) await receiver;
                 lifetime.CancelAfter(6000);
                 await udp.SendAsync(ct);
                 var info = udp.Snapshot(announced);
-                var start = Environment.TickCount64;
+                var localReading = latest();
+                var state = remoteRequest > 0 ? progress?.Invoke() : null;
+                var start = Tick();
                 var now = DateTimeOffset.UtcNow;
-                await Write(tls, new Pulse(info.Sent, info.Received, latest(), now), ct);
+                if (enableTiming)
+                {
+                    var echo = remoteRequest > 0 ?
+                        new PeerClockEcho(remoteRequest, received, now.ToUnixTimeMilliseconds(), start - receivedTick) : null;
+                    await Write(tls, new Pulse(info.Sent, info.Received, localReading, now, 1, ++request, echo, state), ct);
+                }
+                else await Write(tls, new LegacyPulse(info.Sent, info.Received, localReading, now), ct);
                 var peer = await Read<Pulse>(tls, ct);
+                receivedTick = Tick();
+                received = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (peer.Reading is { Valid: false } || peer.Received is { Valid: false } or { Sent: > 30 } ||
                     peer.Received?.Sent > info.Sent) throw new InvalidDataException();
                 announced = peer.Sent;
-                var elapsed = Environment.TickCount64 - start;
+                var elapsed = receivedTick - start;
                 var aligned = elapsed < 500 && (peer.Time - now).Duration().TotalMilliseconds < 500;
+                PeerObservation? observation = null;
+                var negotiated = enableTiming && peer.TimingVersion == 1 && peer.Request > remoteRequest;
+                if (negotiated && remoteRequest > 0)
+                {
+                    var timing = peer.Echo?.SentMs == peer.Time.ToUnixTimeMilliseconds() ?
+                        clock.Observe(request - 1, previousSend, previousTick, received, receivedTick, peer.Echo) : null;
+                    observation = new(timing, peer.Progress is { Valid: true } ? peer.Progress : null);
+                    aligned = timing != null && Math.Abs(timing.OffsetMs) + timing.RadiusMs < 500;
+                }
+                else if (negotiated) aligned = false;
+                remoteRequest = negotiated ? peer.Request : 0;
+                previousSend = now.ToUnixTimeMilliseconds();
+                previousTick = start;
                 var reading = peer.Reading != null && (peer.Time - peer.Reading.At).Duration().TotalSeconds <= 3 ? peer.Reading : null;
-                onLink(new(reading, info.Rtt, peer.Received, info.Received, aligned, LinkMode.Direct));
+                onLink(new(reading, info.Rtt, peer.Received, info.Received, aligned, LinkMode.Direct), observation);
             } while (await timer.WaitForNextTickAsync(ct));
         }
         finally
@@ -378,6 +410,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     private static async Task Write<T>(SslStream tls, T item, CancellationToken token)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(item);
+        if (data.Length > 4096) throw new InvalidDataException();
         var buffer = new byte[4 + data.Length];
         BinaryPrimitives.WriteInt32BigEndian(buffer, data.Length);
         data.CopyTo(buffer, 4);

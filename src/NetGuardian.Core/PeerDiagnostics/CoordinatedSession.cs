@@ -38,6 +38,8 @@ public sealed class CoordinatedSession(
     private volatile string? _coordinatorHost;
     private volatile bool _directActive;
     private Link? _directLink;
+    private PeerObservation? _observation;
+    public Func<PeerProgress?>? Progress { get; init; }
     private long _lastDirectPulse;
     private long _directConnectedTick;
     private DirectDiagnosticDetail? _directDetail;
@@ -122,7 +124,7 @@ public sealed class CoordinatedSession(
                         CandidateCount: _peerEndpoints.Length);
                     return new(PeerPhase.Connected, Link: _directLink, CoordinatorHost: _coordinatorHost,
                         Sync: new(health, true, failures, failureKind, lastSummaryUtc, lastSummaryReading),
-                        DirectDetail: liveDetail);
+                        DirectDetail: liveDetail, Observation: _observation);
                 }
 
                 var summaryWindowMs = SummaryFreshnessWindow is { } customWindow
@@ -209,6 +211,7 @@ public sealed class CoordinatedSession(
             {
                 _directActive = false;
                 _directLink = null;
+                _observation = null;
                 _summaryReading = null;
                 _lastSummaryAt = 0;
                 _lastSummaryReceivedUtc = null;
@@ -957,7 +960,7 @@ public sealed class CoordinatedSession(
             stage = DirectStage.Exchanging;
             lock (_stateGate) { _directConnectedTick = Environment.TickCount64; }
             var boundPort = ((IPEndPoint)tcp.Client.LocalEndPoint!).Port;
-            await DirectSession.RunDirectExchangeAsync(tls, tcp, host: true, boundPort, latest, OnDirectLink, connCts.Token).ConfigureAwait(false);
+            await DirectSession.RunDirectExchangeAsync(tls, tcp, host: true, boundPort, latest, OnDirectLink, connCts.Token, Progress).ConfigureAwait(false);
         }
         catch (Exception ex) when (!token.IsCancellationRequested &&
             ex is IOException or SocketException or AuthenticationException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException or FormatException or System.Text.Json.JsonException)
@@ -1068,7 +1071,7 @@ public sealed class CoordinatedSession(
                         _lastSucceededEndpoint = endpoint;
                         _directConnectedTick = Environment.TickCount64;
                     }
-                    await DirectSession.RunDirectExchangeAsync(tls, tcp, host: false, endpoint.Port, latest, OnDirectLink, connCts.Token).ConfigureAwait(false);
+                    await DirectSession.RunDirectExchangeAsync(tls, tcp, host: false, endpoint.Port, latest, OnDirectLink, connCts.Token, Progress).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested &&
                     ex is IOException or SocketException or AuthenticationException or OperationCanceledException or InvalidDataException or FormatException or System.Text.Json.JsonException)
@@ -1099,12 +1102,13 @@ public sealed class CoordinatedSession(
         }
     }
 
-    private void OnDirectLink(Link link)
+    private void OnDirectLink(Link link, PeerObservation? observation)
     {
         if (!HasValidAuthLease) return;
         lock (_stateGate)
         {
             _directLink = link;
+            _observation = observation;
             _lastDirectPulse = Environment.TickCount64;
             _directActive = true;
         }
@@ -1117,6 +1121,7 @@ public sealed class CoordinatedSession(
         {
             _directActive = false;
             _directLink = null;
+            _observation = null;
             _directConnectedTick = 0;
         }
     }

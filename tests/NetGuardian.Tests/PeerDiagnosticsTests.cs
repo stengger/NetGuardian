@@ -133,7 +133,8 @@ public sealed class PeerDiagnosticsTests : IDisposable
         var a = new DeviceStore(Path.Combine(_dir.FullName, "A"));
         var b = new DeviceStore(Path.Combine(_dir.FullName, "B"));
         var host = new DirectSession(a, () => new(DateTimeOffset.UtcNow, Cpu: 23), port);
-        var client = new DirectSession(b, () => new(DateTimeOffset.UtcNow, Cpu: 47), port);
+        var client = new DirectSession(b, () => new(DateTimeOffset.UtcNow, Cpu: 47), port)
+            { Progress = () => new(true, 35, 30) };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
         var first = host.RunAsync(true, "127.0.0.1", null, timeout.Token);
         if (first.IsCompleted) await first;
@@ -179,6 +180,10 @@ public sealed class PeerDiagnosticsTests : IDisposable
             Assert.Equal(47, host.Status.Link.Peer!.Cpu);
             Assert.Equal(23, client.Status.Link!.Peer!.Cpu);
             Assert.Equal(0, client.Status.Link.Incoming!.Missing);
+            await Until(() => host.Status.Observation?.Timing != null);
+            Assert.Equal(new PeerProgress(true, 35, 30), host.Status.Observation!.Progress);
+            Assert.InRange(host.Status.Observation.Timing!.RadiusMs, 1, 100);
+            Assert.Null(client.Status.Observation?.Progress);
         }
         finally { await Stop(); }
 
@@ -188,13 +193,15 @@ public sealed class PeerDiagnosticsTests : IDisposable
         Assert.DoesNotContain("书房", File.ReadAllText(Path.Combine(_dir.FullName, "B", "devices.bin")));
         using var again = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         host = new(a, () => null, port);
-        client = new(b, () => null, port);
+        client = new(b, () => null, port) { EnableTiming = false };
         first = host.RunAsync(true, "", id, again.Token);
         second = client.RunAsync(false, "", id, again.Token);
         try
         {
             while (client.Status.Link == null || host.Status.Link == null)
                 await Task.Delay(50, again.Token);
+            Assert.Null(client.Status.Observation);
+            Assert.Null(host.Status.Observation);
         }
         finally
         {
