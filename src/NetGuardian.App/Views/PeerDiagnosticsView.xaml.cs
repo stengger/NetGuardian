@@ -126,6 +126,7 @@ public partial class PeerDiagnosticsView : UserControl
             if (!IsVisible)
             {
                 _queryGeneration++;
+                ClearWitness();
                 _markClock.Stop();
                 Pause();
                 _addressDebounce.Stop();
@@ -199,6 +200,7 @@ public partial class PeerDiagnosticsView : UserControl
     public void Shutdown()
     {
         _closed = true;
+        ClearWitness();
         McpRead.IsChecked = false;
         _followTimer.Stop();
         _followGeneration++;
@@ -733,12 +735,14 @@ public partial class PeerDiagnosticsView : UserControl
     internal void ShowClip(Clip? clip, bool compared = false, JournalEntry[]? journalRows = null)
     {
         Pause();
+        ClearWitness(resetRole: true);
         ReplayFeedback.Text = "";
         _clip = clip;
         _replayRows = journalRows;
         Traffic.SetPeak(journalRows == null ? null : TrafficPeak.Find(journalRows));
         BindInsights();
         _compared = compared;
+        WitnessPanel.Visibility = Show(clip is { Kind: not Marker.Rolling, Frames.Length: > 0 } && !compared && journalRows == null);
         if (clip != null)
         {
             Seek.Maximum = Math.Max(0, clip.Frames.Length - 1);

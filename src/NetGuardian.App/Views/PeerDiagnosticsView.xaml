@@ -40,20 +40,63 @@
                             </StackPanel>
                         </DockPanel>
                         <TextBlock x:Name="Transport" TextWrapping="Wrap" Margin="0,2,0,10"/>
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
+                        <Expander x:Name="WitnessPanel" Margin="0,0,0,10" Visibility="Collapsed">
+                            <StackPanel Margin="6,4">
+                                <TextBlock x:Name="WitnessHelp" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="WitnessRole" DisplayMemberPath="Label" Width="194" Margin="0,0,8,6"
+                                              SelectionChanged="WitnessRoleChanged" />
+                                    <Button x:Name="ImportWitness" Click="ImportWitnessClick" IsEnabled="False" Margin="0,0,8,6"/>
+                                    <Button x:Name="CancelWitness" Click="CancelWitnessClick" Margin="0,0,8,6" Visibility="Collapsed"/>
+                                    <Button x:Name="RemoveWitness" Click="RemoveWitnessClick" Margin="0,0,8,6" Visibility="Collapsed"/>
+                                </WrapPanel>
+                                <WrapPanel x:Name="WitnessControls" Visibility="Collapsed">
+                                    <TextBlock x:Name="WitnessOffsetLabel" VerticalAlignment="Center" Margin="0,0,6,6"/>
+                                    <TextBox x:Name="WitnessOffset" Text="0" Width="108" MaxLength="10" Margin="0,0,8,6"
+                                             VerticalContentAlignment="Center" KeyDown="WitnessOffsetKeyDown"/>
+                                    <Button x:Name="ApplyWitnessOffset" Click="ApplyWitnessClick" Margin="0,0,8,6"/>
+                                    <Button x:Name="ResetWitnessOffset" Click="ResetWitnessClick" Margin="0,0,8,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="WitnessMessage" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}"
+                                           AutomationProperties.LiveSetting="Polite">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock x:Name="WitnessCaution" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                        </Expander>
+                        <TextBlock x:Name="WitnessLimits" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,8"/>
+                        <ComboBox x:Name="WitnessSelect" HorizontalAlignment="Left" Width="222" Visibility="Collapsed"
+                                  Margin="0,0,0,8" SelectionChanged="WitnessColumnChanged"/>
+                        <Grid x:Name="ReadingColumns" SizeChanged="ReadingColumnsChanged">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/>
+                                <ColumnDefinition Width="0"/><ColumnDefinition Width="0"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="LocalCard" Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
                                 <StackPanel>
                                     <TextBlock x:Name="LocalTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="LocalCoverage" Style="{StaticResource Hint}" LineHeight="20" Margin="0,4,0,4"/>
                                     <TextBlock x:Name="LocalText" TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="2" Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
+                            <Border x:Name="PeerCard" Grid.Column="2" Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
                                 <StackPanel>
                                     <TextBlock x:Name="PeerTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="PeerCoverage" Style="{StaticResource Hint}" LineHeight="20" Margin="0,4,0,4"/>
                                     <TextBlock x:Name="PeerText" TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="WitnessCard" Grid.Column="4" Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock x:Name="WitnessTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="WitnessCoverage" Style="{StaticResource Hint}" LineHeight="20" Margin="0,4,0,4"/>
+                                    <TextBlock x:Name="WitnessText" TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
                         </Grid>

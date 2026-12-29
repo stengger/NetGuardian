@@ -64,6 +64,7 @@ public partial class PeerDiagnosticsView
         Open.Content = T("回放", "Replay");
         Export.Content = T("脱敏导出", "Export");
         Import.Content = T("导入对照", "Compare file");
+        WitnessLabels();
         HistoryTip.Text = T("片段含标记前 20 秒和后 10 秒。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
             "Clips cover 20 s before and 10 s after. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
         ProcessLabel.Text = T("可选 · 观察窗口、CPU、内存和 GPU", "Optional · Window, CPU, memory and GPU");
@@ -357,7 +358,7 @@ public partial class PeerDiagnosticsView
         // 实时视图由同一份 ActiveStatus 派生唯一链路快照，确保主区、状态栏与置顶小窗在状态切换时完全一致，绝不混显旧 RTT。
         var liveLink = connected && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly ? status.Link : null;
         var liveFrame = !active ? null : latest != null ? new Frame(latest.Local, liveLink) : null;
-        var frame = _clip == null ? liveFrame : _clip.Frames.ElementAtOrDefault((int)Seek.Value);
+        var frame = _clip == null ? liveFrame : CurrentReplayFrame();
         var link = frame?.Direct;
         var peer = link?.Peer;
         Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
@@ -411,6 +412,7 @@ public partial class PeerDiagnosticsView
             Position.Text = _replayRows == null ? $"{offset:+0;-0;0} s   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}" :
                 $"{frame.Local.At.ToLocalTime():HH:mm:ss}   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}";
         }
+        if (_witness != null) RenderWitness();
         if (_mini != null)
         {
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");

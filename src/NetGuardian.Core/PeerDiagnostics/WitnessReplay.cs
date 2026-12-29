@@ -8,6 +8,19 @@ public sealed record WitnessRow(Frame? Original, Reading? Witness)
     public static WitnessRow Combine(Frame original, Frame? witness) => new(original, witness?.Local);
 }
 
+public sealed record WitnessStats(int Samples, int PublicPairs, int BothUnanswered, int GatewayRepliedDuringIssue,
+    int Wireless, int ObservedUpload, int HighUpload)
+{
+    internal static WitnessStats From(IEnumerable<Reading> readings)
+    {
+        var rows = readings.DistinctBy(r => r.At).ToArray();
+        var missed = rows.Where(r => r is { PublicA: -1, PublicB: -1 }).ToArray();
+        return new(rows.Length, rows.Count(r => r.PublicA.HasValue && r.PublicB.HasValue), missed.Length,
+            missed.Count(r => r.Gateway >= 0), rows.Count(r => r.Exit == ExitKind.Wireless),
+            rows.Count(r => r.Up.HasValue), rows.Count(r => r.Up >= EvidenceAnalysis.HighBytesPerSecond));
+    }
+}
+
 public sealed class WitnessReplay
 {
     private readonly Frame[] _primary;
@@ -18,6 +31,9 @@ public sealed class WitnessReplay
     public MachineRole OtherRole => LocalRole == MachineRole.Host ? MachineRole.Controller : MachineRole.Host;
     public bool MainPartial { get; }
     public bool WitnessPartial { get; }
+    public WitnessStats Local { get; }
+    public WitnessStats Peer { get; }
+    public WitnessStats Reference { get; }
 
     private WitnessReplay(Clip main, Clip witness, MachineRole localRole)
     {
@@ -32,6 +48,9 @@ public sealed class WitnessReplay
         var local = _primary.Select(f => f.Local).ToHashSet();
         var peer = _primary.Select(f => f.Direct?.Peer).OfType<Reading>().ToHashSet();
         if (_reference.All(local.Contains) || _reference.All(peer.Contains)) throw new InvalidDataException();
+        Local = WitnessStats.From(local);
+        Peer = WitnessStats.From(peer);
+        Reference = WitnessStats.From(_reference);
     }
 
     public static WitnessReplay Create(Clip main, Clip witness, MachineRole localRole)
