@@ -69,6 +69,76 @@ internal static class PeerInsights
             T("下一次   ", "Next test   ") + next);
     }
 
+    public static string Next(TrialGuide guide, bool english)
+    {
+        string T(string zh, string en) => english ? en : zh;
+        return guide.Step switch
+        {
+            NextTrial.CollectPeer => T("先补齐控制端和被控端记录，保持同一画面与设置。",
+                "Record both the controller and host first, with the same scene and settings."),
+            NextTrial.RestoreOtherSettings => T("恢复其余条件，再只改变一项设置。", "Restore the other conditions and change just one setting."),
+            NextTrial.MatchCoverage => T("按相同时长重新采集两端连续、已对时且没有测速的记录。",
+                "Repeat with aligned clocks, matching durations, continuous coverage and no speed test."),
+            NextTrial.CompleteLabels => T("补齐两端网络、目标画质、代理、负载和体感，未核实的条件保留未知。",
+                "Record both networks, video targets, proxy, load and experience. Leave unverified fields unknown."),
+            NextTrial.CheckBackground => T("同一画面下只对照有、无已确认的后台上传，保持画质不变。",
+                "Compare with and without the confirmed background upload. Keep the scene and quality fixed."),
+            NextTrial.WiredControl => T("无线出口的网关也有异常。条件允许时，仅将该端换成有线做对照。",
+                "The gateway also had issues on Wi-Fi. If possible, compare with only that end on Ethernet."),
+            NextTrial.CheckLowerSetting => T("高上传时也有正常反例。先核实远控软件是否有更低的可选档位，保持目标帧率。",
+                "There are normal high-upload samples too. Check for an available lower bitrate at the same target FPS."),
+            NextTrial.LowerBitrate => T($"高上传时也有正常反例。仅把码率改为已记录的 {guide.BitrateMbps} Mbps 做对照，保持帧率和其余条件。",
+                $"Normal high-upload cases also exist. Compare the recorded {guide.BitrateMbps} Mbps setting, keeping FPS and all other conditions fixed."),
+            NextTrial.RepeatComparison => T("用互不重叠的新时段重复这一组单变量对照，并记录体感。",
+                "Repeat this one-variable comparison in new, non-overlapping windows and record your experience."),
+            _ => T("保持设置不变，分别标记流畅和卡顿时段。", "Keep settings fixed and mark smooth and stuttering intervals.")
+        };
+    }
+
+    public static string Conditions(ExperimentLabels labels, bool english)
+    {
+        string T(string zh,string en) => english ? en : zh;
+        string Pick(int value, string zh, string en) => T(zh,en).Split('|')[value];
+        string Device(Endpoint device) => Pick((int)device,"未知|台式机|笔记本|手机 A|手机 B|平板","Unknown|Desktop|Laptop|Phone A|Phone B|Tablet");
+        string Link(LinkCategory link) => Pick((int)link,"未知|有线|无线|移动网络","Unknown|Wired|Wi-Fi|Cellular");
+        var settings = labels.Settings;
+        var quality = labels.BitrateMbps == 0 ? "—" : labels.BitrateMbps + " Mbps";
+        var path = settings == null ? T($"旧版网络 {Link(labels.Network)} · 新条件未知",$"Legacy network {Link(labels.Network)} · New conditions unknown")
+            : $"{Device(labels.Controller)} ({Link(labels.Network)}) → {Device(labels.Host)} ({Link(settings.HostNetwork)})";
+        if (settings == null) path = $"{Device(labels.Controller)} → {Device(labels.Host)} · " + path;
+        else
+        {
+            var fps = settings.TargetFps is { } value ? $"{value} fps" : "—";
+            quality += $" / {fps} / {settings.Resolution?.ToString() ?? "—"}";
+            path += " · " + Pick((int)settings.Proxy,"代理未知|代理关|代理开","Proxy unknown|Proxy off|Proxy on") +
+                " · " + Pick((int)settings.Background,"后台上传未知|无明显后台上传|有后台上传",
+                    "Background upload unknown|No significant background upload|Background upload");
+        }
+        return string.Join(" · ",path, Pick((int)labels.Remote,"未知|UU|无界趣联|其他","Unknown|UU|Wujie|Other"),
+            Pick((int)labels.Screens,"未知|单屏|双屏","Unknown|Single|Dual"), T("目标 ","Target ") + quality,
+            Pick((int)labels.Load,"未知|游戏|视频|桌面|游戏和视频","Unknown|Game|Video|Desktop|Game + video"),
+            Pick((int)labels.Feeling,"体感未知|流畅|卡顿|时好时坏","Experience unknown|Smooth|Stutter|Mixed"));
+    }
+
+    public static string Comparison(ExperimentSummary a, ExperimentSummary b, ExperimentSummary[] saved, bool english)
+    {
+        string T(string zh,string en) => english ? en : zh;
+        var result = ExperimentComparison.Compare(a, b);
+        static string N(double? value, string unit) => value is { } n ? n.ToString("0.#") + unit : "—";
+        string Show(ExperimentSummary s) =>
+            $"P95 {N(s.ProbeP95Ms, " ms")}   ·   ↑ {N(s.MeanUpMbps, " Mbps")}   ↓ {N(s.MeanDownMbps, " Mbps")}   ·   " +
+            T("整机 CPU ", "System CPU ") + N(s.MeanCpu, "%") + "   " + T("应用 GPU ", "App GPU ") + N(s.MeanGpu, "%") +
+            "   ·   " + T("异常 ", "Issues ") + (s.Analysis.IssueRate?.ToString("P1") ?? "—") +
+            T($" · 高上传伴异常 / 正常 {s.Analysis.HighWithIssue} / {s.Analysis.HighWithReplies}",
+              $" · High upload, issues / normal {s.Analysis.HighWithIssue} / {s.Analysis.HighWithReplies}");
+        return (result.Controlled ?
+            T("单变量对照，差异不能确认因果。", "Single change. Differences do not establish causation.") :
+            T("仅描述差异。请核对标签、时长、对端覆盖和对时。", "Descriptive only. Check labels, duration, peer coverage and clock.")) +
+            "\n" + T("基准   ", "Baseline   ") + Conditions(a.Labels,english) + "\n" + Show(a) +
+            "\n" + T("当前   ", "Current   ") + Conditions(b.Labels,english) + "\n" + Show(b) +
+            "\n" + T("下一次   ", "Next test   ") + Next(TrialGuide.Next(b,a,saved),english);
+    }
+
     public static string Bands(DiagnosticTimeline line,bool english)
     {
         if (line.Uplink is not { } stats) return "";
@@ -110,6 +180,9 @@ internal static class PeerInsights
         Target(T("网关","Gateway"),stats.Gateway);
         Target(T("公网 A","Public A"),stats.PublicA);
         Target(T("公网 B","Public B"),stats.PublicB);
+        if (line.Summary.Wireless is { } wifi)
+            text.Add(T($"Wi-Fi · 独立读取 {wifi.Readings} 次，接入点变化 {wifi.Changes} 次，缺测 {wifi.Missing} 条，网关异常 {wifi.GatewayIssues} 组。排除测速和重复缓存，重试计数待核。",
+                $"Wi-Fi · {wifi.Readings} fresh readings, {wifi.Changes} access point changes, {wifi.Missing} missing samples, {wifi.GatewayIssues} gateway issues. Speed tests and repeated readings excluded. Retries unverified."));
         var protocol = stats.Protocol;
         var tcp = protocol.TcpSegments?.ToString() ?? "—";
         var udp = protocol.UdpDatagrams?.ToString() ?? "—";

@@ -36,7 +36,7 @@ internal static class ExperimentQueries
             {
                 startUtc = from, endExclusiveUtc = until, first = line.Summary.First, last = line.Summary.Last,
                 line.Summary.Analysis, line.Summary.Gaps, line.ProcessReadings, line.TrafficLimited, snapshot.Damaged, snapshot.Limited,
-                uplink = line.Uplink, processProtocol = line.ProcessProtocol,
+                uplink = line.Uplink, processProtocol = line.ProcessProtocol, wireless = line.Summary.Wireless,
                 report = PeerInsights.Report(line, false), limits = PeerReport.Limits
             });
         }
@@ -46,21 +46,31 @@ internal static class ExperimentQueries
         object Describe(ExperimentSummary s) => new
         {
             id = s.Id.ToString("N"), s.First, s.Last, s.Expires, detailsAvailable = s.DetailsAvailable(snapshot.Rows, now),
+            trial = s.Labels.Settings is not { } settings ? null : new
+            {
+                targetFps = settings.TargetFps, targetWidth = settings.Resolution?.Width, targetHeight = settings.Resolution?.Height,
+                controllerNetwork = s.Labels.Network.ToString(), hostNetwork = settings.HostNetwork.ToString(),
+                proxySetting = settings.Proxy.ToString(), backgroundUpload = settings.Background.ToString()
+            },
             controller = s.Labels.Controller.ToString(), host = s.Labels.Host.ToString(), screens = s.Labels.Screens.ToString(),
             remote = s.Labels.Remote.ToString(), network = s.Labels.Network.ToString(), load = s.Labels.Load.ToString(),
             feeling = s.Labels.Feeling.ToString(), bitrateMbps = s.Labels.BitrateMbps == 0 ? (int?)null : s.Labels.BitrateMbps
         };
-        if (call.Name == "list_experiments") return new(new { items = all.Select(Describe).ToArray() });
+        if (call.Name == "list_experiments")
+            return (call.Pages ?? new JournalPages()).Experiments(call.Number("offset"), all, Describe, token);
         var a = Id("first");
         var b = Id("second");
         if (a == b || all.FirstOrDefault(s => s.Id == a) is not { } first ||
             all.FirstOrDefault(s => s.Id == b) is not { } second) return McpReply.Fail("experiment_unavailable");
         object Metrics(ExperimentSummary s) => new
         {
-            labels = Describe(s), s.Count, s.Gaps, s.Analysis, s.MeanUpMbps, s.MeanDownMbps,
+            labels = Describe(s), s.Count, s.Gaps, s.Analysis, s.Wireless, s.MeanUpMbps, s.MeanDownMbps,
             s.ProbeP50Ms, s.ProbeP95Ms, s.Replies, s.MeanCpu, s.CpuSamples, s.MeanGpu, s.GpuSamples
         };
+        var guide = TrialGuide.Next(second,first,all);
         return new(new { first = Metrics(first), second = Metrics(second), comparison = ExperimentComparison.Compare(first, second),
+            next = new { step = guide.Step.ToString(), guide.BitrateMbps, text = PeerInsights.Next(guide,false) },
+            report = PeerInsights.Comparison(first,second,all,false),
             limits = "标签来自用户。缺端、对时不可信、覆盖不一致或多变量变化只能描述差异。单变量对照也不能确定原因。" });
     }
 }

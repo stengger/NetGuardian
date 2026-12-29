@@ -22,13 +22,17 @@ public partial class PeerInsightsView : UserControl
     private DateTimeOffset[] _events = [];
     private int _generation;
     private bool _english, _binding, _saving, _canSave;
+    private string _comparison = "";
     private string T(string zh, string en) => _english ? en : zh;
 
     public PeerInsightsView()
     {
         InitializeComponent();
-        foreach (var choice in new[] { Controller, Host, Screens, Bitrate, Remote, Network, Load, Feeling, Baselines })
-            choice.SelectionChanged += (_, _) => Message.Text = "";
+        foreach (var choice in new[] { Controller, Host, Screens, Bitrate, Remote, Network, HostNetwork,
+                     Proxy, BackgroundLoad, Load, Feeling, Baselines })
+            choice.SelectionChanged += (_, _) => InputChanged();
+        foreach (var box in new[] { TargetFps, TargetWidth, TargetHeight, CustomBitrate })
+            box.TextChanged += (_, _) => InputChanged();
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
@@ -43,7 +47,9 @@ public partial class PeerInsightsView : UserControl
     private void ClearResult()
     {
         _canSave = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
-        Legend.Text = Report.Text = Bands.Text = Message.Text = Status.Text = "";
+        Legend.Text = Report.Text = Bands.Text = Message.Text = Status.Text = _comparison = "";
+        SelectedBaseline.Text = "";
+        Reuse.IsEnabled = false;
         Chart.Display(null, _english);
         AutomationProperties.SetName(Chart, "");
         Baselines.ItemsSource = null;
@@ -68,8 +74,11 @@ public partial class PeerInsightsView : UserControl
         Visibility = rows is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         Section.Header = T("趋势、反例与诊断报告", "Trends, counterexamples and report");
         TagSection.Header = T("保存基准与对照实验", "Save and compare baselines");
-        Help.Text = T("选择实际条件，未确认的项目保留未知。只保存匿名摘要，最多 64 份、7 天。每次只改一个条件。",
-            "Label known conditions only. Up to 64 anonymous summaries for 7 days. Change one setting at a time.");
+        Help.Text = T("填写实际设置，一次只改一项。未知可留空。预设仅供输入，代理开关不能证明远控流量路径。后台上传按已核实的同时段填写。最多保存 64 份匿名摘要，默认保留 7 天。",
+            "Record actual settings and vary one at a time. Leave unknowns blank. Presets are examples. Proxy settings do not confirm routing. Only label concurrent uploads you verified. Up to 64 anonymous summaries for 7 days by default.");
+        ClearLabels.Content = T("清空条件", "Clear labels");
+        Reuse.Content = T("沿用条件", "Reuse settings");
+        Reuse.ToolTip = T("仅复制条件，重新填写本次体感。", "Copy settings only. Record your current experience.");
         Save.Content = T("保存匿名基准", "Save baseline");
         Compare.Content = T("与当前对照", "Compare");
         Copy.Content = T("复制脱敏报告", "Copy report");
@@ -89,20 +98,107 @@ public partial class PeerInsightsView : UserControl
         Choices(Controller, "控制端" + devices, "Controller" + endpoints, ControllerLabel);
         Choices(Host, "被控端" + devices, "Host" + endpoints, HostLabel);
         Choices(Screens, "屏幕|未知|单屏|双屏", "Screens|Unknown|Single|Dual", ScreensLabel);
-        Choices(Bitrate, "码率 Mbps|未知|5|10|15|20|25|30|40|50|60|80|100", "Mbps|Unknown|5|10|15|20|25|30|40|50|60|80|100", BitrateLabel);
+        var bitrate = same ? Bitrate.SelectedItem as string : null;
+        var custom = same && CustomSelected;
+        BitrateLabel.Text = T("目标码率 Mbps", "Target Mbps");
+        Bitrate.ItemsSource = new[] { T("未知","Unknown") }
+            .Concat(TrialSettings.Presets().Select(n => n.ToString(CultureInfo.InvariantCulture)))
+            .Append(T("自定义","Custom")).ToArray();
+        if (custom) Bitrate.SelectedIndex = Bitrate.Items.Count-1;
+        else if (bitrate != null && Bitrate.Items.Contains(bitrate)) Bitrate.SelectedItem = bitrate;
+        else Bitrate.SelectedIndex = 0;
+        CustomLabel.Text = "1–1000 Mbps";
+        TargetFpsLabel.Text = T("目标帧率 fps","Target FPS");
+        ResolutionLabel.Text = T("目标分辨率 · 宽 × 高","Target pixels · W × H");
+        AutomationProperties.SetName(TargetWidth,T("目标像素宽度","Target width in pixels"));
+        AutomationProperties.SetName(TargetHeight,T("目标像素高度","Target height in pixels"));
+        if (!same) TargetFps.Text = TargetWidth.Text = TargetHeight.Text = CustomBitrate.Text = "";
         Choices(Remote, "远控|未知|UU|无界趣联|其他", "Remote|Unknown|UU|Wujie|Other", RemoteLabel);
-        Choices(Network, "网络|未知|有线|无线|移动网络", "Network|Unknown|Wired|Wi-Fi|Cellular", NetworkLabel);
-        Choices(Load, "负载|未知|游戏|视频|桌面", "Workload|Unknown|Game|Video|Desktop", LoadLabel);
+        Choices(Network, "控制端网络|未知|有线|无线|移动网络", "Controller network|Unknown|Wired|Wi-Fi|Cellular", NetworkLabel);
+        Choices(HostNetwork, "被控端网络|未知|有线|无线|移动网络", "Host network|Unknown|Wired|Wi-Fi|Cellular", HostNetworkLabel);
+        Choices(Proxy, "代理设置|未知|已关|已开", "Proxy setting|Unknown|Off|On", ProxyLabel);
+        Choices(BackgroundLoad, "同期后台上传|未知|无明显上传|有上传", "Background upload|Unknown|None apparent|Uploading", BackgroundLoadLabel);
+        Choices(Load, "负载|未知|游戏|视频|桌面|游戏和视频", "Workload|Unknown|Game|Video|Desktop|Game + video", LoadLabel);
         Choices(Feeling, "体感|未知|流畅|卡顿|时好时坏", "Experience|Unknown|Smooth|Stutter|Mixed", FeelingLabel);
         _binding = false;
+        InputChanged();
         if (same && Section.IsExpanded && IsVisible) _ = RefreshAsync();
     }
 
-    private ExperimentLabels Labels() => new((Endpoint)Controller.SelectedIndex, (Endpoint)Host.SelectedIndex,
-        (ScreenCount)Screens.SelectedIndex, int.TryParse(Bitrate.SelectedItem as string, out var rate) ? rate : 0,
-        (RemoteCategory)Remote.SelectedIndex, (LinkCategory)Network.SelectedIndex,
-        (Workload)Load.SelectedIndex, (Experience)Feeling.SelectedIndex);
+    private bool CustomSelected => Bitrate.Items.Count > 0 && Bitrate.SelectedIndex == Bitrate.Items.Count - 1;
 
+    private void InputChanged()
+    {
+        if (_binding) return;
+        CustomPanel.Visibility = CustomSelected ? Visibility.Visible : Visibility.Collapsed;
+        Message.Text = _comparison = "";
+        Reuse.IsEnabled = Baselines.SelectedItem is Option;
+        SelectedBaseline.Text = Baselines.SelectedItem is Option item
+            ? T("已选基准   ","Selected baseline   ") + PeerInsights.Conditions(item.Summary.Labels,_english) : "";
+    }
+
+    private static bool Number(string? text, int maximum, out int value) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= 1 && value <= maximum;
+
+    private ExperimentLabels? Labels()
+    {
+        int bitrate = 0, fps = 0, width = 0, height = 0;
+        if (Bitrate.SelectedIndex != 0 && !Number(CustomSelected ? CustomBitrate.Text : Bitrate.SelectedItem as string,1000,out bitrate) ||
+            TargetFps.Text.Length != 0 && !Number(TargetFps.Text,1000,out fps))
+        {
+            Message.Text = T("码率、帧率请填 1–1000 的整数，未知码率请选择“未知”。",
+                "Use whole numbers from 1 to 1000 for Mbps and FPS. Select Unknown for an unknown bitrate.");
+            return null;
+        }
+        if ((TargetWidth.Text.Length != 0 || TargetHeight.Text.Length != 0) &&
+            (!Number(TargetWidth.Text,16384,out width) || !Number(TargetHeight.Text,16384,out height)))
+        {
+            Message.Text = T("宽和高都填 1–16384 的像素整数，或同时留空。",
+                "Use whole pixels from 1 to 16384 for both dimensions, or leave both blank.");
+            return null;
+        }
+        return new((Endpoint)Controller.SelectedIndex,(Endpoint)Host.SelectedIndex,(ScreenCount)Screens.SelectedIndex,
+            bitrate,(RemoteCategory)Remote.SelectedIndex,(LinkCategory)Network.SelectedIndex,
+            (Workload)Load.SelectedIndex,(Experience)Feeling.SelectedIndex)
+        {
+            Settings = new(fps == 0 ? null : fps,(ProxyCondition)Proxy.SelectedIndex,
+                width == 0 ? null : new(width,height),(LinkCategory)HostNetwork.SelectedIndex,
+                (Core.PeerDiagnostics.BackgroundLoad)BackgroundLoad.SelectedIndex)
+        };
+    }
+
+    private void ClearLabelsClick(object sender, RoutedEventArgs e) => ApplyLabels(ExperimentLabels.Empty);
+
+    private void ReuseClick(object sender, RoutedEventArgs e)
+    {
+        if (Baselines.SelectedItem is Option item) ApplyLabels(item.Summary.Labels);
+    }
+
+    private void ApplyLabels(ExperimentLabels labels)
+    {
+        _binding = true;
+        var settings = labels.Settings;
+        Controller.SelectedIndex = (int)labels.Controller;
+        Host.SelectedIndex = (int)labels.Host;
+        Network.SelectedIndex = settings == null ? 0 : (int)labels.Network;
+        HostNetwork.SelectedIndex = (int)(settings?.HostNetwork ?? 0);
+        Proxy.SelectedIndex = (int)(settings?.Proxy ?? 0);
+        BackgroundLoad.SelectedIndex = (int)(settings?.Background ?? 0);
+        Remote.SelectedIndex = (int)labels.Remote;
+        Load.SelectedIndex = (int)labels.Load;
+        Screens.SelectedIndex = (int)labels.Screens;
+        Feeling.SelectedIndex = 0;
+        var value = labels.BitrateMbps.ToString(CultureInfo.InvariantCulture);
+        var custom = labels.BitrateMbps > 0 && !Bitrate.Items.Contains(value);
+        if (custom || labels.BitrateMbps == 0) Bitrate.SelectedIndex = custom ? Bitrate.Items.Count-1 : 0;
+        else Bitrate.SelectedItem = value;
+        CustomBitrate.Text = custom ? value : "";
+        TargetFps.Text = settings?.TargetFps?.ToString(CultureInfo.InvariantCulture) ?? "";
+        TargetWidth.Text = settings?.Resolution?.Width.ToString(CultureInfo.InvariantCulture) ?? "";
+        TargetHeight.Text = settings?.Resolution?.Height.ToString(CultureInfo.InvariantCulture) ?? "";
+        _binding = false;
+        InputChanged();
+    }
     private async void ExpandedSection(object sender, RoutedEventArgs e)
     {
         if (e.OriginalSource == Section) await RefreshAsync();
@@ -174,7 +270,8 @@ public partial class PeerInsightsView : UserControl
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
         if (!_canSave || _saving || _store is not { } store || Chart.Line is not { } line) return;
-        var summary = line.Summary with { Id = Guid.NewGuid(), Labels = Labels() };
+        if (Labels() is not { } labels) return;
+        var summary = line.Summary with { Id = Guid.NewGuid(), Labels = labels };
         var gen = _generation;
         _saving = true;
         Save.IsEnabled = false;
@@ -207,32 +304,26 @@ public partial class PeerInsightsView : UserControl
             Message.Text = T("回放明细已过期，请刷新记录。", "Replay expired. Refresh history.");
             return;
         }
-        var b = line.Summary with { Labels = Labels() };
-        var result = ExperimentComparison.Compare(a, b);
-        static string N(double? value, string unit) => value is { } n ? n.ToString("0.#") + unit : "—";
-        string Show(ExperimentSummary s) =>
-            $"P95 {N(s.ProbeP95Ms, " ms")}   ·   ↑ {N(s.MeanUpMbps, " Mbps")}   ↓ {N(s.MeanDownMbps, " Mbps")}   ·   " +
-            T("整机 CPU ", "System CPU ") + N(s.MeanCpu, "%") + "   " + T("应用 GPU ", "App GPU ") + N(s.MeanGpu, "%") +
-            "   ·   " + T("异常 ", "Issues ") + (s.Analysis.IssueRate?.ToString("P1") ?? "—");
-        string Conditions(ExperimentLabels labels)
-        {
-            string Choice(ComboBox box, int index) => (string)box.Items[index];
-            return string.Join(" · ", Choice(Controller, (int)labels.Controller) + " → " + Choice(Host, (int)labels.Host),
-                Choice(Screens, (int)labels.Screens), labels.BitrateMbps == 0 ? "—" : labels.BitrateMbps + " Mbps",
-                Choice(Remote, (int)labels.Remote), Choice(Network, (int)labels.Network), Choice(Load, (int)labels.Load),
-                Choice(Feeling, (int)labels.Feeling));
-        }
-        Message.Text = (result.Controlled ?
-            T("单变量对照，差异不能确认因果。", "Single change. Differences do not establish causation.") :
-            T("仅描述差异。请核对标签、时长、对端覆盖和对时。", "Descriptive only. Check labels, duration, peer coverage and clock.")) +
-            "\n" + T("基准   ", "Baseline   ") + Conditions(a.Labels) + "\n" + Show(a) +
-            "\n" + T("当前   ", "Current   ") + Conditions(b.Labels) + "\n" + Show(b);
+        if (Labels() is not { } labels) return;
+        var b = line.Summary with { Labels = labels };
+        var saved = Baselines.Items.Cast<Option>().Select(o => o.Summary).Where(s => s.Expires > DateTimeOffset.UtcNow).ToArray();
+        Message.Text = _comparison = PeerInsights.Comparison(a,b,saved,_english);
     }
 
+    internal string? ExportReport()
+    {
+        if (Chart.Line == null || Report.Text.Length == 0) return null;
+        var text = Report.Text + "\n\n" + Bands.Text;
+        if (_comparison.Length != 0) return text + "\n\n" + _comparison;
+        if (!TagSection.IsExpanded) return text;
+        if (Labels() is not { } labels) return null;
+        return text + "\n\n" + T("当前实验   ","Current experiment   ") + PeerInsights.Conditions(labels,_english);
+    }
     private void CopyClick(object sender, RoutedEventArgs e)
     {
         if (Report.Text.Length == 0) return;
-        try { Clipboard.SetText(Report.Text + "\n\n" + Bands.Text); Status.Text = T("已复制", "Copied"); }
+        if (ExportReport() is not { } report) return;
+        try { Clipboard.SetText(report); Status.Text = T("已复制", "Copied"); }
         catch (System.Runtime.InteropServices.COMException) { Status.Text = T("剪贴板正忙", "Clipboard busy"); }
     }
 }

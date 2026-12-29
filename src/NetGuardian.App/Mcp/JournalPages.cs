@@ -18,6 +18,36 @@ internal sealed class JournalPages
     private (Guid Id, int First, int Last)[]? _sessions;
     private int _offset;
     private DateTimeOffset _listed;
+    private (Guid[] Ids, int Offset, DateTimeOffset At)? _experiments;
+
+    public McpReply Experiments(int offset, ExperimentSummary[] rows, Func<ExperimentSummary,object> describe,
+        CancellationToken token)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var ids = rows.Select(r => r.Id).ToArray();
+        if (offset != 0 && (_experiments is not { } prior || prior.Offset != offset ||
+            now < prior.At || now - prior.At > TimeSpan.FromMinutes(5) || !ids.SequenceEqual(prior.Ids)))
+            return Expired();
+        var started = offset == 0 ? now : _experiments!.Value.At;
+        _experiments = null;
+        var items = new List<object>();
+        int bytes = 0;
+        foreach (var row in rows.Skip(offset))
+        {
+            token.ThrowIfCancellationRequested();
+            var item = describe(row);
+            bytes += JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Serialize(item)).Length + 1;
+            if (bytes > 44 * 1024)
+            {
+                if (items.Count == 0) return McpReply.Fail("summary_too_large");
+                _experiments = (ids, offset + items.Count, started);
+                break;
+            }
+            items.Add(item);
+        }
+        return new(new { items, nextOffset = _experiments?.Offset, total = ids.Length });
+    }
+
     private static McpReply Expired() => McpReply.Fail("snapshot_expired");
 
     public McpReply Read(McpCall call, DiagnosticJournal journal, Guid? active, CancellationToken token,

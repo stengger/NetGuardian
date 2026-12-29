@@ -14,6 +14,98 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class PeerInsightsViewTests
 {
+    [Theory]
+    [InlineData(ApplicationTheme.Light,false,1180,760)]
+    [InlineData(ApplicationTheme.Dark,false,960,500)]
+    [InlineData(ApplicationTheme.Dark,true,1030,630)]
+    [InlineData(ApplicationTheme.HighContrast,true,960,500)]
+    public void 回放保存实际档位和自定义值并复用条件不带旧体感(ApplicationTheme theme,bool english,int width,int height)
+    {
+        ExperimentViewFixture.Run(theme,english,width,height,(window,view,store,rows) =>
+        {
+            var panel = view.Insights;
+            ExperimentViewFixture.Fill(panel);
+            int count=0;
+            foreach (var bitrate in new[] { "30","14","8" })
+            {
+                panel.Bitrate.SelectedItem=bitrate;
+                ExperimentViewFixture.Save(panel,++count);
+                Assert.Contains(bitrate+" Mbps",panel.SelectedBaseline.Text);
+                Assert.Contains("2560×1440",panel.SelectedBaseline.Text);
+                Assert.Contains("144 fps",panel.SelectedBaseline.Text);
+            }
+            panel.Bitrate.SelectedIndex=panel.Bitrate.Items.Count-1;
+            Assert.Equal(Visibility.Visible,panel.CustomPanel.Visibility);
+            foreach (var invalid in new[] { "","7.5","0","1001","14M","-12" })
+            {
+                panel.CustomBitrate.Text=invalid;
+                ExperimentViewFixture.Press(panel.Save);
+                Assert.Contains("1000",panel.Message.Text);
+            }
+            panel.CustomBitrate.Text="17";
+            panel.TargetHeight.Text="abc";
+            ExperimentViewFixture.Press(panel.Save);
+            Assert.Contains("16384",panel.Message.Text);
+            Assert.Equal(3,store.Read().Length);
+            panel.TargetHeight.Text="1440";
+            ExperimentViewFixture.Save(panel,4);
+            Assert.Equal(new[] { 17,8,14,30 },store.Read().Select(s => s.Labels.BitrateMbps));
+            Assert.All(store.Read(),s => Assert.True(s.Labels.Specified));
+            ExperimentViewFixture.FocusPanel(window,view,panel.TagSection);
+            panel.CustomBitrate.Focus();
+            Assert.True(panel.CustomBitrate.IsFocused);
+            DesktopFixture.Save(window,$"trial-settings-{theme}-{english}.png");
+            if (Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length:>0 } folder)
+                UiAuditCaptureTests.Save(window,folder,$"trial-150-{theme}-{english}.png",1.5);
+            ExperimentViewFixture.Press(panel.ClearLabels);
+            Assert.Equal(0,panel.Bitrate.SelectedIndex);
+            Assert.Empty(panel.TargetFps.Text);
+            Assert.Empty(panel.CustomBitrate.Text);
+            panel.Section.IsExpanded=false;
+            panel.Section.IsExpanded=true;
+            Assert.True(UiTransitionWait.UntilFrame(() => panel.Baselines.Items.Count==4 && panel.Save.IsEnabled,4000));
+            ExperimentViewFixture.Press(panel.Reuse);
+            Assert.Equal(0,panel.Feeling.SelectedIndex);
+            Assert.Equal("17",panel.CustomBitrate.Text);
+            Assert.Equal("144",panel.TargetFps.Text);
+            panel.Baselines.SelectedIndex=1;
+            panel.Feeling.SelectedIndex=(int)Experience.Smooth;
+            ExperimentViewFixture.Press(panel.Compare);
+            Assert.Contains("8 Mbps",panel.Message.Text);
+            Assert.Contains("17 Mbps",panel.Message.Text);
+            Assert.Contains(panel.Message.Text,panel.ExportReport());
+            ExperimentViewFixture.FocusPanel(window,view,panel.SelectedBaseline);
+            DesktopFixture.Save(window,$"trial-compare-{theme}-{english}.png");
+            panel.TargetWidth.Text="1920";
+            Assert.Empty(panel.Message.Text);
+            panel.Bind(ExperimentViewFixture.Rows(rows[0].Frame.Local.At.AddSeconds(-40)),null,null,null,[],english);
+            Assert.Empty(panel.TargetWidth.Text);
+            Assert.Empty(panel.CustomBitrate.Text);
+            Assert.Equal(0,panel.Proxy.SelectedIndex);
+            Assert.Empty(panel.SelectedBaseline.Text);
+        });
+    }
+
+    [Fact]
+    public void 画质档按实际值选择并支持精确输入()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var panel = ((PeerDiagnosticsView)window.FindName("PeerView")).Insights;
+            foreach (var english in new[] { false, true })
+            {
+                panel.Bind([],null,null,null,[],english);
+                foreach (var value in new[] { "30", "14", "8" })
+                {
+                    Assert.Contains(value,panel.Bitrate.Items.Cast<string>());
+                    panel.Bitrate.SelectedItem = value;
+                    Assert.Equal(value,panel.Bitrate.SelectedItem);
+                }
+                Assert.NotNull(panel.FindName("CustomBitrate"));
+            }
+        });
+    }
+
     [Fact]
     public void 只有调用失败的分档保留缺口而不显示零分母()
     {

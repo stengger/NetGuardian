@@ -25,40 +25,77 @@
                             <TextBlock x:Name="ControllerLabel" Margin="0,0,0,4"/>
                             <ComboBox x:Name="Controller" AutomationProperties.Name="{Binding Text, ElementName=ControllerLabel}"/>
                         </StackPanel>
+                        <StackPanel Width="163" Margin="0,0,10,10">
+                            <TextBlock x:Name="NetworkLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Network" AutomationProperties.Name="{Binding Text, ElementName=NetworkLabel}"/>
+                        </StackPanel>
                         <StackPanel Width="145" Margin="0,0,10,10">
                             <TextBlock x:Name="HostLabel" Margin="0,0,0,4"/>
                             <ComboBox x:Name="Host" AutomationProperties.Name="{Binding Text, ElementName=HostLabel}"/>
                         </StackPanel>
-                        <StackPanel Width="120" Margin="0,0,10,10">
-                            <TextBlock x:Name="ScreensLabel" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="Screens" AutomationProperties.Name="{Binding Text, ElementName=ScreensLabel}"/>
+                        <StackPanel Width="152" Margin="0,0,10,10">
+                            <TextBlock x:Name="HostNetworkLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="HostNetwork" AutomationProperties.Name="{Binding Text, ElementName=HostNetworkLabel}"/>
                         </StackPanel>
-                        <StackPanel Width="110" Margin="0,0,10,10">
-                            <TextBlock x:Name="BitrateLabel" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="Bitrate" AutomationProperties.Name="{Binding Text, ElementName=BitrateLabel}"/>
-                        </StackPanel>
-                        <StackPanel Width="145" Margin="0,0,10,10">
+                    </WrapPanel>
+                    <WrapPanel>
+                        <StackPanel Width="133" Margin="0,0,10,10">
                             <TextBlock x:Name="RemoteLabel" Margin="0,0,0,4"/>
                             <ComboBox x:Name="Remote" AutomationProperties.Name="{Binding Text, ElementName=RemoteLabel}"/>
                         </StackPanel>
-                        <StackPanel Width="145" Margin="0,0,10,10">
-                            <TextBlock x:Name="NetworkLabel" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="Network" AutomationProperties.Name="{Binding Text, ElementName=NetworkLabel}"/>
+                        <StackPanel Width="115" Margin="0,0,10,10">
+                            <TextBlock x:Name="ScreensLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Screens" AutomationProperties.Name="{Binding Text, ElementName=ScreensLabel}"/>
                         </StackPanel>
-                        <StackPanel Width="120" Margin="0,0,10,10">
+                        <StackPanel Width="165" Margin="0,0,10,10">
                             <TextBlock x:Name="LoadLabel" Margin="0,0,0,4"/>
                             <ComboBox x:Name="Load" AutomationProperties.Name="{Binding Text, ElementName=LoadLabel}"/>
                         </StackPanel>
-                        <StackPanel Width="110" Margin="0,0,10,10">
+                        <StackPanel Width="130" Margin="0,0,10,10">
+                            <TextBlock x:Name="ProxyLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Proxy" AutomationProperties.Name="{Binding Text, ElementName=ProxyLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="176" Margin="0,0,10,10">
+                            <TextBlock x:Name="BackgroundLoadLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="BackgroundLoad" AutomationProperties.Name="{Binding Text, ElementName=BackgroundLoadLabel}"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <WrapPanel>
+                        <StackPanel Width="143" Margin="0,0,10,10">
+                            <TextBlock x:Name="BitrateLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Bitrate" AutomationProperties.Name="{Binding Text, ElementName=BitrateLabel}"/>
+                        </StackPanel>
+                        <StackPanel x:Name="CustomPanel" Width="118" Margin="0,0,10,10" Visibility="Collapsed">
+                            <TextBlock x:Name="CustomLabel" Margin="0,0,0,4"/>
+                            <TextBox x:Name="CustomBitrate" AutomationProperties.Name="{Binding Text, ElementName=CustomLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="115" Margin="0,0,10,10">
+                            <TextBlock x:Name="TargetFpsLabel" Margin="0,0,0,4"/>
+                            <TextBox x:Name="TargetFps" AutomationProperties.Name="{Binding Text, ElementName=TargetFpsLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="204" Margin="0,0,10,10">
+                            <TextBlock x:Name="ResolutionLabel" Margin="0,0,0,4"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox x:Name="TargetWidth" Width="89"/>
+                                <TextBlock Text="×" Margin="7,0" VerticalAlignment="Center"/>
+                                <TextBox x:Name="TargetHeight" Width="89"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel Width="133" Margin="0,0,10,10">
                             <TextBlock x:Name="FeelingLabel" Margin="0,0,0,4"/>
                             <ComboBox x:Name="Feeling" AutomationProperties.Name="{Binding Text, ElementName=FeelingLabel}"/>
                         </StackPanel>
                     </WrapPanel>
                     <WrapPanel>
                         <Button x:Name="Save" Click="SaveClick" Margin="0,0,10,6"/>
-                        <ComboBox x:Name="Baselines" Width="265" DisplayMemberPath="Label" Margin="0,0,10,6"/>
+                        <Button x:Name="ClearLabels" Click="ClearLabelsClick" Margin="0,0,10,6"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,8,0,0">
+                        <ComboBox x:Name="Baselines" Width="290" DisplayMemberPath="Label" Margin="0,0,10,6"/>
+                        <Button x:Name="Reuse" Click="ReuseClick" Margin="0,0,10,6"/>
                         <Button x:Name="Compare" Click="CompareClick" Margin="0,0,10,6"/>
                     </WrapPanel>
+                    <TextBlock x:Name="SelectedBaseline" TextWrapping="Wrap" LineHeight="22" Margin="0,0,0,6"/>
                     <TextBlock x:Name="Message" TextWrapping="Wrap" LineHeight="22" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Expander>

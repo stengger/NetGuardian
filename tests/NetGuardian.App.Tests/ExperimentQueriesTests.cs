@@ -10,6 +10,59 @@ namespace NetGuardian.App.Tests;
 public sealed class ExperimentQueriesTests
 {
     [Fact]
+    public void 满额实验列表按连接续读适配长请求且保留两个端的网络()
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-exp-pages-");
+        try
+        {
+            var journal = new DiagnosticJournal(Path.Combine(dir.FullName,"history"));
+            var store = new ExperimentStore(Path.Combine(dir.FullName,"experiments"));
+            var at = DateTimeOffset.UtcNow.AddMinutes(-2);
+            var row = new JournalEntry(Guid.NewGuid(),1,new(new(at)),null,TimedProbe.Unknown,TimedProbe.Unknown,TimedProbe.Unknown);
+            var labels = new ExperimentLabels(Endpoint.Desktop,Endpoint.Laptop,ScreenCount.Single,1000,
+                RemoteCategory.Wujie,LinkCategory.Cellular,Workload.GameAndVideo,Experience.Stutter)
+                { Settings=new(144,ProxyCondition.Disabled,new(3840,2160),LinkCategory.Wireless,BackgroundLoad.Uploading) };
+            for (var i=0; i<64; ++i) store.Save(ExperimentSummary.From([row],labels));
+            var pages = new JournalPages();
+            McpReply Read(int offset, JournalPages owner, CancellationToken token = default) =>
+                ExperimentQueries.Read(new("list_experiments",JsonSerializer.SerializeToElement(new { offset }),true)
+                    { Pages=owner },journal,store,token);
+            var ids = new HashSet<string>();
+            int offset=0;
+            do
+            {
+                var reply = Read(offset,pages);
+                Assert.False(reply.IsError);
+                var result = JsonSerializer.SerializeToElement(reply.Data);
+                var data = result.GetProperty("items");
+                var first = data[0].GetProperty("trial");
+                Assert.Equal("Cellular",first.GetProperty("controllerNetwork").GetString());
+                Assert.Equal("Wireless",first.GetProperty("hostNetwork").GetString());
+                Assert.Equal(144,first.GetProperty("targetFps").GetInt32());
+                Assert.Equal(3840,first.GetProperty("targetWidth").GetInt32());
+                foreach (var item in data.EnumerateArray()) Assert.True(ids.Add(item.GetProperty("id").GetString()!));
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc="2.0",id=new string('x',1022),
+                    result=new { isError=false,content=new[] { new { type="text",text=JsonSerializer.Serialize(reply.Data) } } } });
+                Assert.InRange(bytes.Length,1,48*1024);
+                var next = result.GetProperty("nextOffset");
+                offset = next.ValueKind == JsonValueKind.Null ? 0 : next.GetInt32();
+                if (offset > 0) Assert.True(Read(offset,new()).IsError);
+            } while (offset>0);
+            Assert.Equal(64,ids.Count);
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Throws<OperationCanceledException>(() => Read(0,pages,cancel.Token));
+            var pending = JsonSerializer.SerializeToElement(Read(0,pages).Data).GetProperty("nextOffset");
+            if (pending.ValueKind == JsonValueKind.Number)
+            {
+                store.Save(ExperimentSummary.From([row],labels));
+                Assert.True(Read(pending.GetInt32(),pages).IsError);
+            }
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void 只读查询显示基准是否仍有明细且不能保存或猜测标识()
     {
         var dir = Directory.CreateTempSubdirectory("ng-exp-query-");

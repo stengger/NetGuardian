@@ -4,18 +4,21 @@ public enum Endpoint { Unknown, Desktop, Laptop, PhoneA, PhoneB, Tablet }
 public enum ScreenCount { Unknown, Single, Dual }
 public enum RemoteCategory { Unknown, Uu, Wujie, Other }
 public enum LinkCategory { Unknown, Wired, Wireless, Cellular }
-public enum Workload { Unknown, Game, Video, Desktop }
+public enum Workload { Unknown, Game, Video, Desktop, GameAndVideo }
 public enum Experience { Unknown, Smooth, Stutter, Mixed }
 
 public sealed record ExperimentLabels(Endpoint Controller, Endpoint Host, ScreenCount Screens, int BitrateMbps,
     RemoteCategory Remote, LinkCategory Network, Workload Load, Experience Feeling)
 {
     public static ExperimentLabels Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TrialSettings? Settings { get; init; }
     internal bool Valid => Enum.IsDefined(Controller) && Enum.IsDefined(Host) && Enum.IsDefined(Screens) &&
         BitrateMbps is >= 0 and <= 1000 && Enum.IsDefined(Remote) && Enum.IsDefined(Network) &&
-        Enum.IsDefined(Load) && Enum.IsDefined(Feeling);
+        Enum.IsDefined(Load) && Enum.IsDefined(Feeling) && Settings is not { Valid:false } &&
+        (Settings != null || Load != Workload.GameAndVideo);
     public bool Specified => Valid && Controller != 0 && Host != 0 && Screens != 0 && BitrateMbps > 0 &&
-        Remote != 0 && Network != 0 && Load != 0 && Feeling != 0;
+        Remote != 0 && Network != 0 && Load != 0 && Feeling != 0 && Settings is { Complete:true };
 }
 
 public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset First, DateTimeOffset Last,
@@ -23,11 +26,14 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
     EvidenceAnalysis Analysis, int Replies, int? ProbeP50Ms, int? ProbeP95Ms, double? MeanUpMbps,
     double? MeanDownMbps, double? MeanCpu, double? MeanGpu, int CpuSamples, int GpuSamples)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WirelessCoverage? Wireless { get; init; }
     public DateTimeOffset Expires => Last.AddDays(7);
     internal bool Valid => Id != Guid.Empty && Session != Guid.Empty && First.Year is >= 2000 and <= 9900 &&
         Last.Year <= 9900 && Last >= First && Last - First <= TimeSpan.FromHours(1) &&
         FirstSequence > 0 && LastSequence >= FirstSequence && Count is > 0 and <= 7200 &&
         LastSequence - FirstSequence + 1 >= Count && Labels is { Valid: true } &&
+        (Wireless == null || Wireless.Valid(Count)) &&
         Analysis is { HighWithIssue: >= 0, HighWithReplies: >= 0, OtherWithIssue: >= 0, OtherWithReplies: >= 0,
             Unmatched: >= 0, ActiveTests: >= 0 } &&
         Analysis.Matched + Analysis.Unmatched + Analysis.ActiveTests == Count && Gaps >= 0 && Routes >= 0 &&
@@ -66,7 +72,8 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
             session.Gaps, active.Select(row => row.Frame.Local.Route).Distinct().Count(), labels,
             EvidenceAnalysis.Analyze(rows), replies.Length, Percentile(.5), Percentile(.95),
             AverageRate(r => r.Up), AverageRate(r => r.Down), active.Average(row => (double?)row.Frame.Local.Cpu),
-            gpu.Average(row => row.Performance!.Peak), active.Count(r => r.Frame.Local.Cpu != null), gpu.Length);
+            gpu.Average(row => row.Performance!.Peak), active.Count(r => r.Frame.Local.Cpu != null), gpu.Length)
+            { Wireless = WirelessCoverage.From(active) };
     }
 
     public bool DetailsAvailable(IEnumerable<JournalEntry> rows, DateTimeOffset now) =>
@@ -88,6 +95,14 @@ public sealed record ExperimentComparison(bool Controlled, string[] Changed, boo
         if (x.Remote != y.Remote) changed.Add(nameof(x.Remote));
         if (x.Network != y.Network) changed.Add(nameof(x.Network));
         if (x.Load != y.Load) changed.Add(nameof(x.Load));
+        if (x.Settings is { } left && y.Settings is { } right)
+        {
+            if (left.TargetFps != right.TargetFps) changed.Add(nameof(left.TargetFps));
+            if (left.Resolution != right.Resolution) changed.Add(nameof(left.Resolution));
+            if (left.Proxy != right.Proxy) changed.Add(nameof(left.Proxy));
+            if (left.HostNetwork != right.HostNetwork) changed.Add(nameof(left.HostNetwork));
+            if (left.Background != right.Background) changed.Add(nameof(left.Background));
+        }
         bool equal = a.Count == b.Count && a.Count >= 2 && a.Gaps == 0 && b.Gaps == 0 &&
             Math.Abs(((a.Last - a.First) - (b.Last - b.First)).TotalSeconds) <= 0.25 &&
             a.Analysis.Matched > 0 && a.Analysis.Matched == b.Analysis.Matched &&

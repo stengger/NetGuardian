@@ -7,9 +7,10 @@ namespace NetGuardian.Tests;
 public sealed class ExperimentComparisonTests
 {
     private static readonly ExperimentLabels Labels = new(Endpoint.PhoneA, Endpoint.Desktop, ScreenCount.Single,
-        20, RemoteCategory.Uu, LinkCategory.Wireless, Workload.Game, Experience.Smooth);
+        20, RemoteCategory.Uu, LinkCategory.Wireless, Workload.Game, Experience.Smooth)
+        { Settings=new(144,ProxyCondition.Enabled,new(2560,1440),LinkCategory.Wired,BackgroundLoad.Quiet) };
 
-    private static ExperimentSummary Create(ExperimentLabels labels, int length = 5, bool paired = true)
+    internal static ExperimentSummary Create(ExperimentLabels labels, int length = 5, bool paired = true)
     {
         var key = Guid.NewGuid();
         var rows = Enumerable.Range(0, length).Select(i =>

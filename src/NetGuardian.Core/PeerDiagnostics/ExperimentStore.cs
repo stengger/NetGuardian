@@ -40,7 +40,8 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
             using var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length > Capacity) throw new InvalidDataException();
             var data = JsonSerializer.Deserialize<FileData>(stream, _json);
-            if (data is not { Schema: 1, Rows.Length: <= 64 } || data.Rows.Any(r => r is not { Valid: true }) ||
+            if (data is not { Schema: 1 or 2, Rows.Length: <= 64 } || data.Rows.Any(r => r is not { Valid: true }) ||
+                data.Schema == 1 && data.Rows.Any(r => r.Labels.Settings != null || r.Wireless != null) ||
                 data.Rows.DistinctBy(r => r.Id).Count() != data.Rows.Length) throw new InvalidDataException();
             var now = Now;
             return data.Rows.Where(r => r.Expires > now && r.Last <= now).ToArray();
@@ -53,7 +54,7 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
         {
             if (!item.Valid || item.Expires <= Now || item.Last > Now) throw new InvalidDataException();
             var rows = Read().Where(row => row.Id != item.Id).Prepend(item).Take(64).ToArray();
-            var json = JsonSerializer.SerializeToUtf8Bytes(new FileData(1, rows), _json);
+            var json = JsonSerializer.SerializeToUtf8Bytes(new FileData(2, rows), _json);
             if (json.Length > Capacity) throw new InvalidDataException();
             var file = PathChecked();
             _folder.Create();
