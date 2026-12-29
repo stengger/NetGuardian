@@ -138,6 +138,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 13, 1), new(1, 14, 0), ["回看最近一小时", "区分探测与流量", "只读查询"],
             "2026-12-29-release-1.14.0.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 直连对时版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 14, 0), new(1, 14, 1), ["系统事件", "直连对时", "只读查询"],
+            "2026-12-29-release-1.14.1.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {
