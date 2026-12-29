@@ -135,7 +135,11 @@ public sealed class ClipStore(string directory)
         if (stream.Length > MaxClip) throw new InvalidDataException();
         var data = new byte[(int)stream.Length];
         stream.ReadExactly(data);
-        var clip = JsonSerializer.Deserialize<Clip>(data, Options);
+        return Validate(JsonSerializer.Deserialize<Clip>(data, Options));
+    }
+
+    internal static Clip Validate(Clip? clip)
+    {
         if (clip is not { Schema: 1, Frames.Length: > 0 and <= 64 } || !Enum.IsDefined(clip.Kind)
             || (clip.Kind == Marker.Automatic ? clip.Trigger is not { Valid: true } : clip.Trigger != null)
             || clip.Kind == Marker.Rolling || clip.At.Year is < 2000 or > 9900) throw new InvalidDataException();
