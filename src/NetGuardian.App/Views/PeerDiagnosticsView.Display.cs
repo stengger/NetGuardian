@@ -403,6 +403,7 @@ public partial class PeerDiagnosticsView
         PeerCoverage.Text = _clip == null ? PeerStatus(liveLink, status.Observation) :
             T("回放 · ", "Replay · ") + ObservationText(entry?.Observation);
         LocalText.Text = Metrics(frame?.Local) + ProbeText(entry);
+        ShowWifi(entry);
         ShowPerformance(entry?.Performance);
         ShowProtocol(entry?.Protocol);
         PeerText.Text = Metrics(peer ?? stalePeer);
@@ -483,6 +484,41 @@ public partial class PeerDiagnosticsView
         return T("状态：已直连 · ", "Status: Direct · ") + $"UDP RTT  {Latency(link.Rtt)}    " + T("发出缺包 ", "Out gaps ") + Count(link.Outgoing) +
             "    " + T("收到缺包 ", "In gaps ") + Count(link.Incoming) +
             (link.ClockReliable ? "" : T("    ·  时钟不确定", "    ·  Clock uncertain")) + udpSilentSuffix;
+    }
+
+    private void ShowWifi(JournalEntry? row)
+    {
+        WifiPanel.Visibility = Show(row?.Frame.Local.Exit == ExitKind.Wireless);
+        WifiText.Text = "";
+        WifiPanel.Header = T("本机 Wi-Fi · 协商读数缺测", "Local Wi-Fi · Link readings unavailable");
+        if (row?.Frame.Local.Exit != ExitKind.Wireless) return;
+        if (row.Wifi is not { } sample || row.AnchorMs is not { } anchor)
+        {
+            WifiText.Text = T("未取得匹配本机出口的有效读数。旧记录、断连、网卡不同或无权限都可能缺测。",
+                "No valid reading for the active adapter. Older records, disconnects, another adapter or denied access can leave gaps.");
+            return;
+        }
+        var band = sample.Band switch
+        {
+            WirelessBand.Ghz24 => "2.4 GHz", WirelessBand.Ghz5 => "5 GHz", WirelessBand.Ghz6 => "6 GHz",
+            WirelessBand.Ghz60 => "60 GHz", _ => "—"
+        };
+        var channel = sample.Channel?.ToString() ?? "—";
+        var stamp = row.Frame.Local.At.AddMilliseconds(sample.ObservedMs - anchor).ToLocalTime();
+        var age = sample.AgeMs(anchor) / 1000d;
+        var state = age > 0 ? T($"缓存 {age:0.00} 秒", $"Cached {age:0.00} s") :
+            sample.AccessPointChanged switch
+            {
+                true => T("接入点已变", "Access point changed"),
+                false => T("接入点未变", "Same access point"),
+                null => T("接入点变化未知", "Access point change unknown")
+            };
+        WifiPanel.Header = $"Wi-Fi · {band} · " + T($"信道 {channel}", $"Channel {channel}") + $" · {state}";
+        static string Rate(double? rate) => rate?.ToString("0.##") ?? "—";
+        WifiText.Text = T($"本机读取 {stamp:HH:mm:ss.fff}    协商接收 / 发送 {Rate(sample.ReceiveMbps)} / {Rate(sample.TransmitMbps)} Mbps",
+            $"Local reading {stamp:HH:mm:ss.fff}    Negotiated receive / send {Rate(sample.ReceiveMbps)} / {Rate(sample.TransmitMbps)} Mbps") +
+            "\n" + T("协商速率不能代表实际吞吐。约每 5 秒读取一次，缓存不重复计数。— 表示缺测。无线重试计数待核，未用于分析。",
+                "Link rates do not measure throughput. Read about every 5 s. Cached readings count once. — means missing. Unverified retries are excluded.");
     }
 
     private string Metrics(Reading? r)

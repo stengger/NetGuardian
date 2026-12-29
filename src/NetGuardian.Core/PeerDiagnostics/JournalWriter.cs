@@ -10,6 +10,7 @@ public sealed class JournalWriter
     private readonly Task _worker;
     private readonly CancellationTokenSource _stopping = new();
     private DateTimeOffset _started, _last;
+    private (int Route, long Observed)? _lastWireless;
     private volatile JournalEntry? _saved;
     private volatile bool _failed;
     private int _dropped;
@@ -67,12 +68,28 @@ public sealed class JournalWriter
             sample = sample with { Traffic = null, Protocol = null, ProbeTraffic = null,
                 Reading = sample.Reading with { Up = null, Down = null } };
         }
-        if (Sequence == 0) _started = at;
+        if (Sequence == 0)
+        {
+            _started = at;
+            _lastWireless = null;
+        }
+        var wireless = sample.Wifi;
+        var route = sample.Reading.Route;
+        if (wireless != null && sample.AnchorMs is { } anchor)
+        {
+            // 会话重开后的缓存不能继承上一会话的读数或接入点变化。
+            if (wireless.ObservedMs < anchor && _lastWireless != (route, wireless.ObservedMs))
+                wireless = null;
+            else if (_lastWireless?.Route != route)
+                wireless = wireless with { AccessPointChanged = null };
+        }
+        _lastWireless = wireless == null ? null : (route, wireless.ObservedMs);
         _last = at;
         var row = new JournalEntry(Session, ++Sequence, new(sample.Reading, link), sample.Traffic,
             sample.Gateway, sample.PublicA, sample.PublicB, sample.AnchorMs, _started)
             {
                 Performance = sample.Performance, Protocol = sample.Protocol, SpeedTest = sample.SpeedTest,
+                Wifi = wireless,
                 ProbeTraffic = sample.ProbeTraffic, Observation = link?.EffectiveMode == LinkMode.Direct ? observation : null
             };
         if (!_queue.Writer.TryWrite(row)) Interlocked.Increment(ref _dropped);

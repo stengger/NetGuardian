@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
@@ -34,8 +33,6 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
     private (ulong Idle, ulong Total)? _cpu;
     private string? _route;
     private int _routeNumber;
-    private int? _signal;
-    private long _lastWifi;
     private long _lastCounter;
 
     [DllImport("kernel32.dll")]
@@ -60,6 +57,9 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
         _traffic.Sample([], TimeSpan.Zero);
         _route = null;
         _cpu = null;
+        _lastCounter = 0;
+        _routeNumber = 0;
+        var wireless = new PeerWireless(Connection ?? (wifi == null ? null : wifi.GetConnectionInfoAsync));
         await using var app = PerformanceFactory?.Invoke(token) ??
             (application is { } key ? PeerPerformanceSource.ForProcess(key, token) : null);
         long due = 0;
@@ -69,7 +69,7 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
             var start = Now;
             var delay = (int)Math.Clamp(start - due, 0, int.MaxValue);
             due = start + 1000;
-            var reading = await MeasureAsync(start, delay, app, token).ConfigureAwait(false);
+            var reading = await MeasureAsync(start, delay, app, wireless, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             await publish(reading).ConfigureAwait(false);
             await Wait((int)Math.Max(0, due - Now), token).ConfigureAwait(false);
@@ -109,7 +109,8 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
             or UnauthorizedAccessException or System.Security.SecurityException or NotSupportedException) { return null; }
     }
 
-    private async Task<TimedSample> MeasureAsync(long start, int delay, PeerPerformanceSource? app, CancellationToken token)
+    private async Task<TimedSample> MeasureAsync(long start, int delay, PeerPerformanceSource? app,
+        PeerWireless wireless, CancellationToken token)
     {
         var at = DateTimeOffset.UtcNow;
         var counter = TryCounter(false);
@@ -118,8 +119,6 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
         {
             _route = counter?.Key;
             if (_route != null) _routeNumber++;
-            _signal = null;
-            _lastWifi = 0;
         }
         var exit = counter?.Exit ?? ExitKind.Unknown;
         var rate = _traffic.Sample(counter == null ? [] : [new(counter.Key, counter.Down, counter.Up)],
@@ -145,32 +144,20 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
             return ProbeTraffic.Between(_routeNumber,_routeNumber,new(end,finish),counter.Up,last.Up);
         }
         var protocol = Protocols?.Read(Now);
-        if (exit == ExitKind.Wireless && (Connection != null || wifi != null) &&
-            (_lastWifi == 0 || Environment.TickCount64 - _lastWifi >= 5000))
-        {
-            _lastWifi = Environment.TickCount64;
-            _signal = null;
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(750);
-            try
-            {
-                var info = await (Connection ?? wifi!.GetConnectionInfoAsync)(deadline.Token).ConfigureAwait(false);
-                if (info is { Connected: true, ReadSucceeded: true } && info.AdapterName == counter?.Adapter)
-                    _signal = info.SignalPercent;
-            }
-            catch (Exception e) when (e is OperationCanceledException or Win32Exception or InvalidOperationException) { }
-        }
+        var connection = await wireless.ReadAsync(exit, _routeNumber, counter?.Adapter,
+            start, () => Now, token).ConfigureAwait(false);
         var duringProbes = await waiting.ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         var performance = app?.Latest();
         var reading = new Reading(at, exit, exit == ExitKind.Unknown ? 0 : _routeNumber,
-            g.Result.Legacy, a.Result.Legacy, b.Result.Legacy, exit == ExitKind.Wireless ? _signal : null,
+            g.Result.Legacy, a.Result.Legacy, b.Result.Legacy, connection.Signal,
             (long?)rate?.DownloadBytesPerSecond, (long?)rate?.UploadBytesPerSecond, Cpu(), delay, performance?.Window ?? AppState.Unknown);
         // 探测完成与上一笔网卡计数都在这段范围内。负载即使已结束，下一帧仍可能含测速字节。
         var from = Math.Min(start, traffic?.StartMs ?? start);
         return new(reading, traffic, g.Result, a.Result, b.Result, start)
         {
             Protocol = protocol,
+            Wifi = connection.Quality,
             ProbeTraffic = duringProbes,
             Performance = performance,
             SpeedTest = SpeedTests?.Match(_origin + from, Milliseconds())

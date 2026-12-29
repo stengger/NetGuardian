@@ -125,10 +125,11 @@ public sealed partial class NetshWifiClient : IWifiClient
             var connected = (state?.Equals("connected", StringComparison.OrdinalIgnoreCase) == true || state == "已连接")
                 && !string.IsNullOrWhiteSpace(rawSsid);
             var signal = Regex.Match(Read("Signal", "信号") ?? "", @"\d+");
-            var channelMatch = Regex.Match(Read("Channel", "信道") ?? "", @"\d+");
+            var channelMatch = Regex.Match(Read("Channel", "信道") ?? "", @"^[0-9]+$");
             int? channel = connected && channelMatch.Success && int.TryParse(channelMatch.Value, out var ch) ? ch : null;
             var band = connected ? Read("Band", "频段") : null;
-            if (connected && string.IsNullOrWhiteSpace(band) && channel is { } c)
+            var inferred = connected && string.IsNullOrWhiteSpace(band);
+            if (inferred && channel is { } c)
             {
                 band = InferBandFromChannel(c);
             }
@@ -149,6 +150,7 @@ public sealed partial class NetshWifiClient : IWifiClient
                 ReceiveRateMbps: connected ? ParseRateMbps(Read("Receive rate (Mbps)", "接收速率(Mbps)", "接收速率 (Mbps)")) : null,
                 TransmitRateMbps: connected ? ParseRateMbps(Read("Transmit rate (Mbps)", "传输速率(Mbps)", "传输速率 (Mbps)")) : null)
             {
+                BandInferred = inferred && band != null,
                 WindowsProfileName = connected ? ReadRaw("Profile", "配置文件") : null
             };
         }).ToList();
@@ -658,9 +660,9 @@ public sealed partial class NetshWifiClient : IWifiClient
     private static double? ParseRateMbps(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var m = Regex.Match(raw, @"\d+(?:\.\d+)?");
+        var m = Regex.Match(raw, @"^[0-9]+(?:\.[0-9]+)?$");
         return m.Success && double.TryParse(m.Value, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var rate)
+            System.Globalization.CultureInfo.InvariantCulture, out var rate) && double.IsFinite(rate)
             ? rate
             : null;
     }

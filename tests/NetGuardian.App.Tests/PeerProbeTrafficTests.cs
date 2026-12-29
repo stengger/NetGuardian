@@ -9,6 +9,68 @@ namespace NetGuardian.App.Tests;
 
 public sealed class PeerProbeTrafficTests
 {
+    [Fact]
+    public async Task 无线五秒查询一次缓存不重复计算变化切网和失败后重建基线()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        long ms = 0;
+        int count = 0;
+        var seen = new List<TimedSample>();
+        var source = new PeerSampler(null,null)
+        {
+            Milliseconds = () => ms,
+            Wait = (delay, token) => { token.ThrowIfCancellationRequested(); ms += delay; return Task.CompletedTask; },
+            Counter = () => new(ms < 7000 ? "a" : "b",ms,ms,IPAddress.Loopback,ExitKind.Wireless,"sensitive-interface"),
+            Probe = (_,_) => Task.FromResult((IPStatus.Success,5)),
+            Connection = token =>
+            {
+                count++;
+                if (count == 4) throw new UnauthorizedAccessException("sensitive-interface");
+                var row = new WifiConnectionInfo(true, true,"sensitive-network","sensitive-interface",87,
+                    Bssid: $"02:01:02:03:04:{count:00}", Band:"5 GHz", Channel:44,
+                    ReceiveRateMbps:933.3, TransmitRateMbps:count==1?866.7:520);
+                return Task.FromResult(count switch
+                {
+                    6 => row with { Connected=false },
+                    8 => row with { AdapterName="another" },
+                    10 => row with { Bssid=null, BandInferred=true, TransmitRateMbps=double.NaN, Channel=-1 },
+                    12 => row with { ReadSucceeded=false },
+                    _ => row
+                });
+            }
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.RunTimedAsync(s =>
+        {
+            seen.Add(s);
+            if (seen.Count==58) stop.Cancel();
+            return Task.CompletedTask;
+        },stop.Token));
+        Assert.Equal(13,count);
+        Assert.Equal(866.7,seen[0].Wifi!.TransmitMbps);
+        Assert.Null(seen[0].Wifi!.AccessPointChanged);
+        Assert.Equal(4000,seen[4].Wifi!.AgeMs(4000));
+        Assert.True(seen[5].Wifi!.AccessPointChanged);
+        Assert.Equal(520,seen[5].Wifi!.TransmitMbps);
+        Assert.Equal(WirelessBand.Ghz5,seen[5].Wifi!.Band);
+        Assert.Null(seen[6].Wifi!.AccessPointChanged);
+        Assert.Equal(5000,seen[6].Wifi!.ObservedMs);
+        Assert.Null(seen[7].Wifi!.AccessPointChanged);
+        foreach (int i in new[] {12,22,32,52})
+        {
+            Assert.Null(seen[i].Wifi);
+            Assert.Null(seen[i].Reading.Signal);
+            Assert.Null(seen[i+4].Wifi);
+            Assert.Null(seen[i+5].Wifi!.AccessPointChanged);
+        }
+        Assert.Null(seen[42].Wifi!.TransmitMbps);
+        Assert.Null(seen[42].Wifi!.Channel);
+        Assert.Equal(WirelessBand.Unknown,seen[42].Wifi!.Band);
+        Assert.Null(seen[47].Wifi!.AccessPointChanged);
+        string json = System.Text.Json.JsonSerializer.Serialize(seen);
+        Assert.DoesNotContain("sensitive-",json);
+        Assert.DoesNotContain("02:01:02",json);
+    }
+
     [Theory]
     [InlineData("same")]
     [InlineData("changed")]

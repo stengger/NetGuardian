@@ -46,6 +46,7 @@ public sealed class NetworkEnvironmentInspectorTests : IDisposable
         Assert.Equal("aa:bb:cc:11:22:33", info.Bssid);
         Assert.Equal("802.11ax", info.RadioType);
         Assert.Equal("5 GHz", info.Band);
+        Assert.False(info.BandInferred);
         Assert.Equal(149, info.Channel);
         Assert.Equal(866.7, info.ReceiveRateMbps);
         Assert.Equal(780, info.TransmitRateMbps);
@@ -72,6 +73,12 @@ public sealed class NetworkEnvironmentInspectorTests : IDisposable
         Assert.Equal("10:20:30:40:50:60", enInfo.Bssid);
         Assert.Equal("802.11ac", enInfo.RadioType);
         Assert.Equal("2.4 GHz", enInfo.Band);
+        Assert.True(enInfo.BandInferred);
+        var invalid = NetshWifiClient.ParseConnectionInfo(englishOutputWithoutBand
+            .Replace(": 6",": -6").Replace(": 144.4",": -144.4"));
+        Assert.Null(invalid.Channel);
+        Assert.Null(invalid.TransmitRateMbps);
+        Assert.Null(invalid.ReceiveRateMbps);
         Assert.Equal(6, enInfo.Channel);
     }
 

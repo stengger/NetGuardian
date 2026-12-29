@@ -101,6 +101,9 @@
                             </Border>
                         </Grid>
                         <TextBlock x:Name="Legend" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                        <Expander x:Name="WifiPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                            <TextBlock x:Name="WifiText" TextWrapping="Wrap" LineHeight="22" Margin="6,2,6,6" />
+                        </Expander>
                         <Expander x:Name="PerformancePanel" Visibility="Collapsed" Margin="0,8,0,0">
                             <TextBlock x:Name="PerformanceText" TextWrapping="Wrap" LineHeight="22" Margin="6,2,6,6" />
                         </Expander>

@@ -23,12 +23,16 @@ public sealed record JournalEntry(Guid Session, int Sequence, Frame Frame, Sampl
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProbeTraffic? ProbeTraffic { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WifiObservation? Wifi { get; init; }
+
     internal bool Valid => Performance is not { Valid: false } && Protocol is not { Valid: false } && SpeedTest is not { Valid: false } && (Observation == null || Observation.Valid && Frame?.Direct?.EffectiveMode == LinkMode.Direct) &&
         Session != Guid.Empty && Sequence > 0 && Frame?.Local is { Valid: true } local &&
         local.At.Year is >= 2000 and <= 9900 && (Started == null || Started.Value.Year >= 2000 && Started <= local.At) &&
         AnchorMs is null or >= 0 && (Traffic == null || Traffic is { StartMs: >= 0 } t && t.EndMs > t.StartMs &&
             local.Up != null && local.Down != null && local.Route > 0) &&
         ValidProbe(Gateway, local.Gateway) && ValidProbe(PublicA, local.PublicA) && ValidProbe(PublicB, local.PublicB) &&
+        (Wifi == null || local.Route > 0 && local.Exit == ExitKind.Wireless && Wifi.Valid(AnchorMs)) &&
         (ProbeTraffic == null || local.Route > 0 && local.Exit != ExitKind.Unknown &&
             ProbeTraffic.Valid(AnchorMs,PublicA,PublicB,Gateway)) &&
         Frame.Direct is not ({ Peer.Valid: false } or { Outgoing.Valid: false } or { Incoming.Valid: false }
@@ -65,6 +69,7 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
     private bool _limited;
     private int _segmentSchema;
     private static int Schema(IReadOnlyList<JournalEntry> rows) =>
+        rows.Any(r => r.Wifi != null) ? 8 :
         rows.Any(r => r.ProbeTraffic != null) ? 7 : rows.Any(r => r.Performance?.Codec != null) ? 6 :
         rows.Any(r => r.Performance != null) ? 5 : rows.Any(r => r.Protocol != null) ? 4 :
         rows.Any(r => r.SpeedTest != null) ? 3 : rows.Any(r => r.Observation != null) ? 2 : 1;
@@ -188,7 +193,7 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                     Batch? batch;
                     try { batch = JsonSerializer.Deserialize<Batch>(line[..end], Options); }
                     catch (JsonException) { damaged = true; break; }
-                    if (batch is not { Schema: >= 1 and <= 7, Rows.Length: <= 64 } ||
+                    if (batch is not { Schema: >= 1 and <= 8, Rows.Length: <= 64 } ||
                         batch.Rows.Any(r => r is not { Valid: true }) || batch.Schema != Schema(batch.Rows))
                     {
                         damaged = true;

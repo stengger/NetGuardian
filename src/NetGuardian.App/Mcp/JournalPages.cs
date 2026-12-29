@@ -177,6 +177,12 @@ internal sealed class JournalPages
                 elapsedMs = counters.Window.EndMs - counters.Window.StartMs,
                 ipv4 = Protocol(counters.IPv4), ipv6 = Protocol(counters.IPv6)
             } : null,
+            wifi = row.Wifi is { } wifi && row.AnchorMs is { } anchor ? new
+            {
+                observedMs = wifi.ObservedMs, ageMs = wifi.AgeMs(anchor), cached = wifi.ObservedMs < anchor,
+                negotiatedReceiveMbps = wifi.ReceiveMbps, negotiatedTransmitMbps = wifi.TransmitMbps,
+                band = wifi.Band.ToString(), channel = wifi.Channel, accessPointChanged = wifi.AccessPointChanged
+            } : null,
             probeTraffic = row.ProbeTraffic is { } wait ? new
             {
                 startMs = wait.Window.StartMs, endMs = wait.Window.EndMs, sentBytes = wait.SentBytes,

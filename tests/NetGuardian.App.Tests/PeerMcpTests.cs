@@ -63,7 +63,8 @@ public sealed class PeerMcpTests
                     new(new(t, Cpu: 51), 40, new(0, 30), new(1, 30), false)),
                 null, p, p, p, Started: t)).ToArray();
             rows[0] = rows[0] with { AnchorMs=0,PublicA=new(new(0,400),ProbeOutcome.TimedOut,null),
-                ProbeTraffic=new(new(0,400),5_900_000) };
+                Frame=rows[0].Frame with { Local=rows[0].Frame.Local with { Exit=ExitKind.Wireless } },
+                Wifi=new(410,866.7,520,WirelessBand.Ghz5,44,null), ProbeTraffic=new(new(0,400),5_900_000) };
             foreach (var part in rows.Chunk(50)) history.AppendBatch(part);
             history.AppendBatch([rows[0] with { Session = Guid.NewGuid() }]);
             var segments = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
@@ -155,6 +156,12 @@ public sealed class PeerMcpTests
                         {
                             Assert.Equal(1, all[0]);
                             Assert.Contains("\"upMbps\":108", data[0].ToString());
+                            var wireless = data[0].GetProperty("wifi");
+                            Assert.Equal(410,wireless.GetProperty("observedMs").GetInt64());
+                            Assert.Equal(520,wireless.GetProperty("negotiatedTransmitMbps").GetDouble());
+                            Assert.Equal(44,wireless.GetProperty("channel").GetInt32());
+                            Assert.False(wireless.GetProperty("cached").GetBoolean());
+                            Assert.DoesNotContain("ssid",wireless.ToString(),StringComparison.OrdinalIgnoreCase);
                             var wait = data[0].GetProperty("probeTraffic");
                             Assert.Equal(5_900_000,wait.GetProperty("sentBytes").GetInt64());
                             Assert.Equal(400,wait.GetProperty("endMs").GetInt64());

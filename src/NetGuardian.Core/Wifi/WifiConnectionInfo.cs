@@ -9,4 +9,6 @@ public sealed record WifiConnectionInfo(bool ReadSucceeded, bool Connected, stri
     // 仅供恢复原关联使用。未加入本地恢复列表的网络，其 Windows 配置名也可能与 SSID 不同。
     [System.Text.Json.Serialization.JsonIgnore]
     public string? WindowsProfileName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool BandInferred { get; init; }
 }

@@ -12,6 +12,52 @@ public sealed class DiagnosticJournalTests : IDisposable
     private JournalEntry Row(int seq, DateTimeOffset at) =>
         new(_id, seq, new(new(at)), null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
     [Fact]
+    public async Task 缓存保留读数时间与合并编解码探测字段并阻断跨会话沿用()
+    {
+        var journal = Open();
+        var writer = new JournalWriter(journal);
+        var reading = new Reading(_now.AddSeconds(-9),ExitKind.Wireless,1,PublicA:-1);
+        var sample = new TimedSample(reading,null,TimedProbe.Unknown,
+            new(new(1000,1400),ProbeOutcome.TimedOut,null),TimedProbe.Unknown,1000)
+        {
+            Performance = new AppPerformance(PerformanceState.Running,AppState.Responsive,1,1000,49,null,null,1) { Codec=30 },
+            ProbeTraffic = new(new(1000,1400),5_900_000),
+            Wifi = new(1200,866.7,520,WirelessBand.Ghz5,44,null)
+        };
+        var first = writer.Add(sample,null);
+        var cached = sample with { Reading=reading with { At=reading.At.AddSeconds(1) },
+            AnchorMs=2000,ProbeTraffic=null,PublicA=TimedProbe.Unknown };
+        var second = writer.Add(cached,null);
+        Assert.Equal(800,second.Wifi!.AgeMs(2000));
+        Assert.Equal(first.Wifi,second.Wifi);
+        var rewind = writer.Add(cached with { Reading=reading with { At=reading.At.AddSeconds(-1) } },null);
+        Assert.NotEqual(first.Session,rewind.Session);
+        Assert.Null(rewind.Wifi);
+        var newReading = writer.Add(cached with { AnchorMs=6000,
+            Wifi=sample.Wifi with { ObservedMs=6100,AccessPointChanged=true } },null);
+        Assert.Null(newReading.Wifi!.AccessPointChanged);
+        await writer.StopAsync();
+        Assert.False(writer.Failed);
+        Assert.Equal(0,writer.Dropped);
+        Assert.Contains(first,Open().Snapshot().Rows);
+        Assert.Contains(second,Open().Snapshot().Rows);
+        Assert.DoesNotContain("Wifi",System.Text.Json.JsonSerializer.Serialize(first.Frame));
+        var file = Assert.Single(_dir.GetFiles("*.ngj"),f => File.ReadAllText(f.FullName).Contains("\"Schema\":8"));
+        var json = File.ReadAllText(file.FullName);
+        Assert.Contains("\"Codec\":30",json);
+        Assert.Contains("\"SentBytes\":5900000",json);
+        foreach (var bad in new[] { sample.Wifi with { ObservedMs=-1 }, sample.Wifi with { ObservedMs=9999 },
+            sample.Wifi with { ReceiveMbps=double.NaN },sample.Wifi with { TransmitMbps=-1 },
+            sample.Wifi with { Band=(WirelessBand)55 },sample.Wifi with { Channel=254 } })
+            Assert.Throws<InvalidDataException>(() => journal.AppendBatch([first with { Wifi=bad }]));
+        Assert.Throws<InvalidDataException>(() => journal.AppendBatch([second with { AnchorMs=6200 }]));
+        Assert.Throws<InvalidDataException>(() => journal.AppendBatch([second with { Wifi=sample.Wifi with { AccessPointChanged=true } }]));
+        Assert.Throws<InvalidDataException>(() => journal.AppendBatch([first with { Frame=new(reading with { Exit=ExitKind.Ethernet }) }]));
+        File.WriteAllText(file.FullName,json.Replace("\"Schema\":8","\"Schema\":7"));
+        Assert.True(Open().Snapshot().Damaged);
+    }
+
+    [Fact]
     public void 等待期与合并编解码共同保存且不改变旧段和线上读数()
     {
         var journal = Open();

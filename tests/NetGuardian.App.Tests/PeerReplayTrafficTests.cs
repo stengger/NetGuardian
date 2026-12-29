@@ -30,7 +30,9 @@ public sealed class PeerReplayTrafficTests
                 new JournalEntry(id,i+1,new(new(start.AddSeconds(i),ExitKind.Ethernet,1,Down:1000,Up:i==2?15_000_000:2000)),
                     i == 0 ? null : new(1000L*i-1000,1000L*i),TimedProbe.Unknown,TimedProbe.Unknown,
                     TimedProbe.Unknown,1000L*i,start)).ToArray();
-            rows[1] = rows[1] with { Frame = new(rows[1].Frame.Local with { PublicA = -1 }),
+            rows[0] = rows[0] with { Frame = new(rows[0].Frame.Local with { Exit=ExitKind.Wireless }) };
+            rows[1] = rows[1] with { Frame = new(rows[1].Frame.Local with { PublicA = -1,Exit=ExitKind.Wireless }),
+                Wifi = new(1100,866.7,520,WirelessBand.Ghz5,44,true),
                 PublicA = new(new(1000,1400),ProbeOutcome.TimedOut,null),ProbeTraffic = new(new(1000,1400),5_900_000) };
             new DiagnosticJournal(Path.Combine(dir.FullName,"journal")).AppendBatch(rows,id);
             var store = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
@@ -60,7 +62,17 @@ public sealed class PeerReplayTrafficTests
                     view.JournalPanel.IsExpanded=true;
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count==1,4000));
                     Press(view.ReplaySession);
+                    view.Seek.Value = 0;
+                    Assert.Contains(english?"No valid":"未取得",view.WifiText.Text);
                     view.Seek.Value = 1;
+                    Assert.Contains(english?"Access point changed":"接入点已变",(string)view.WifiPanel.Header);
+                    Assert.Contains("866.7 / 520 Mbps",view.WifiText.Text);
+                    view.WifiPanel.IsExpanded = true;
+                    UiTransitionWait.Settle(window);
+                    view.WifiPanel.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window,$"wifi-link-{theme}-{english}.png");
+                    view.WifiPanel.IsExpanded = false;
                     var check = Assert.IsType<Button>(view.FindName("ReplayTraffic"));
                     UiTransitionWait.Settle(window);
                     check.BringIntoView();
@@ -84,6 +96,8 @@ public sealed class PeerReplayTrafficTests
                     Assert.InRange(traffic.Rows.TranslatePoint(new Point(),view.Scroll).Y,0,
                         view.Scroll.ViewportHeight-traffic.Rows.ActualHeight);
                     view.Seek.Value = 2;
+                    Assert.Equal(Visibility.Collapsed,view.WifiPanel.Visibility);
+                    Assert.Empty(view.WifiText.Text);
                     Assert.Empty(traffic.Rows.Items);
                     Press(check);
                     Assert.True(UiTransitionWait.UntilFrame(() => traffic.Coverage.Text.Contains("0 / 1"),4000),traffic.Coverage.Text);
