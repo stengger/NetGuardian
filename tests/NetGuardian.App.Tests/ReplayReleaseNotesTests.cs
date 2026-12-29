@@ -183,6 +183,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 16, 0), new(1, 17, 0), ["限时采集", "回看卡顿", "看懂趋势", "本机隐私"],
             "2026-12-29-release-1.17.0.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 应用性能与计数恢复版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 17, 0), new(1, 17, 1), ["恢复计数", "区分引擎", "看清范围", "旧版回看"],
+            "2026-12-29-release-1.17.1.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {
