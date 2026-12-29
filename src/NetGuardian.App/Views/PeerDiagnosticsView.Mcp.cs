@@ -137,6 +137,10 @@ public partial class PeerDiagnosticsView
                     peerObservation = status.Observation, lastPeerStopReport = LastPeerStop,
                     limits = PeerReport.Limits
                 }));
+            case "rank_traffic":
+                if (_journal is not { } source || _traffic is not { } traffic || _trafficMinutes is not { } minutes)
+                    return Done(McpReply.Fail("diagnostics_unavailable"));
+                return () => TrafficQueries.Read(call,source,traffic,minutes,token);
             case "list_experiments":
             case "compare_experiments":
             case "analyze_history":

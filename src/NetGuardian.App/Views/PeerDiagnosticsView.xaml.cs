@@ -55,6 +55,8 @@ public partial class PeerDiagnosticsView : UserControl
     private DeviceStore? _devices;
     private ClipStore? _history;
     private DiagnosticJournal? _journal;
+    private TrafficJournal? _traffic;
+    private TrafficMinuteStore? _trafficMinutes;
     private ExperimentStore? _experiments;
     private JournalWriter? _writer;
     private Task _drained = Task.CompletedTask;
@@ -188,6 +190,8 @@ public partial class PeerDiagnosticsView : UserControl
         _devices = new(path);
         _history = new(Path.Combine(path, "clips"));
         _journal = new(Path.Combine(path, "journal"));
+        _traffic = new(Path.Combine(path, "traffic"));
+        _trafficMinutes = new(Path.Combine(path, "traffic"));
         _experiments = new(Path.Combine(path, "experiments"));
     }
 

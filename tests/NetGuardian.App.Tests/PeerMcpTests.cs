@@ -64,6 +64,14 @@ public sealed class PeerMcpTests
                 null, p, p, p, Started: t)).ToArray();
             foreach (var part in rows.Chunk(50)) history.AppendBatch(part);
             history.AppendBatch([rows[0] with { Session = Guid.NewGuid() }]);
+            var segments = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
+            var start = DateTimeOffset.FromUnixTimeSeconds(t.ToUnixTimeSeconds());
+            var capture = Guid.NewGuid();
+            segments.Append(session, [new(capture,start,TrafficQuality.Measured,
+                [new(1,0,2100,25,100,80),new(0,0,0,10,0,10)]),
+                new(capture,start.AddSeconds(1),TrafficQuality.Measured,[])]);
+            segments.Append(Guid.NewGuid(),[new(Guid.NewGuid(),start.AddSeconds(2),TrafficQuality.Measured,
+                [new(7,0,88223344,0,0,0)])]);
             var old = PeerReport.Analyze(new("analyze_window", JsonSerializer.SerializeToElement(new { }), true),
                 rows.Select(r => r.Frame).ToArray());
             var summary = JsonSerializer.SerializeToElement(old.Data).GetProperty("window");
@@ -89,6 +97,25 @@ public sealed class PeerMcpTests
                     Assert.Contains(id, listing.ToString());
                     var events = client.Call("read_system_events", new { id, startSeconds = 0, seconds = 120 });
                     Assert.Contains("AdapterReset", events);
+                    var traffic = JsonSerializer.Deserialize<JsonElement>(
+                        client.Call("rank_traffic",new { id, startSeconds = 0, seconds = 60 }));
+                    Assert.Equal(2, traffic.GetProperty("coveredSeconds").GetInt32());
+                    Assert.Equal(2, traffic.GetProperty("secondsMeasured").GetArrayLength());
+                    Assert.Equal(2200, traffic.GetProperty("upload")[0].GetProperty("sent").GetInt64());
+                    Assert.Equal(0, traffic.GetProperty("secondsMeasured")[1].GetProperty("sent").GetInt64());
+                    Assert.DoesNotContain("88223344",traffic.ToString());
+                    Assert.DoesNotContain("pid",traffic.ToString(),StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("name",traffic.ToString(),StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(dir.FullName,traffic.ToString());
+                    Assert.Contains("coveredSeconds",client.Call("rank_traffic", new { seconds = 900 }));
+                    client.Call("rank_traffic",new { seconds = 600, startSeconds = 1 },true);
+                    client.Call("rank_traffic",new { id, endSecondsAgo = 1, seconds = 600 },true);
+                    client.Call("rank_traffic",new { id, seconds = 3601 },true);
+                    client.Call("rank_traffic",new { seconds = 604800, endSecondsAgo = 1 },true);
+                    client.Call("rank_traffic",new { id, seconds = 60, path="../private" },true);
+                    client.Call("rank_traffic",new { seconds = 60, capture = true },true);
+                    client.Call("start_traffic",new { seconds = 60 },true);
+                    client.Call("stop_traffic",new { },true);
                     Assert.Contains("Unmatched", client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120 }));
                     Assert.Contains("items", client.Call("list_experiments"));
                     client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120, path = "bad" }, true);
@@ -536,7 +563,7 @@ public sealed class PeerMcpTests
                 var tools = Exchange(new { jsonrpc="2.0", id="list", method="tools/list" })
                     .GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
                 var expected = new[] { "get_status", "analyze_window", "compare_windows", "list_clips", "read_clip",
-                    "list_sessions", "read_samples", "read_system_events", "analyze_history", "list_experiments", "compare_experiments",
+                    "list_sessions", "read_samples", "read_system_events", "analyze_history", "rank_traffic", "list_experiments", "compare_experiments",
                     "start_sampling", "stop_sampling", "mark_stutter" };
                 Assert.Equal(expected.Order(), tools.Select(t => t.GetProperty("name").GetString()).Order());
                 foreach (var tool in tools)

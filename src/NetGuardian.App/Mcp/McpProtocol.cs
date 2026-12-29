@@ -81,6 +81,9 @@ internal static class McpProtocol
         new("read_samples", "读取指定会话内已写入的样本。startSeconds 从会话原始起点起算，含起点、不含终点。同连接按 nextAfterSequence 续页。网卡总量和独立探测不能证明应用归属或串流丢包。", true,
             new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
             new("seconds", "integer", true, 1, 3600), new("afterSequence", "integer", false, 0, int.MaxValue)),
+        new("rank_traffic", "查询已保存的本机匿名进程收发排行。传 id 时从该会话起点所在 UTC 整秒偏移 startSeconds，最多 3600 秒，60 秒以内同时给出各实测秒总量。不传 id 时按距今 endSecondsAgo 查询最近七天内的区间。仅返回前 20 项，不会开始采集。", true,
+            new("id", "string"), new("startSeconds","integer",false,0,int.MaxValue),
+            new("seconds","integer",true,1,604800), new("endSecondsAgo","integer",false,0,604799)),
         new("analyze_history", "按会话起点的相对秒数分析本机证据、反例和缺口。仅在同一出口和实际重叠的计数区间内作比较。", true,
             new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
             new("seconds", "integer", true, 1, 3600)),
@@ -163,7 +166,7 @@ internal static class McpProtocol
                         protocolVersion = requested is "2024-11-05" or "2025-03-26" or "2025-06-18" ? requested : "2025-11-25",
                         capabilities = new { tools = new { listChanged = false } },
                         serverInfo = new { name = "netguardian", version = Version },
-                        instructions = "确认两台电脑角色后再归因。探针与远控路径可能不同；速率是整张网卡的流量。缺样、时钟不可靠、仅摘要不能作为零延迟或零丢包。"
+                        instructions = "确认两台电脑角色后再归因。探针与远控路径可能不同；网卡速率和进程事件的统计范围不同。缺样、时钟不可靠、仅摘要不能作为零延迟或零丢包。"
                     });
                 }
                 if (!ready) return Error(-32002, "Not initialized");
@@ -177,7 +180,7 @@ internal static class McpProtocol
                 token.ThrowIfCancellationRequested();
                 var reply = await invoke(new(tool.Name, args, tool.ReadOnly) { Pages = pages }).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (tool.Name is "list_sessions" or "read_samples" or "read_system_events" or "analyze_history" or "list_experiments" or "compare_experiments" &&
+                if (tool.Name is "list_sessions" or "read_samples" or "rank_traffic" or "read_system_events" or "analyze_history" or "list_experiments" or "compare_experiments" &&
                     JsonSerializer.SerializeToUtf8Bytes(id).Length > 1024) return Error(-32602, "Request id too long");
                 return Result(new { isError = reply.IsError, content = new[] { new { type = "text", text = JsonSerializer.Serialize(reply.Data) } } });
             }
