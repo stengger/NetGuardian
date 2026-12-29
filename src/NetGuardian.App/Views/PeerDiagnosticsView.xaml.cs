@@ -50,6 +50,10 @@ public partial class PeerDiagnosticsView : UserControl
     private ILogSink? _log;
     private DeviceStore? _devices;
     private ClipStore? _history;
+    private DiagnosticJournal? _journal;
+    private JournalWriter? _writer;
+    private Task _drained = Task.CompletedTask;
+    internal Task JournalDrained => _drained;
     private Recorder _recorder = new();
     private DirectSession? _session;
     private CoordinatedSession? _coordinatedSession;
@@ -150,6 +154,7 @@ public partial class PeerDiagnosticsView : UserControl
         _log = log;
         _devices = new(path);
         _history = new(Path.Combine(path, "clips"));
+        _journal = new(Path.Combine(path, "journal"));
     }
 
     public void Shutdown()
@@ -163,6 +168,8 @@ public partial class PeerDiagnosticsView : UserControl
         _refresh.Stop();
         _play.Stop();
         _mini?.Close();
+        // 关窗后调度器即将退出。仅限时等待独立写入线程，超时按未正常结束的会话恢复。
+        _drained.Wait(TimeSpan.FromSeconds(2));
     }
 
     private void Try(Action action)
@@ -192,25 +199,29 @@ public partial class PeerDiagnosticsView : UserControl
         ShowClip(null);
         using var lifetime = new CancellationTokenSource();
         _monitor = lifetime;
+        var token = lifetime.Token;
+        _writer = _journal == null ? null : new JournalWriter(_journal);
         var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<int?>)?.Value);
         _refresh.Start();
         Render();
         try
         {
-            var run = SampleSource ?? sampler.RunAsync;
-            await Task.Run(() => run(sample =>
+            var source = SampleSource;
+            Task Publish(TimedSample timed) => Dispatcher.InvokeAsync(() =>
             {
-                _latest = sample;
-                return Dispatcher.InvokeAsync(() =>
-                {
-                    if (_monitor != lifetime || _closed) return;
-                    if (_unsaved.Count > 0 && Environment.TickCount64 >= _retrySaveAt) Persist([]);
-                    var status = ActiveStatus;
-                    var link = status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly ? status.Link : null;
-                    var completed = _recorder.Add(new(sample, link), CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
-                    if (completed.Length > 0) Persist(completed);
-                }, DispatcherPriority.Background, lifetime.Token).Task;
-            }, lifetime.Token));
+                if (_monitor != lifetime || _closed) return;
+                if (_unsaved.Count > 0 && Environment.TickCount64 >= _retrySaveAt) Persist([]);
+                var status = ActiveStatus;
+                var link = _connection != null && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
+                    ? status.Link : null;
+                var frame = _writer?.Add(timed, link).Frame ?? new Frame(timed.Reading, link);
+                _latest = frame.Local;
+                var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
+                if (completed.Length > 0) Persist(completed);
+            }, DispatcherPriority.Background, token).Task;
+            await Task.Run(() => source == null ? sampler.RunTimedAsync(Publish, token) :
+                source(sample => Publish(TimedSample.Untimed(sample)), token));
+            if (_monitor == lifetime) StopMonitoring();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception)
@@ -225,6 +236,8 @@ public partial class PeerDiagnosticsView : UserControl
     {
         ReleaseMcpOwnership();
         _connection?.Cancel();
+        if (_monitor != null && _writer != null)
+            _drained = Task.WhenAll(_drained, _writer.StopAsync());
         _monitor?.Cancel();
         _monitor = null;
         _latest = null;

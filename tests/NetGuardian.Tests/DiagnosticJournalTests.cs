@@ -1,0 +1,132 @@
+using NetGuardian.Core.PeerDiagnostics;
+using Xunit;
+
+namespace NetGuardian.Tests;
+
+public sealed class DiagnosticJournalTests : IDisposable
+{
+    private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("ng-journal-");
+    private readonly Guid _id = Guid.NewGuid();
+    private DateTimeOffset _now = new(2026, 12, 29, 5, 0, 0, TimeSpan.Zero);
+    private DiagnosticJournal Open() => new(_dir.FullName, () => _now);
+    private JournalEntry Row(int seq, DateTimeOffset at) =>
+        new(_id, seq, new(new(at)), null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
+    public void Dispose() => _dir.Delete(true);
+
+    [Fact]
+    public async Task 快速重开与并发查询互不覆盖()
+    {
+        var journal = Open();
+        var writers = Enumerable.Range(0, 3).Select(_ => new JournalWriter(journal)).ToArray();
+        var work = writers.Select(writer =>
+        {
+            for (int i = 0; i < 30; ++i) writer.Add(TimedSample.Untimed(new(_now.AddSeconds(i))), null);
+            return writer.StopAsync();
+        }).ToArray();
+        await Task.WhenAll(work.Append(Task.Run(() =>
+        {
+            for (int i = 0; i < 10; i++) Assert.False(journal.Snapshot().Damaged);
+        })));
+        var snapshot = Open().Snapshot();
+        Assert.Equal(90, snapshot.Rows.Length);
+        Assert.Equal(3, snapshot.Closed.Count);
+        Assert.Equal(3, snapshot.Rows.Select(r => r.Session).Distinct().Count());
+    }
+
+    [Fact]
+    public void 重开按会话查询左开右闭区间且重复不覆盖()
+    {
+        var row = Row(1, _now);
+        Open().AppendBatch([row, row with { Session = Guid.NewGuid() }, row]);
+        var reopened = Open();
+        Assert.Equal(row, Assert.Single(reopened.Read(_id, _now.AddSeconds(-1), _now)));
+        Assert.Empty(reopened.Read(_id, _now, _now.AddSeconds(1)));
+        Assert.Equal(2, reopened.Snapshot().Rows.Length);
+        Assert.Throws<InvalidDataException>(() => reopened.AppendBatch([row with { Sequence = 0 }]));
+    }
+
+    [Fact]
+    public void 损坏尾批只恢复前缀且可继续写入()
+    {
+        var journal = Open();
+        journal.AppendBatch([Row(1, _now)]);
+        journal.AppendBatch([Row(2, _now.AddSeconds(1))]);
+        var file = Assert.Single(_dir.GetFiles());
+        using (var stream = file.OpenWrite()) stream.SetLength(file.Length - 4);
+        var recovered = Open().Snapshot();
+        Assert.True(recovered.Damaged);
+        Assert.Equal(1, Assert.Single(recovered.Rows).Sequence);
+        Open().AppendBatch([Row(3, _now.AddSeconds(2))]);
+        Assert.Equal([1, 3], Open().Snapshot().Rows.Select(r => r.Sequence));
+    }
+
+    [Fact]
+    public void 不读未知版本且不清理其他文件()
+    {
+        Open().AppendBatch([Row(1, _now)]);
+        var file = Assert.Single(_dir.GetFiles());
+        File.WriteAllText(file.FullName, File.ReadAllText(file.FullName).Replace("\"Schema\":1", "\"Schema\":9"));
+        var foreign = Path.Combine(_dir.FullName, "private.ngj");
+        File.WriteAllText(foreign, "keep");
+        var result = Open().Snapshot();
+        Assert.Empty(result.Rows);
+        Assert.True(result.Damaged);
+        _now = _now.AddMinutes(65);
+        Open().AppendBatch([Row(2, _now)]);
+        Assert.Equal("keep", File.ReadAllText(foreign));
+    }
+
+    [Fact]
+    public void 逐分钟滚动按真实时间淘汰且起点稳定()
+    {
+        var start = _now;
+        var journal = Open();
+        for (int i = 0; i <= 61; i++)
+        {
+            _now = start.AddMinutes(i);
+            journal.AppendBatch([Row(i + 1, _now) with { Started = start }]);
+        }
+        var rows = Open().Snapshot().Rows;
+        Assert.Equal(60, rows.Length);
+        Assert.Equal(3, rows[0].Sequence);
+        Assert.All(rows, r => Assert.Equal(start, r.Started));
+    }
+
+    [Fact]
+    public async Task 时钟回拨切换会话停止排空且只有最后会话正常结束()
+    {
+        var journal = Open();
+        var writer = new JournalWriter(journal);
+        writer.Add(TimedSample.Untimed(new(_now)), null);
+        writer.Add(TimedSample.Untimed(new(_now.AddSeconds(-1))), null);
+        await writer.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        var result = Open().Snapshot();
+        Assert.Equal(2, result.Rows.Select(r => r.Session).Distinct().Count());
+        Assert.All(result.Rows, r => Assert.Equal(1, r.Sequence));
+        Assert.Contains(writer.Session, result.Closed);
+        Assert.Equal(1, writer.Saved?.Sequence);
+        Assert.Equal(0, writer.Dropped);
+    }
+
+    [Fact]
+    public async Task 慢写队满与磁盘失败不会堵塞采样或误报保存()
+    {
+        using var gate = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        var writer = new JournalWriter((_, _) =>
+        {
+            entered.Set();
+            gate.Wait(TimeSpan.FromSeconds(4));
+            throw new IOException();
+        }, TimeSpan.FromMilliseconds(20));
+        writer.Add(TimedSample.Untimed(new(_now)), null);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+        for (int i = 1; i <= 100; i++) writer.Add(TimedSample.Untimed(new(_now.AddSeconds(i))), null);
+        Assert.True(writer.Dropped > 0);
+        gate.Set();
+        await writer.StopAsync().WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.True(writer.Failed);
+        Assert.Null(writer.Saved);
+        Assert.Equal(101, writer.Dropped);
+    }
+}
