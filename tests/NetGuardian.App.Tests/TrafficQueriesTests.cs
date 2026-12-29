@@ -46,6 +46,8 @@ public sealed class TrafficQueriesTests
             Assert.True(JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc="2.0",id=new string('A',1020),
                 result=new { isError=false,content=new[] { new { type="text",text=data.GetRawText() } } } }).Length < 48*1024);
             var peak = JsonSerializer.SerializeToElement(Read(new { args.id,args.seconds,atUploadPeak=true }).Data);
+            Assert.Contains("代理转发",peak.GetProperty("limits").GetString());
+            Assert.Contains("重复计数",peak.GetProperty("limits").GetString());
             Assert.Equal(1,peak.GetProperty("coveredSeconds").GetInt32());
             Assert.Equal(at,peak.GetProperty("startUtc").GetDateTimeOffset());
             Assert.Equal(120,peak.GetProperty("peak").GetProperty("Mbps").GetDouble());

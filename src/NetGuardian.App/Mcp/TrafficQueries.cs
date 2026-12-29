@@ -93,7 +93,7 @@ internal static class TrafficQueries
                 .Where(r => r.At >= from && r.At.AddSeconds(1) <= until)
                 .Select(r => new { atUtc = r.At, sent = r.Totals.Sum(t => t.TcpUp + t.UdpUp),
                     received = r.Totals.Sum(t => t.TcpDown + t.UdpDown) }).ToArray(),
-            limits = "明细数组依次为发送、接收字节。协议只含实测明细，unclassified 为缺少路径分类的原始量。proxy 与绑定是附加线索，不累加。物理网卡窗口独立，缺测不能填零。编号仅单次有效，0 为未归属。不能推断串流或卡顿原因。"
+            limits = "进程收发含回环和可能的代理转发，同一数据可能重复计数。明细数组依次为发送、接收字节。协议只含实测明细，unclassified 为缺少路径分类的原始量。proxy 与绑定是附加线索，不累加。物理网卡窗口独立，缺测不能填零。编号仅单次有效，0 为未归属。不能推断串流或卡顿原因。"
         };
         for (int take = 20; take >= 1; take /= 2)
         {
