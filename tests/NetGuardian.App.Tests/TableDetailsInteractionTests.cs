@@ -388,6 +388,22 @@ public sealed class TableDetailsInteractionTests
     }
 
     [Fact]
+    public void 详情动画在进度回拨时保持方向并允许独立反向()
+    {
+        var first = new NetGuardian.App.Presentation.ResultTableInteraction.DetailsEase();
+        var reverse = new NetGuardian.App.Presentation.ResultTableInteraction.DetailsEase();
+        Assert.Equal(0, first.Ease(0));
+        var previous = first.Ease(.42);
+        Assert.Equal(.3528, previous, 4);
+        Assert.Equal(previous, first.Ease(.39));
+        Assert.Equal(.5, first.Ease(.5));
+        Assert.Equal(.5, first.Ease(.48));
+        Assert.Equal(.02, reverse.Ease(.1), 4);
+        Assert.Equal(1, first.Ease(1));
+        Assert.Equal(1, first.Ease(.95));
+    }
+
+    [Fact]
     public void WiFi紧凑详情首次展开再次展开和折叠逐帧单调无抖动()
     {
         DesktopFixture.Run(window =>

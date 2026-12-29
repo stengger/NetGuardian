@@ -347,6 +347,19 @@ public static class ResultTableInteraction
             ? wifiDuration
             : new Duration(TimeSpan.FromMilliseconds(150));
 
+    // 同一过渡中渲染时钟偶尔会给出更早的进度。每次反向都重新创建缓动对象，
+    // 从此刻的显示高度接续，避免一帧回退同时拉动后续行和透明度。
+    internal sealed class DetailsEase : IEasingFunction
+    {
+        private double _last;
+
+        public double Ease(double normalizedTime)
+        {
+            var t = _last = Math.Clamp(normalizedTime, _last, 1);
+            return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+        }
+    }
+
     private static void StartTransition(
         DataGridRow row, DataGridDetailsPresenter presenter, Transition transition, int version,
         bool compact, double fromHeight, double targetHeight, double fromOpacity, double targetOpacity, Duration duration)
@@ -356,7 +369,7 @@ public static class ResultTableInteraction
         presenter.Height = fromHeight;
         var animation = new DoubleAnimation(fromHeight, targetHeight, duration)
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
+            EasingFunction = new DetailsEase()
         };
         animation.Completed += (_, _) =>
         {
@@ -376,7 +389,7 @@ public static class ResultTableInteraction
             presenter.Opacity = fromOpacity;
             presenter.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(fromOpacity, targetOpacity, duration)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
+                EasingFunction = new DetailsEase()
             });
         }
     }
