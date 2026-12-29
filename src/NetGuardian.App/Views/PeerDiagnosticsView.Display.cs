@@ -13,6 +13,7 @@ public partial class PeerDiagnosticsView
     internal void SetLanguage(bool english)
     {
         _english = english;
+        JournalLabels();
         McpTitle.Text = T("AI 诊断 · 本机 MCP", "AI diagnostics · Local MCP");
         McpCopy.Content = T("复制 MCP 配置", "Copy MCP config");
         McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
@@ -356,7 +357,10 @@ public partial class PeerDiagnosticsView
         PeerTitle.Text = stalePeer != null
             ? T("对端", "Peer") + Clock(stalePeer) + T("  ·  已过期（仅供参考）", "  ·  Stale (reference)")
             : T("对端", "Peer") + Clock(peer);
-        LocalText.Text = Metrics(frame?.Local);
+        var entry = _clip == null ? (active ? _liveRow : null) : _replayRows?.ElementAtOrDefault((int)Seek.Value);
+        if (_replayRows != null) Source.Text = T("本机历史 · 最近一小时", "Local history · Past hour");
+        Coverage.Text = _clip == null ? CoverageText(liveLink) : T("回放 · 对端采样与保存状态未确认", "Replay · Peer sampling and storage unconfirmed");
+        LocalText.Text = Metrics(frame?.Local) + ProbeText(entry);
         PeerText.Text = Metrics(peer ?? stalePeer);
         if (_clip != null && frame != null)
         {
@@ -370,7 +374,7 @@ public partial class PeerDiagnosticsView
             _mini.Mark.IsEnabled = ready;
             _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct, liveStatus: connected ? status : null) + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
-                "\n" + Progress.Text : T("已停止诊断", "Stopped");
+                "\n" + Progress.Text + "\n" + CoverageText(liveLink) : CoverageText(null);
         }
     }
 

@@ -65,7 +65,13 @@ public sealed class Recorder
     public void Mark(DateTimeOffset at, Marker kind)
     {
         if (kind is Marker.Rolling or Marker.Automatic || _pending.Count >= 12) throw new InvalidOperationException();
-        _pending.Add((at, kind, null));
+        Enqueue(at, kind, null);
+    }
+
+    private void Enqueue(DateTimeOffset at, Marker kind, CaptureTrigger? trigger)
+    {
+        var index = _pending.FindIndex(p => p.At > at);
+        _pending.Insert(index < 0 ? _pending.Count : index, (at, kind, trigger));
     }
 
     public Clip Snapshot() => new(Latest?.Local.At ?? default, Marker.Rolling, _rolling.ToArray());
@@ -85,7 +91,7 @@ public sealed class Recorder
         while (Pending > 0 && now >= _pending[0].At.AddSeconds(10)) clips.Add(Take(false));
         if (!autoCapture) _auto = null;
         else if (Pending < 11 && (_auto ??= new()).Observe(sample) is { } trigger)
-            _pending.Add((now, Marker.Automatic, trigger));
+            Enqueue(now, Marker.Automatic, trigger);
         return clips.ToArray();
     }
 
@@ -149,12 +155,16 @@ public sealed class ClipStore(string directory)
         finally { File.Delete(temp); }
     }
 
-    public void Save(Clip clip)
+    public void Save(Clip clip) => SaveFile(clip);
+
+    public string SaveFile(Clip clip)
     {
         Directory.CreateDirectory(directory);
         var suffix = clip.Kind == Marker.Automatic ? "-auto" : "";
-        Export(Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}{suffix}.ngclip"), clip);
+        var path = Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}{suffix}.ngclip");
+        Export(path, clip);
         History();
+        return path;
     }
 
     public FileInfo[] History()

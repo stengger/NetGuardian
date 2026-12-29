@@ -1,0 +1,276 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using NetGuardian.Core.PeerDiagnostics;
+
+namespace NetGuardian.App.Views;
+
+public partial class PeerDiagnosticsView
+{
+    private int _queryGeneration;
+    private bool _savingPast;
+    private bool _limitedHistory, _damagedHistory;
+    private DateTimeOffset? _peerAt;
+    private long _peerSeen;
+    private JournalEntry[]? _replayRows;
+    private JournalEntry? _liveRow;
+    private JournalSession? SelectedSession => (Sessions.SelectedItem as Choice<JournalSession>)?.Value;
+    private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
+
+    private void JournalLabels()
+    {
+        JournalPanel.Header = T("最近一小时 · 回放与补标", "Past hour · Replay and mark");
+        RefreshSessions.Content = T("刷新记录", "Refresh");
+        ReplaySession.Content = T("回放本轮", "Replay session");
+        PastTen.Content = T("10 秒前", "10 s ago");
+        PastThirty.Content = T("30 秒前", "30 s ago");
+        SavePast.Content = T("补标卡顿", "Mark stutter");
+        AutomationProperties.SetName(MarkTime, T("本地卡顿时间", "Local stutter time"));
+        AutomationProperties.SetName(Sessions, T("选择采样记录", "Select sampling session"));
+        JournalHelp.Text = T("选择一轮记录，输入本地时间（年-月-日 时:分:秒）或点秒数直接补标。仅保留前 20 秒、后 10 秒内已有的数据。",
+            "Choose a session and enter local time (yyyy-MM-dd HH:mm:ss), or mark seconds ago directly. Only available samples from 20 s before to 10 s after are saved.");
+    }
+
+    private async void JournalExpanded(object sender, RoutedEventArgs e) => await LoadSessionsAsync();
+    private async void RefreshJournal(object sender, RoutedEventArgs e) => await LoadSessionsAsync();
+    private void JournalCollapsed(object sender, RoutedEventArgs e)
+    {
+        _queryGeneration++;
+        Sessions.ItemsSource = null;
+    }
+
+    private bool CurrentQuery(int generation) =>
+        !_closed && generation == _queryGeneration && JournalPanel.IsExpanded && IsVisible;
+
+    private static bool HistoryError(Exception e) => e is IOException or UnauthorizedAccessException
+        or InvalidDataException or System.Text.Json.JsonException or System.Security.SecurityException or ArgumentException;
+
+    private async Task LoadSessionsAsync()
+    {
+        if (_journal is not { } journal || _closed || _savingPast) return;
+        int generation = ++_queryGeneration;
+        var selected = SelectedSession?.Id;
+        Sessions.ItemsSource = null;
+        RefreshSessions.IsEnabled = false;
+        JournalInfo.Text = T("正在读取本机记录…", "Reading local history…");
+        try
+        {
+            await _drained;
+            var result = await Task.Run(() =>
+            {
+                var snapshot = journal.Snapshot();
+                return (Sessions: JournalSession.From(snapshot), snapshot.Damaged, snapshot.Limited);
+            });
+            if (!CurrentQuery(generation)) return;
+            _damagedHistory = result.Damaged;
+            _limitedHistory = result.Limited;
+            Sessions.ItemsSource = result.Sessions.Select(s => new Choice<JournalSession>(
+                $"{s.First.Frame.Local.At.ToLocalTime():MM-dd HH:mm:ss} – {s.Last.Frame.Local.At.ToLocalTime():HH:mm:ss}  ·  {s.Rows.Length}", s)).ToArray();
+            Sessions.SelectedIndex = result.Sessions.Length == 0 ? -1 :
+                Math.Max(0, Array.FindIndex(result.Sessions, s => s.Id == selected));
+            DescribeSession();
+        }
+        catch (Exception e) when (HistoryError(e))
+        {
+            if (CurrentQuery(generation)) JournalInfo.Text = T("无法读取本机记录，请检查目录权限。", "Cannot read local history. Check folder access.");
+        }
+        finally
+        {
+            if (CurrentQuery(generation)) RefreshSessions.IsEnabled = true;
+        }
+    }
+
+    private void SessionChanged(object sender, SelectionChangedEventArgs e) => DescribeSession();
+
+    private void DescribeSession()
+    {
+        var session = SelectedSession;
+        ReplaySession.IsEnabled = SavePast.IsEnabled = MarkTime.IsEnabled = session != null && !_savingPast;
+        PastTen.IsEnabled = PastThirty.IsEnabled = !_savingPast && (session != null || IsSamplingActive);
+        var warning = (_damagedHistory ? T("有损坏批次 · ", "Damaged batch · ") : "") +
+            (_limitedHistory ? T("容量受限 · ", "Storage limit · ") : "");
+        if (session == null)
+        {
+            MarkTime.Clear();
+            JournalInfo.Text = warning + T("最近一小时没有已保存的样本。", "No saved samples in the past hour.");
+            return;
+        }
+        var first = session.First.Frame.Local.At;
+        var last = session.Last.Frame.Local.At;
+        var mark = last.AddSeconds(-10);
+        MarkTime.Text = (mark < first ? first : mark).ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture);
+        var status = session.Closed ? T("已结束", "Ended") :
+            IsSamplingActive && session.Id == _writer?.Session ? T("采样中", "Sampling") :
+            T("未正常结束或缺少结束记录", "Interrupted or missing end record");
+        var peers = session.Rows.Select(r => r.Frame.Direct?.Peer?.At).OfType<DateTimeOffset>().Distinct().Count();
+        JournalInfo.Text = warning + status + T($" · 本机 {session.Rows.Length} 条 · 缺口 {session.Gaps} 处 · 对端独立读数 {peers} 条",
+            $" · {session.Rows.Length} local · {session.Gaps} gaps · {peers} distinct peer readings") +
+            (session.First.Sequence > 1 ? T(" · 开头缺失", " · Start missing") : "");
+    }
+
+    private void ReplayJournal(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSession is not { } session) return;
+        var rows = session.Rows.Where(r => r.Frame.Local.At > DateTimeOffset.UtcNow.AddHours(-1)).ToArray();
+        if (rows.Length == 0) { JournalInfo.Text = T("记录已过期。", "History expired."); return; }
+        ShowClip(new(rows[^1].Frame.Local.At, Marker.Rolling, rows.Select(r => r.Frame).ToArray()), journalRows: rows);
+    }
+
+    private static bool ParseLocal(string text, out DateTimeOffset at)
+    {
+        at = default;
+        if (!DateTime.TryParseExact(text.Trim(), [TimeFormat, "yyyy-MM-dd HH:mm:ss"], CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var local) || local.Year is < 2000 or > 9900 ||
+            TimeZoneInfo.Local.IsAmbiguousTime(local) || TimeZoneInfo.Local.IsInvalidTime(local)) return false;
+        at = new DateTimeOffset(local).ToUniversalTime();
+        return true;
+    }
+
+    private async void SavePastClick(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _savingPast || _history is not { } history || _journal is not { } journal) return;
+        var now = DateTimeOffset.UtcNow;
+        var session = SelectedSession;
+        DateTimeOffset at;
+        if (sender == PastTen || sender == PastThirty) at = now.AddSeconds(sender == PastTen ? -10 : -30);
+        else if (!ParseLocal(MarkTime.Text, out at))
+        {
+            JournalInfo.Text = T("本地时间无效或有歧义，请核对日期和时间。", "Check the local date and time. It is invalid or ambiguous.");
+            return;
+        }
+        if (at > now || at <= now.AddHours(-1))
+        {
+            JournalInfo.Text = T("请选择最近一小时内已发生的时刻。", "Choose a past time within the last hour.");
+            return;
+        }
+
+        var active = IsSamplingActive && _writer != null && (session == null || session.Id == _writer.Session);
+        var live = active ? _recorder.Snapshot().Frames : [];
+        var first = session?.First.Frame.Local.At ?? live.FirstOrDefault()?.Local.At;
+        var last = live.LastOrDefault()?.Local.At ?? session?.Last.Frame.Local.At;
+        if (first == null || last == null || at < first || at > last)
+        {
+            JournalInfo.Text = T("该时刻不在所选记录内，请刷新或另选一轮。", "Time outside this session. Refresh or select another session.");
+            return;
+        }
+        if (active && at.AddSeconds(10) > last)
+        {
+            if (_recorder.Pending + _unsaved.Count >= 12)
+            {
+                JournalInfo.Text = T("待保存记录已满。", "Pending queue full.");
+                return;
+            }
+            _recorder.Mark(at, Marker.Stutter);
+            JournalInfo.Text = T("已标记，等待后 10 秒的样本。", "Marked. Waiting for the following 10 seconds.");
+            Render();
+            return;
+        }
+
+        var generation = _queryGeneration;
+        var id = session?.Id ?? _writer!.Session;
+        _savingPast = true;
+        Sessions.IsEnabled = RefreshSessions.IsEnabled = SavePast.IsEnabled = PastTen.IsEnabled = PastThirty.IsEnabled = false;
+        JournalInfo.Text = T("正在保存并核对片段…", "Saving and checking the clip…");
+        try
+        {
+            var clip = await Task.Run(() =>
+            {
+                // 活跃会话末尾可能尚在队列中。完整落在内存范围内时优先用这一份连续快照。
+                if (live.Length > 0 && live[0].Local.At <= at.AddSeconds(-20))
+                {
+                    var frames = live.Where(f => (f.Local.At - at).TotalSeconds is >= -20 and <= 10).ToArray();
+                    return frames.Length is > 0 and <= 64 ? new Clip(at, Marker.Stutter, frames) : null;
+                }
+                return JournalClip.Stutter(id, at, journal.Read(id, at.AddSeconds(-20).AddTicks(-1), at.AddSeconds(10)));
+            });
+            if (!CurrentQuery(generation)) return;
+            if (clip == null)
+            {
+                JournalInfo.Text = T("该窗口没有可用数据。", "No samples in this window.");
+                return;
+            }
+            var confirmed = await Task.Run(() =>
+            {
+                var path = history.SaveFile(clip);
+                var saved = ClipStore.Read(path);
+                if (saved.At != clip.At || saved.Kind != clip.Kind || !saved.Frames.SequenceEqual(clip.Frames))
+                    throw new InvalidDataException();
+                return saved;
+            });
+            if (!CurrentQuery(generation)) return;
+            LoadHistory(false);
+            JournalInfo.Text = confirmed.Complete ? T("已保存并核对卡顿片段。", "Stutter clip saved and checked.") :
+                T("已保存并核对，片段不完整。", "Saved and checked. Partial clip.");
+            ShowClip(confirmed);
+        }
+        catch (Exception ex) when (HistoryError(ex))
+        {
+            if (CurrentQuery(generation)) JournalInfo.Text = T("未能确认保存，请检查本机记录和写入权限。", "Save unconfirmed. Check history and write access.");
+        }
+        finally
+        {
+            _savingPast = false;
+            if (!_closed)
+            {
+                Sessions.IsEnabled = RefreshSessions.IsEnabled = true;
+                SavePast.IsEnabled = SelectedSession != null;
+                PastTen.IsEnabled = PastThirty.IsEnabled = SelectedSession != null || IsSamplingActive;
+                if (generation != _queryGeneration && JournalPanel.IsExpanded && IsVisible) await LoadSessionsAsync();
+            }
+        }
+    }
+
+    private void ObservePeer(Reading? peer)
+    {
+        if (peer == null || _peerAt.HasValue && peer.At <= _peerAt) return;
+        _peerAt = peer.At;
+        _peerSeen = Environment.TickCount64;
+    }
+
+    private string CoverageText(Link? liveLink)
+    {
+        var local = IsSamplingActive ? T("本机采样中", "Local sampling") : T("本机已停止", "Local stopped");
+        if (_writer != null)
+        {
+            local += $" #{_writer.Sequence}";
+            local += _writer.Saved is { } saved && saved.Session == _writer.Session
+                ? T($" · 已写入 #{saved.Sequence}（{saved.Frame.Local.At.ToLocalTime():HH:mm:ss}）",
+                    $" · Saved #{saved.Sequence} ({saved.Frame.Local.At.ToLocalTime():HH:mm:ss})")
+                : T(" · 尚未确认写入", " · No save confirmed");
+            if (_writer.Failed) local += T(" · 写入失败", " · Write failed");
+            if (_writer.Dropped > 0) local += T($" · 缺失 {_writer.Dropped} 条", $" · {_writer.Dropped} dropped");
+        }
+        var mode = liveLink?.EffectiveMode switch
+        {
+            LinkMode.Direct => T("直连", "Direct"),
+            LinkMode.SummaryOnly => T("仅摘要", "Summary only"),
+            _ => T("未连接", "Disconnected")
+        };
+        var freshness = _peerAt == null ? T("无读数", "No data") :
+            T($"最近新读数 {(Environment.TickCount64 - _peerSeen) / 1000} 秒前", $"Last new reading {(Environment.TickCount64 - _peerSeen) / 1000}s ago");
+        return local + T("  ·  对端 ", "  ·  Peer ") + mode + " · " + freshness +
+            T(" · 对端采样与保存未确认", " · Peer sampling and storage unconfirmed");
+    }
+
+    private string ProbeText(JournalEntry? row)
+    {
+        if (row?.AnchorMs == null) return "";
+        string Result(TimedProbe p) => p.Outcome switch
+        {
+            ProbeOutcome.Reply => $"{p.RttMs} ms",
+            ProbeOutcome.TimedOut => T("超时", "Timeout"),
+            ProbeOutcome.Unreachable => T("不可达", "Unreachable"),
+            ProbeOutcome.OtherStatus => T("其他状态", "Other status"),
+            ProbeOutcome.Failed => T("调用失败", "Call failed"),
+            ProbeOutcome.NotSent => T("未发出", "Not sent"),
+            _ => T("未知", "Unknown")
+        };
+        return "\n" + T("网关 / 公网 A / B  ", "Gateway / A / B  ") +
+            $"{Result(row.Gateway)} / {Result(row.PublicA)} / {Result(row.PublicB)}";
+    }
+}

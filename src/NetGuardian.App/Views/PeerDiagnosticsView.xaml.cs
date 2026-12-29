@@ -61,6 +61,7 @@ public partial class PeerDiagnosticsView : UserControl
     private readonly CancellationTokenSource _shutdown = new();
     private volatile Reading? _latest;
     private PeerMiniWindow? _mini;
+    internal Action<PeerMiniWindow> ShowMini { get; set; } = window => window.Show();
     private Clip? _clip;
     private bool _english, _closed, _compared, _revoking;
     internal bool IsRevoking => _revoking;
@@ -93,12 +94,14 @@ public partial class PeerDiagnosticsView : UserControl
         {
             if (!IsVisible)
             {
+                _queryGeneration++;
                 Pause();
                 _addressDebounce.Stop();
                 SetNetworkChangeSubscription(false);
                 return;
             }
             SetNetworkChangeSubscription(true);
+            if (JournalPanel.IsExpanded) _ = LoadSessionsAsync();
             if (_devices != null)
             {
                 Try(LoadDevices);
@@ -195,10 +198,13 @@ public partial class PeerDiagnosticsView : UserControl
         if (_monitor != null || _closed) return;
         Notice.Text = "";
         _recorder = new();
+        _liveRow = null;
+        _peerAt = null;
         _latest = null;
         ShowClip(null);
         using var lifetime = new CancellationTokenSource();
         _monitor = lifetime;
+        if (JournalPanel.IsExpanded && IsVisible) _ = LoadSessionsAsync();
         var token = lifetime.Token;
         _writer = _journal == null ? null : new JournalWriter(_journal);
         var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<int?>)?.Value);
@@ -214,7 +220,9 @@ public partial class PeerDiagnosticsView : UserControl
                 var status = ActiveStatus;
                 var link = _connection != null && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
                     ? status.Link : null;
-                var frame = _writer?.Add(timed, link).Frame ?? new Frame(timed.Reading, link);
+                ObservePeer(link?.Peer);
+                _liveRow = _writer?.Add(timed, link);
+                var frame = _liveRow?.Frame ?? new Frame(timed.Reading, link);
                 _latest = frame.Local;
                 var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
                 if (completed.Length > 0) Persist(completed);
@@ -243,6 +251,15 @@ public partial class PeerDiagnosticsView : UserControl
         _latest = null;
         _refresh.Stop();
         Persist(_recorder.Finish());
+        if (!_closed) _ = RenderAfterDrainAsync(_drained);
+        Render();
+    }
+
+    private async Task RenderAfterDrainAsync(Task drain)
+    {
+        await drain;
+        if (_closed || drain != _drained || IsSamplingActive) return;
+        if (JournalPanel.IsExpanded && IsVisible) await LoadSessionsAsync();
         Render();
     }
 
@@ -467,6 +484,7 @@ public partial class PeerDiagnosticsView : UserControl
         Notice.Text = nonLocalHint ?? "";
         _lastDirectFailureDetail = null;
         using var lifetime = new CancellationTokenSource();
+        _peerAt = null;
         _connection = lifetime;
         _session = new DirectSession(_devices, () => _latest, DirectPort, _log is null ? null : _log.Write);
         var session = _session;
@@ -512,6 +530,7 @@ public partial class PeerDiagnosticsView : UserControl
         Notice.Text = "";
         _lastDirectFailureDetail = null;
         using var lifetime = new CancellationTokenSource();
+        _peerAt = null;
         _connection = lifetime;
         var session = new CoordinatedSession(
             _devices,
@@ -608,10 +627,11 @@ public partial class PeerDiagnosticsView : UserControl
         else ShowClip(other);
     });
 
-    internal void ShowClip(Clip? clip, bool compared = false)
+    internal void ShowClip(Clip? clip, bool compared = false, JournalEntry[]? journalRows = null)
     {
         Pause();
         _clip = clip;
+        _replayRows = journalRows;
         _compared = compared;
         if (clip != null)
         {
@@ -648,7 +668,7 @@ public partial class PeerDiagnosticsView : UserControl
         _mini = new PeerMiniWindow(() => MarkNow(Marker.Stutter));
         _mini.Closed += (_, _) => _mini = null;
         Render();
-        _mini.Show();
+        ShowMini(_mini);
     }
 }
 
