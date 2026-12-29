@@ -132,7 +132,7 @@ public partial class StreamObservationView : UserControl
             Feedback.Text = T("请先加入或清空当前输入，再选时刻。","Add or clear the current input before choosing another time.");
             return;
         }
-        Start.Text = PeerStream.Seconds((int)(moment-_window.First).TotalMilliseconds);
+        Start.Text = PeerStream.Seconds(StreamLog.RelativeMs(_window,moment));
     }
 
     private void AddClick(object sender,RoutedEventArgs e)

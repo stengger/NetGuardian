@@ -6,6 +6,36 @@ namespace NetGuardian.Tests;
 public sealed class StreamObservationTests
 {
     [Fact]
+    public void 手记和峰值窗口用同一毫秒精度判断先后与缺口()
+    {
+        static JournalEntry Shift(JournalEntry row,long ticks) => row with
+        {
+            Frame=row.Frame with { Local=row.Frame.Local with { At=row.Frame.Local.At.AddTicks(ticks) } }
+        };
+        var rows=new[]
+        {
+            EvidenceAnalysisTests.Row(0,0),
+            Shift(EvidenceAnalysisTests.Row(1,13_500_000),4500),
+            Shift(EvidenceAnalysisTests.Row(2,50_000),4500)
+        };
+        var line=DiagnosticTimeline.Build(rows,3,[],[]);
+        var signals=StreamSignals.From(line,rows);
+        Assert.Equal(1000,signals.PeakUntilMs);
+        var at=StreamUplink.At(line.Summary,rows,signals.PeakUntilMs!.Value);
+        Assert.Equal(0,at.AtBand);
+        Assert.Equal(3,at.EarlierPeakBand);
+        Assert.False(at.EarlierGaps);
+        var before=StreamUplink.At(line.Summary,rows,999);
+        Assert.Equal(3,before.AtBand);
+        Assert.Null(before.EarlierPeakBand);
+        Assert.Null(StreamUplink.At(line.Summary,rows,2000).AtBand);
+        // 真实缺失的一整毫秒不能当成抖动抹去。
+        rows[2]=Shift(rows[2],TimeSpan.TicksPerMillisecond);
+        var missing=StreamUplink.At(ExperimentSummary.From(rows,ExperimentLabels.Empty),rows,1001);
+        Assert.True(missing.EarlierGaps);
+    }
+
+    [Fact]
     public void 变糊时上传低仍分开标记更早的峰值档和缺口并排除后来突发()
     {
         var rows = new[]

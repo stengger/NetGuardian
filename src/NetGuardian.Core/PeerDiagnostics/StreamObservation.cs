@@ -50,17 +50,19 @@ public sealed record StreamUplink(int? AtBand,int? EarlierPeakBand,bool EarlierG
     {
         StreamSignals.CheckRows(summary,rows);
         if (offsetMs < 0 || offsetMs > StreamLog.Duration(summary)) throw new InvalidDataException();
-        var moment = summary.First.AddMilliseconds(offsetMs);
+        // 与界面选点和保存的峰值区间共用相对毫秒，避免一处仍在峰值、另一处已过峰值。
         int? at = null, previous = null;
         int matches = 0;
         bool gaps = false;
-        var through = summary.First;
+        int through = 0;
         foreach (var window in TrafficPeak.Windows(rows,summary.First,summary.Last,wholeWindow:true))
         {
-            if (window.From > moment) continue;
-            if (window.From != through && through < moment) gaps = true;
-            if (window.Until > through) through = window.Until;
-            if (window.Until <= moment)
+            var from = StreamLog.RelativeMs(summary,window.From);
+            var until = StreamLog.RelativeMs(summary,window.Until);
+            if (from > offsetMs) continue;
+            if (from != through && through < offsetMs) gaps = true;
+            if (until > through) through = until;
+            if (until <= offsetMs)
                 previous = Math.Max(previous ?? 0,UplinkBreakdown.Band(window.Mbps)!.Value);
             else
             {
@@ -68,7 +70,7 @@ public sealed record StreamUplink(int? AtBand,int? EarlierPeakBand,bool EarlierG
                 at = UplinkBreakdown.Band(window.Mbps);
             }
         }
-        return new(matches == 1 ? at : null,previous,gaps || through < moment || matches > 1);
+        return new(matches == 1 ? at : null,previous,gaps || through < offsetMs || matches > 1);
     }
 }
 
@@ -120,8 +122,8 @@ public sealed record StreamSignals(int ProcessReadings,double? ProcessPeakMbps,b
         int? from = null, until = null;
         if (peak != null && peak.From >= window.First && peak.Until <= window.Last)
         {
-            from = (int)(peak.From-window.First).TotalMilliseconds;
-            until = (int)(peak.Until-window.First).TotalMilliseconds;
+            from = StreamLog.RelativeMs(window,peak.From);
+            until = StreamLog.RelativeMs(window,peak.Until);
         }
         return new(line.ProcessReadings,line.ProcessPeak,line.TrafficLimited,line.ValidProbes,line.TotalTimeouts,
             line.MissingProbes,from.HasValue ? peak!.Mbps : null,from,until);
@@ -132,7 +134,9 @@ public sealed record StreamLog(Guid Session, DateTimeOffset First, DateTimeOffse
     ImmutableArray<StreamMark> Marks, StreamSignals Signals)
 {
     public const int Limit = 8;
-    public static int Duration(ExperimentSummary window) => (int)(window.Last-window.First).TotalMilliseconds;
+    public static int RelativeMs(ExperimentSummary window,DateTimeOffset moment) =>
+        checked((int)((moment-window.First).Ticks / TimeSpan.TicksPerMillisecond));
+    public static int Duration(ExperimentSummary window) => RelativeMs(window,window.Last);
 
     public bool Fits(ExperimentSummary window)
     {
