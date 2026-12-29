@@ -37,6 +37,7 @@ internal sealed record TrafficOwner(AppInstance Instance, string? Name)
 // ETW 按缓冲区交付，留出三秒等待乱序事件。超过窗口的事件使这轮结果失效。
 internal sealed class TrafficBuffer
 {
+    internal const int CapacitySeconds = 8;
     private sealed class Bytes
     {
         public long First = long.MaxValue;
@@ -70,7 +71,7 @@ internal sealed class TrafficBuffer
         if (second < _first || second >= _until) return;
         lock (_gate)
         {
-            if (second < _next || second - _next >= 8) { _lost = true; return; }
+            if (second < _next || second - _next >= CapacitySeconds) { _lost = true; return; }
             if (!_seconds.TryGetValue(second, out var bucket)) _seconds.Add(second, bucket = []);
             if (!bucket.TryGetValue(item.Pid, out var bytes))
             {

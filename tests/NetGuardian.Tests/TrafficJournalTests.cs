@@ -67,6 +67,22 @@ public sealed class TrafficJournalTests : IDisposable
     }
 
     [Fact]
+    public void 作废写入失败时同一存储实例不再返回已知缺失数据()
+    {
+        var store = Open();
+        store.Append(_session,[Row(1)]);
+        var file = Assert.Single(_dir.GetFiles());
+        using (file.Open(FileMode.Open,FileAccess.Read,FileShare.Read))
+            Assert.Throws<IOException>(() => store.Invalidate(_session,_capture,At.AddSeconds(3)));
+        var snapshot = store.Read(_session);
+        Assert.True(snapshot.Lost);
+        Assert.Empty(snapshot.Rows);
+        Assert.False(store.Read(Guid.NewGuid()).Lost);
+        store.Invalidate(_session,_capture,At.AddSeconds(3));
+        Assert.Empty(Open().Read().Rows);
+    }
+
+    [Fact]
     public void 时间重叠不能重复计数且按UTC秒对齐()
     {
         var store = Open();

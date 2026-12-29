@@ -63,6 +63,9 @@ public sealed class TrafficJournal
     private string? _current;
     private long _minute, _length;
     private bool _limited;
+    // 标记未能落盘时，当前实例的所有查询仍应排除这次采集。重试成功后移除。
+    private readonly Dictionary<Guid,Guid> _pendingInvalid = [];
+    private bool _blocked;
 
     public TrafficJournal(string directory, Func<DateTimeOffset>? clock = null)
     {
@@ -132,7 +135,24 @@ public sealed class TrafficJournal
         Commit(session, rows[0].Capture, rows[0].At, rows.Length, data.ToArray());
     }
 
-    public void Invalidate(Guid session, Guid capture, DateTimeOffset at) => Commit(session, capture, at, 0, []);
+    public void Invalidate(Guid session, Guid capture, DateTimeOffset at)
+    {
+        if (session == Guid.Empty || capture == Guid.Empty) throw new InvalidDataException();
+        lock (_gate)
+        {
+            try
+            {
+                Commit(session,capture,at,0,[]);
+                _pendingInvalid.Remove(capture);
+            }
+            catch
+            {
+                if (_pendingInvalid.Count < 4096) _pendingInvalid[capture] = session;
+                else _blocked = true;
+                throw;
+            }
+        }
+    }
 
     private void Commit(Guid session, Guid capture, DateTimeOffset at, int count, byte[] data)
     {
@@ -198,7 +218,9 @@ public sealed class TrafficJournal
             if (!_folder.Exists) return new([],false,false,false);
             var now = _now();
             var cutoff = now.AddHours(-1);
-            var lost = new HashSet<Guid>();
+            if (_blocked) return new([],true,true,true);
+            var lost = _pendingInvalid.Where(x => session == null || x.Value == session)
+                .Select(x => x.Key).ToHashSet();
             var rows = new List<AppTrafficSecond>();
             bool damaged = false, limited = _limited;
             int batches = 0;

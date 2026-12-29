@@ -10,7 +10,7 @@ using NetGuardian.Core.PeerDiagnostics;
 
 namespace NetGuardian.App.Presentation;
 
-internal enum TrafficState { Starting, Recording, Stopping, Stopped, Expired, Denied, Unavailable, Lost, ClockChanged, NotReleased }
+internal enum TrafficState { Starting, Recording, Stopping, Stopped, Expired, Denied, Unavailable, Lost, ClockChanged, Interrupted, NotReleased }
 internal sealed record LiveTraffic(AppTrafficSecond Latest, IReadOnlyDictionary<int,string> Names);
 
 // 每次手动开启对应一个实例。不共享采样循环、退出令牌或写入任务。
@@ -39,6 +39,10 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
     public bool MinutesSaved { get; private set; }
     public int Remaining => (int)Math.Clamp((Volatile.Read(ref _deadline) - Tick() + 999) / 1000, 0, 3600);
 
+    internal bool InvalidationFailed { get; private set; }
+
+    private static bool TraceError(Exception e) => StorageError(e) || e is Win32Exception or InvalidOperationException
+        or NotSupportedException or DllNotFoundException or EntryPointNotFoundException or TimeoutException;
     private static bool StorageError(Exception e) => e is IOException or UnauthorizedAccessException
         or InvalidDataException or ArgumentException or System.Security.SecurityException or OverflowException;
 
@@ -51,8 +55,7 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
         TrafficBuffer? buffer = null;
         ITrafficTrace trace;
         try { trace = Open(item => Volatile.Read(ref buffer)?.Receive(item)); }
-        catch (Exception e) when (e is Win32Exception or UnauthorizedAccessException or NotSupportedException
-            or DllNotFoundException or EntryPointNotFoundException or InvalidOperationException or System.Security.SecurityException)
+        catch (Exception e) when (TraceError(e))
         {
             _state = e is UnauthorizedAccessException or Win32Exception { NativeErrorCode: 5 }
                 ? TrafficState.Denied : TrafficState.Unavailable;
@@ -61,34 +64,54 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
 
         var consumer = Task.Run(() => StoreAsync(session));
         var outcome = TrafficState.Unavailable;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        // 即使正在解析进程或写入很慢，截止时间与用户停止也能直接开始释放跟踪。
-        var close = new Lazy<Task>(() => trace.DisposeAsync().AsTask());
-        var start = Clock();
-        var tick = Tick();
-        var end = start;
-        Volatile.Write(ref _deadline, tick + seconds * 1000L);
-        limit.CancelAfter(TimeSpan.FromSeconds(seconds));
-        long cutAt = 0;
-        using var registration = limit.Token.Register(() =>
+        // 同步释放异常也必须归入同一个任务。令牌回调不能将异常抛回界面或定时器线程。
+        async Task<bool> TryClose()
         {
-            Interlocked.Exchange(ref cutAt, Clock().UtcTicks);
-            _ = close.Value;
-        });
+            try
+            {
+                await trace.DisposeAsync().ConfigureAwait(false);
+                return trace.StoppedCleanly;
+            }
+            catch (Exception e) when (TraceError(e)) { return false; }
+        }
+        var close = new Lazy<Task<bool>>(TryClose);
         try
         {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            var start = Clock();
+            var tick = Tick();
+            var end = start;
+            Volatile.Write(ref _deadline, tick + seconds * 1000L);
+            limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+            long cutAt = 0;
+            using var registration = limit.Token.Register(() =>
+            {
+                try { Interlocked.Exchange(ref cutAt, Clock().UtcTicks); }
+                catch (Exception e) when (TraceError(e)) { Interlocked.Exchange(ref cutAt, -1); }
+                _ = close.Value;
+            });
             var current = new TrafficBuffer(start,seconds,Find);
             Volatile.Write(ref buffer, current);
             _state = TrafficState.Recording;
-            bool ClockChanged() => Math.Abs((end - start).TotalMilliseconds - (Tick() - tick)) > 500;
+            bool Continued()
+            {
+                var previous = end;
+                end = Clock();
+                if (Math.Abs((end - start).TotalMilliseconds - (Tick() - tick)) > 500 || end < previous)
+                    outcome = TrafficState.ClockChanged;
+                // 休眠或阻塞超过缓冲区时，无法证明这段时间持续在采集。
+                else if (end - previous >= TimeSpan.FromSeconds(TrafficBuffer.CapacitySeconds))
+                    outcome = TrafficState.Interrupted;
+                else return true;
+                return false;
+            }
             try
             {
                 while (Remaining > 0)
                 {
                     await Delay(limit.Token).ConfigureAwait(false);
                     limit.Token.ThrowIfCancellationRequested();
-                    end = Clock();
-                    if (ClockChanged()) { outcome = TrafficState.ClockChanged; break; }
+                    if (!Continued()) break;
                     bool healthy = trace.Healthy();
                     // 复核被用户停止的查询，已关闭的读取句柄会正常返回不可用。
                     limit.Token.ThrowIfCancellationRequested();
@@ -99,15 +122,14 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { }
             _state = TrafficState.Stopping;
-            end = Clock();
-            if (ClockChanged()) outcome = TrafficState.ClockChanged;
+            if (outcome == TrafficState.Unavailable) Continued();
             var stopTicks = Interlocked.Read(ref cutAt);
+            if (stopTicks == -1) outcome = TrafficState.ClockChanged;
             if (stopTicks > 0 && stopTicks < end.UtcTicks) end = new(stopTicks, TimeSpan.Zero);
             if (outcome == TrafficState.Unavailable)
                 outcome = stop.IsCancellationRequested ? TrafficState.Stopped : TrafficState.Expired;
 
-            await close.Value.ConfigureAwait(false);
-            if (!trace.StoppedCleanly) outcome = TrafficState.NotReleased;
+            if (!await close.Value.ConfigureAwait(false)) outcome = TrafficState.NotReleased;
             else if (trace.Lost || current.Lost) outcome = TrafficState.Lost;
             if (outcome is TrafficState.Expired or TrafficState.Stopped)
             {
@@ -116,16 +138,12 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
                 else Flush();
             }
         }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException or
-            IOException or UnauthorizedAccessException or OverflowException or NotSupportedException)
+        catch (Exception ex) when (TraceError(ex))
         { outcome = TrafficState.Unavailable; }
         finally
         {
-            try { await close.Value.ConfigureAwait(false); }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-            { outcome = TrafficState.NotReleased; }
+            if (!await close.Value.ConfigureAwait(false)) outcome = TrafficState.NotReleased;
             Volatile.Write(ref buffer, null);
-            if (!trace.StoppedCleanly) outcome = TrafficState.NotReleased;
             _state = outcome;
             _writes.Writer.TryComplete();
             await consumer.ConfigureAwait(false);
@@ -180,8 +198,11 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
             {
                 var last = _live;
                 _live = null;
-                if (last != null && Saved > 0) journal.Invalidate(session,last.Latest.Capture,Clock());
-                Interlocked.Exchange(ref _saved,0);
+                if (Interlocked.Exchange(ref _saved,0) > 0 && last != null)
+                {
+                    try { journal.Invalidate(session,last.Latest.Capture,last.Latest.At); }
+                    catch (Exception e) when (StorageError(e)) { InvalidationFailed = _saveFailed = true; }
+                }
                 return;
             }
             minutes.AddRange(TrafficRanking.Minutes(pending));

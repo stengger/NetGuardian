@@ -107,11 +107,12 @@ public partial class PeerTrafficView : UserControl
         string hint = run?.State switch
         {
             TrafficState.NotReleased => T("未能确认跟踪已关闭，暂停新采集","Trace cleanup unconfirmed. New capture blocked."),
-            TrafficState.Lost => T("事件缺失，本次统计已作废","Events lost. Capture excluded."),
-            TrafficState.ClockChanged => T("系统时间改变，本次统计已作废","Clock changed. Capture excluded."),
+            _ when stopping => T("正在停止并核对写入…","Stopping and verifying…"),
+            TrafficState.Lost => T("事件缺失，本次统计不可用","Events lost. Capture unavailable."),
+            TrafficState.ClockChanged => T("系统时间改变，本次统计不可用","Clock changed. Capture unavailable."),
+            TrafficState.Interrupted => T("采集中断，本次统计不可用","Capture interrupted. Results unavailable."),
             TrafficState.Denied => T("Windows 权限不足，未能采集","Access denied by Windows"),
             TrafficState.Unavailable => T("跟踪不可用，未能采集","Tracing unavailable"),
-            _ when stopping => T("正在停止并核对写入…","Stopping and verifying…"),
             TrafficState.Starting => T("正在启动…","Starting…"),
             TrafficState.Recording => T($"采集中 · 剩余 {TimeSpan.FromSeconds(run.Remaining):mm\\:ss}",
                 $"Capturing · {TimeSpan.FromSeconds(run.Remaining):mm\\:ss} left"),
@@ -126,7 +127,9 @@ public partial class PeerTrafficView : UserControl
         {
             if (run.State is TrafficState.Recording or TrafficState.Expired or TrafficState.Stopped)
                 hint += T($" · 已写入 {run.Saved} 秒",$" · {run.Saved}s saved");
-            if (run.SaveFailed) hint += T(" · 部分写入失败"," · Some writes failed");
+            if (run.InvalidationFailed)
+                hint += T(" · 失效标记未保存，重启后请勿采用本次记录"," · Exclusion not saved. Disregard this capture after restart.");
+            else if (run.SaveFailed) hint += T(" · 部分写入失败"," · Some writes failed");
         }
         Status.Text = hint;
         if (Active && Range.SelectedIndex == 0) ShowLive();
@@ -277,6 +280,14 @@ public partial class PeerTrafficView : UserControl
             if (_shown != null) InvalidateRows();
             Coverage.Text = Running ? T("等待首个完整秒，记录约延迟 3 秒。","Waiting for a full second. About 3 s delay.") :
                 T("实时排行仅在采集期间显示。可切换时段查看已保存的数据。","Live rankings appear during capture. Change period to view saved data.");
+            return;
+        }
+        // 结算完整秒后还需等待三秒。再漏掉两轮刷新时，旧行不能继续充当实时排行。
+        var age = (_run.Clock() - live.Latest.At.AddSeconds(1)).TotalSeconds;
+        if (age is < 0 or >= 6)
+        {
+            if (_shown != null) InvalidateRows();
+            Coverage.Text = T("实时读数已过期，等待新的完整秒。","Live readings are stale. Waiting for a new full second.");
             return;
         }
         if (_shown == live) return;

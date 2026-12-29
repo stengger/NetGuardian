@@ -46,11 +46,11 @@ public sealed class PeerTrafficViewTests
                 var section = view.Traffic;
                 var source = new Stub();
                 var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-90);
-                int tick = 0, opens = 0;
+                int tick = 0, opens = 0, lag = 0;
                 section.Create = (details,minutes) => new(details,minutes)
                 {
                     Open = callback => { Interlocked.Increment(ref opens); source.Received=callback; return source; },
-                    Clock = () => start.AddSeconds(tick), Tick = () => tick * 1000L,
+                    Clock = () => start.AddSeconds(tick + lag), Tick = () => (tick + lag) * 1000L,
                     Find = pid => pid == 3 ? null : new TrafficOwner(new(pid,start.UtcTicks),
                         pid == 1 ? "SampleStream-超长的模拟应用程序名称-0123456789-abcdefghijk" : "SampleVideo"),
                     Delay = async token =>
@@ -75,6 +75,19 @@ public sealed class PeerTrafficViewTests
                     DesktopFixture.Save(window,$"traffic-{name}-{theme}-{english}.png");
                     if (name == "live" && Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } path)
                         UiAuditCaptureTests.Save(window,path,$"traffic-150-{theme}-{english}.png",1.5);
+                    if (name is "live" or "custom")
+                    {
+                        view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset +
+                            section.Coverage.TranslatePoint(new Point(),view.Scroll).Y - 12);
+                        UiTransitionWait.Settle(window);
+                        Assert.InRange(section.Head.TranslatePoint(new Point(),view.Scroll).Y,
+                            0,view.Scroll.ViewportHeight-section.Head.ActualHeight);
+                        Assert.InRange(section.Rows.TranslatePoint(new Point(),view.Scroll).Y,
+                            0,view.Scroll.ViewportHeight-section.Rows.ActualHeight);
+                        DesktopFixture.Save(window,$"traffic-rows-{name}-{theme}-{english}.png");
+                        if (name == "live" && Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } folder)
+                            UiAuditCaptureTests.Save(window,folder,$"traffic-rows-150-{theme}-{english}.png",1.5);
+                    }
                 }
                 try
                 {
@@ -96,6 +109,14 @@ public sealed class PeerTrafficViewTests
                     Assert.Contains("SampleVideo",section.Rows.Items[0].ToString());
                     Assert.DoesNotContain(english ? "left" : "剩余",section.Section.Header.ToString());
                     Capture("live");
+                    lag = 5;
+                    view.SetLanguage(english);
+                    Assert.Empty(section.Rows.Items);
+                    Assert.Contains(english ? "stale" : "过期",section.Coverage.Text);
+                    Capture("stale");
+                    lag = 0;
+                    view.SetLanguage(english);
+                    Assert.Equal(3,section.Rows.Items.Count);
                     section.Section.IsExpanded=false;
                     Assert.Equal(0,source.Stops);
                     Assert.Contains(english ? "left" : "剩余",section.Section.Header.ToString());
@@ -115,7 +136,7 @@ public sealed class PeerTrafficViewTests
                     section.Range.SelectedIndex=3;
                     section.From.Text = "invalid";
                     Press(section.RefreshButton);
-                    Assert.Equal(0,section.Rows.Items.Count);
+                    Assert.Empty(section.Rows.Items);
                     Assert.Contains("yyyy",section.Coverage.Text);
                     string Local(DateTimeOffset t) => t.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture);
                     section.From.Text = Local(start.AddSeconds(2));

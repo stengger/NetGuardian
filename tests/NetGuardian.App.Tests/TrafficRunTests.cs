@@ -140,6 +140,45 @@ public sealed class TrafficRunTests : IDisposable
         Assert.Equal(1,_source.Closed);
     }
 
+    [Fact]
+    public async Task 系统挂起超过缓冲窗口不能把未观察的整秒补成零()
+    {
+        var run = Create(n => { if (n == 9) _ticks += 25; });
+        await run.RunAsync(_session, 40, _token.Token);
+        Assert.Equal("Interrupted",run.State.ToString());
+        Assert.Equal(1,_source.Closed);
+        Assert.Empty(Journal.Read().Rows);
+        Assert.Empty(History.Read().Minutes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 关闭同步或异步失败都应排空写入并阻止重复跟踪(bool sync)
+    {
+        var run = Create(n => { if (n == 12) _token.Cancel(); });
+        _source.FailClose = sync;
+        await run.RunAsync(_session,60,_token.Token);
+        Assert.Equal(TrafficState.NotReleased,run.State);
+        Assert.Equal(1,_source.Closed);
+        Assert.Equal(0,run.Saved);
+        Assert.Empty(Journal.Read().Rows);
+        Assert.Empty(History.Read().Minutes);
+    }
+
+    [Fact]
+    public async Task 创建后读取时间失败仍须关闭自有跟踪()
+    {
+        var run = new TrafficRun(Journal,History)
+        {
+            Open = _ => _source,
+            Clock = () => throw new InvalidOperationException()
+        };
+        await run.RunAsync(_session,10,_token.Token);
+        Assert.Equal(1,_source.Closed);
+        Assert.Equal(TrafficState.Unavailable,run.State);
+    }
+
     public void Dispose() { _token.Dispose(); _temp.Delete(true); }
 
     private sealed class FakeTrace : ITrafficTrace
@@ -155,6 +194,14 @@ public sealed class TrafficRunTests : IDisposable
             OnQuery?.Invoke();
             return !Lost && Closed == 0;
         }
-        public ValueTask DisposeAsync() { Closed++; Finished.TrySetResult(); return default; }
+        public bool? FailClose;
+        public ValueTask DisposeAsync()
+        {
+            Closed++;
+            Finished.TrySetResult();
+            if (FailClose == true) throw new IOException();
+            if (FailClose == false) return ValueTask.FromException(new IOException());
+            return default;
+        }
     }
 }
