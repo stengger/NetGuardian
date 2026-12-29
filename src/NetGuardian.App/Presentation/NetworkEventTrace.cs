@@ -9,7 +9,14 @@ namespace NetGuardian.App.Presentation;
 // 只向聚合器转交时间、归属、方向与字节数。不复制原始缓冲区或读取包地址、端口和内容。
 internal readonly record struct NetworkSendReceive(DateTimeOffset At, int Pid, int Id, uint Bytes);
 
-internal sealed class NetworkEventTrace : IAsyncDisposable
+internal interface ITrafficTrace : IAsyncDisposable
+{
+    bool Healthy(bool flush = false);
+    bool StoppedCleanly { get; }
+    bool Lost { get; }
+}
+
+internal sealed class NetworkEventTrace : ITrafficTrace
 {
     internal static readonly Guid Provider = new("7dd42a49-5329-4832-8dfd-43d979153a88");
     private const uint Query = 0, Stop = 1, Flush = 3;
