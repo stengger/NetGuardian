@@ -27,10 +27,12 @@ public sealed class AppTrafficCapture
 
     public void LostEvents() => _lost = true;
 
-    public void Add(int eventId, int version, AppInstance? instance, int? route, uint bytes)
+    public int Number(AppInstance instance) => _instances.GetValueOrDefault(instance);
+
+    public void Add(int eventId, int version, AppInstance? instance, int? route, long bytes)
     {
         if (_lost || _stopped || eventId is not (10 or 26 or 11 or 27 or 42 or 58 or 43 or 59)) return;
-        if (version != 0) { LostEvents(); return; }
+        if (version != 0 || bytes < 0) { LostEvents(); return; }
         var app = 0;
         if (instance is { Pid: > 0, CreatedUtcTicks: > 0 } key && !_instances.TryGetValue(key, out app))
         {

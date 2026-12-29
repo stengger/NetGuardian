@@ -85,4 +85,15 @@ public sealed class AppTrafficTests
         public bool Disposed;
         public void Dispose() => Disposed = true;
     }
+
+    [Fact]
+    public void 合并的负数和溢出不形成可计量读数()
+    {
+        var source = new AppTrafficCapture(Start, 2);
+        source.Add(10, 0, null, null, long.MaxValue);
+        source.Add(10, 0, null, null, 1);
+        Assert.Equal(TrafficQuality.Lost, source.FinishSecond(Start).Quality);
+        source.Add(10, 0, null, null, -1);
+        Assert.Equal(TrafficQuality.Lost, source.FinishSecond(Start.AddSeconds(1)).Quality);
+    }
 }
