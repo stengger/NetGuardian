@@ -134,7 +134,7 @@ public sealed class PeerJournalViewTests
                 view.SetLanguage(english);
                 try
                 {
-                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
                     DesktopFixture.Layout(window, width, 760);
                     using var frames = new UiTransitionWait.FrameRequests(window);
                     var review = Assert.IsType<Button>(view.FindName("ReviewHistory"));
@@ -151,6 +151,9 @@ public sealed class PeerJournalViewTests
                     Assert.Contains(english ? "past hour" : "最近一小时", view.McpHint.Text);
                     Assert.True(view.PerformancePanel.IsVisible);
                     Assert.Contains("512", view.PerformanceText.Text);
+                    Assert.DoesNotContain("—%", view.LocalText.Text);
+                    Assert.Contains(english ? "System CPU —" : "整机 CPU —", view.LocalText.Text);
+                    Assert.Equal(labels.T("DiagnosticsWorkspace"), ((TextBlock)window.FindName("PageTitleText")).Text);
                     Assert.Contains("GPU", view.PerformanceText.Text);
                     Assert.Contains(english ? "Combined video" : "合并编解码", view.PerformanceText.Text);
                     Assert.Contains("41.2%", view.PerformanceText.Text);

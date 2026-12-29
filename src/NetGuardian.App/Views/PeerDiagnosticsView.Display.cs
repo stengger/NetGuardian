@@ -488,14 +488,15 @@ public partial class PeerDiagnosticsView
         var app = r.App switch
         {
             AppState.Responsive => T("窗口响应", "Responsive"), AppState.Hung => T("无响应", "Hung"),
-            AppState.Exited => T("已退出", "Exited"), AppState.AbnormalExit => T("异常退出", "Nonzero exit"), _ => "—"
+            AppState.Exited => T("已退出", "Exited"), AppState.AbnormalExit => T("异常退出", "Nonzero exit"), _ => T("窗口 —", "Window —")
         };
         static string Rate(long? v) => v.HasValue ? $"{v.Value / 1024d:F1}" : "—";
+        var cpu = r.Cpu.HasValue ? $"{r.Cpu}%" : "—";
         var route = r.Route > 0 ? $" #{r.Route}" : "";
         var signal = r.Signal.HasValue ? $"  {r.Signal}%" : "";
         return $"{exit}{route}{signal}    " + T("网关 ", "GW ") + Latency(r.Gateway) +
             "\n" + T("公网 ", "Public ") + "A / B   " + Public(r) +
             $"\n↓ {Rate(r.Down)}   ↑ {Rate(r.Up)} KiB/s" +
-            $"\nCPU {r.Cpu?.ToString() ?? "—"}%    " + T("调度 ", "Lag ") + Latency(r.Delay) + "    " + app;
+            "\n" + T("整机 CPU ", "System CPU ") + cpu + "    " + T("调度 ", "Lag ") + Latency(r.Delay) + "    " + app;
     }
 }

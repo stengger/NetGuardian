@@ -207,14 +207,16 @@ public partial class PeerInsightsView : UserControl
         }
         var b = line.Summary with { Labels = Labels() };
         var result = ExperimentComparison.Compare(a, b);
-        string N(double? value) => value?.ToString("0.#") ?? "—";
-        string Show(ExperimentSummary s) => $"P95 {N(s.ProbeP95Ms)} ms   ·   ↑ {N(s.MeanUpMbps)}   ↓ {N(s.MeanDownMbps)} Mbps   ·   " +
-            $"CPU {N(s.MeanCpu)}%   GPU {N(s.MeanGpu)}%   ·   " + T("异常 ", "Issues ") + (s.Analysis.IssueRate?.ToString("P1") ?? "—");
+        static string N(double? value, string unit) => value is { } n ? n.ToString("0.#") + unit : "—";
+        string Show(ExperimentSummary s) =>
+            $"P95 {N(s.ProbeP95Ms, " ms")}   ·   ↑ {N(s.MeanUpMbps, " Mbps")}   ↓ {N(s.MeanDownMbps, " Mbps")}   ·   " +
+            T("整机 CPU ", "System CPU ") + N(s.MeanCpu, "%") + "   " + T("应用 GPU ", "App GPU ") + N(s.MeanGpu, "%") +
+            "   ·   " + T("异常 ", "Issues ") + (s.Analysis.IssueRate?.ToString("P1") ?? "—");
         string Conditions(ExperimentLabels labels)
         {
             string Choice(ComboBox box, int index) => (string)box.Items[index];
             return string.Join(" · ", Choice(Controller, (int)labels.Controller) + " → " + Choice(Host, (int)labels.Host),
-                Choice(Screens, (int)labels.Screens), labels.BitrateMbps == 0 ? "— Mbps" : labels.BitrateMbps + " Mbps",
+                Choice(Screens, (int)labels.Screens), labels.BitrateMbps == 0 ? "—" : labels.BitrateMbps + " Mbps",
                 Choice(Remote, (int)labels.Remote), Choice(Network, (int)labels.Network), Choice(Load, (int)labels.Load),
                 Choice(Feeling, (int)labels.Feeling));
         }

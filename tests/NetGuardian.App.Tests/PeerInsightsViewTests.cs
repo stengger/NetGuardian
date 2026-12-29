@@ -118,6 +118,21 @@ public sealed class PeerInsightsViewTests
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"comparison-{theme}-{english}.png");
                     Assert.DoesNotContain("1 gaps", panel.Report.Text);
+                    var unknown = original with
+                    {
+                        Summary = original.Summary with { MeanGpu = null, MeanCpu = 0, ProbeP95Ms = null, GpuSamples = 0 }
+                    };
+                    panel.Chart.Display(unknown, english);
+                    panel.Compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.DoesNotContain("—%", panel.Message.Text);
+                    Assert.DoesNotContain("— ms", panel.Message.Text);
+                    Assert.DoesNotContain("— Mbps", panel.Message.Text);
+                    Assert.Contains(english ? "System CPU 0%" : "整机 CPU 0%", panel.Message.Text);
+                    Assert.Contains(english ? "App GPU —" : "应用 GPU —", panel.Message.Text);
+                    panel.Message.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"comparison-missing-{theme}-{english}.png");
+                    panel.Chart.Display(original, english);
                     Assert.Equal(7, panel.Chart.Line.Summary.Analysis.ActiveTests);
                     panel.Feeling.SelectedIndex = 2;
                     Assert.Empty(panel.Message.Text);
