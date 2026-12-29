@@ -23,10 +23,12 @@
             <Button x:Name="Mark" Click="MarkClick" Margin="0,0,8,6" />
             <Button x:Name="Mini" Click="MiniClick" Margin="0,0,8,6"/>
             <CheckBox x:Name="CaptureAnomalies" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,6"/>
+            <Button x:Name="RetryClips" Click="RetryClipsClick" Margin="0,0,8,6" Visibility="Collapsed"/>
             <TextBlock x:Name="Progress" VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
         </WrapPanel>
         <ScrollViewer x:Name="Scroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="0,4,6,0">
+                <TextBlock x:Name="SaveWarning" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <Border Style="{DynamicResource SectionBorderStyle}" Background="{DynamicResource DashboardHeroBrush}" Padding="{DynamicResource WifiSummaryPadding}">
                     <StackPanel>
@@ -161,10 +163,28 @@
                             <ComboBox x:Name="Apps" Width="210" DisplayMemberPath="Label" Margin="0,0,8,6"/>
                             <Button x:Name="Refresh" Click="RefreshClick" Margin="0,0,8,6"/>
                         </WrapPanel>
+                        <WrapPanel Margin="0,6,0,0">
+                            <CheckBox x:Name="FollowApp" Checked="FollowChanged" Unchecked="FollowChanged" Margin="0,0,12,6"/>
+                            <ComboBox x:Name="FollowDuration" Width="140" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="FollowHelp" Style="{StaticResource Hint}"/>
+                        <TextBlock x:Name="FollowNotice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </Border>
                 <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
                     <StackPanel>
+                        <Expander x:Name="Shortcuts" Margin="0,0,0,10">
+                            <StackPanel Margin="6,4,6,6">
+                                <WrapPanel>
+                                    <CheckBox x:Name="EnableKey" Checked="ToggleKey" Unchecked="ToggleKey" Margin="0,0,10,6"/>
+                                    <ComboBox x:Name="KeyChoice" Width="150" Margin="0,0,10,6"/>
+                                    <CheckBox x:Name="ShareMark" Checked="ShareMarkChanged" Unchecked="ShareMarkChanged" Margin="0,0,8,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="KeyHelp" Style="{StaticResource Hint}"/>
+                                <TextBlock x:Name="KeyNotice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="LinkNotice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Expander>
                         <DockPanel>
                             <Button x:Name="McpCopy" DockPanel.Dock="Right" Click="CopyMcpConfig" Margin="8,0,0,0"/>
                             <TextBlock x:Name="McpTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>

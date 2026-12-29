@@ -167,11 +167,36 @@ public sealed class PeerMcpTests
                     Assert.Empty(view.History.Items);
                     File.Delete(path);
                     view.Monitor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 4000), view.Notice.Text);
                     Assert.Single(view.History.Items);
                     Assert.False(ClipStore.Read(Assert.Single(Directory.GetFiles(path))).Complete);
                 }
                 finally { view.Shutdown(); }
             });
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void 联动标记的列表与回读保留对端来源且不含路径()
+    {
+        var folder = Directory.CreateTempSubdirectory("ng-peer-marker-");
+        try
+        {
+            var store = new ClipStore(folder.FullName);
+            var at = DateTimeOffset.UtcNow;
+            store.Save(new(at, Marker.PeerStutter, [new(new(at, Cpu: 30))]));
+            var page = JsonSerializer.SerializeToElement(PeerReport.History(new("list_clips", default, true), store).Data);
+            var listed = Assert.Single(page.GetProperty("clips").EnumerateArray());
+            var id = listed.GetProperty("id").GetString();
+            var read = JsonSerializer.SerializeToElement(PeerReport.History(
+                new("read_clip", JsonSerializer.SerializeToElement(new { id }), true), store).Data);
+            foreach (var item in new[] { listed, read })
+            {
+                Assert.Equal("PeerStutter", item.GetProperty("kind").GetString());
+                Assert.DoesNotContain(folder.Name, item.ToString());
+                Assert.DoesNotContain(".ngclip", item.ToString());
+            }
         }
         finally { folder.Delete(true); }
     }
@@ -377,6 +402,7 @@ public sealed class PeerMcpTests
                     client.Call("mark_stutter", error: true);
                     client.Call("stop_sampling");
                     Assert.False(view.IsSamplingActive);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 4000), view.Notice.Text);
                     Assert.Single(view.History.Items);
                     var clip = JsonSerializer.Deserialize<JsonElement>(client.Call("list_clips")).GetProperty("clips")[0];
                     var replay = client.Call("read_clip", new { id = clip.GetProperty("id").GetString() });

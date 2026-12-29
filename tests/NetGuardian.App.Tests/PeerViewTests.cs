@@ -184,6 +184,7 @@ public sealed class PeerViewTests
                     Assert.True(UiTransitionWait.UntilFrame(() => remote.LastStop?.Progress.Sampling == false, 3000),
                         "对端应明确收到停止报告");
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Trusted.Items.Count == 1 && view.Monitor.IsEnabled, 3000));
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 4000), view.Notice.Text);
                     Assert.Single(view.History.Items);
                     Click(view.Open);
                     Assert.Contains("不完整", view.Source.Text);

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.PeerDiagnostics;
 using Frame = NetGuardian.Core.PeerDiagnostics.Frame;
 
@@ -14,6 +15,8 @@ public partial class PeerDiagnosticsView
     {
         _english = english;
         JournalLabels();
+        ShortcutLabels();
+        FollowLabels();
         BindInsights();
         McpTitle.Text = T("AI 诊断 · 本机 MCP", "AI diagnostics · Local MCP");
         McpCopy.Content = T("复制 MCP 配置", "Copy MCP config");
@@ -229,6 +232,7 @@ public partial class PeerDiagnosticsView
     private string EventLabel(Marker kind) => kind switch
     {
         Marker.Stutter => T("卡顿", "Stutter"),
+        Marker.PeerStutter => T("对端快捷标记 · 卡顿", "Peer shortcut · Stutter"),
         Marker.AiStutter => T("AI 标记 · 卡顿", "AI mark · Stutter"),
         Marker.Hang => T("应用卡死", "App hang"),
         Marker.Crash => T("应用崩溃", "App crash"),
@@ -290,6 +294,7 @@ public partial class PeerDiagnosticsView
         var active = _monitor != null;
         var connected = _connection != null;
         var status = ActiveStatus;
+        RenderShortcut();
         var latest = _recorder.Latest;
         var ready = active && latest != null;
         Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");
@@ -302,11 +307,24 @@ public partial class PeerDiagnosticsView
         ReplayMark.Visibility = Show(_replayRows != null);
         UpdateMarkButtons();
         Mini.IsEnabled = active;
-        Progress.Text = _unsaved.Count > 0 ? T("写入失败 · 待保存 ", "Write failed · Pending ") + _unsaved.Count :
+        RetryClips.Visibility = Show(_unsaved.Failed);
+        RetryClips.Content = T("重试保存", "Retry save");
+        SaveWarning.Text = _unsaved.Failed
+            ? T("片段尚未写入，请检查目录权限和磁盘空间后重试。关闭程序会丢失待保存的片段。",
+                "Clips not written. Check folder access and disk space, then retry. Pending clips will be lost on exit.")
+            : _history?.CleanupPending == true
+                ? T("旧片段暂时无法清理，请检查文件占用或目录权限。", "Cannot clean up older clips. Check file locks and folder access.")
+                : "";
+        SaveWarning.Visibility = Show(!string.IsNullOrEmpty(SaveWarning.Text));
+        Progress.Text = _unsaved.Failed ? T("写入失败 · 待保存 ", "Write failed · Pending ") + _unsaved.Count :
+            _unsaved.Count > 0 ? T("正在写入 ", "Saving ") + _unsaved.Count :
             _recorder.Pending > 0 ? T("采集中 · 待保存 ", "Capturing · Pending ") + _recorder.Pending :
+            Owner == SamplingOwner.Application ? T("应用跟随采样中", "App sampling") :
             _mcpOwner != null ? T("AI 独立采样中", "AI sampling") :
             active ? T("采样中", "Sampling") : T("未采样", "Stopped");
-        Apps.IsEnabled = Refresh.IsEnabled = !active;
+        Apps.IsEnabled = Refresh.IsEnabled = !active && FollowApp.IsChecked != true;
+        FollowDuration.IsEnabled = FollowApp.IsChecked != true;
+        FollowApp.IsEnabled = FollowApp.IsChecked == true || !active && !connected;
         Rolling.IsEnabled = latest != null;
         Setup.Visibility = Show(!connected);
         Pairing.Visibility = Show(connected);
@@ -332,7 +350,7 @@ public partial class PeerDiagnosticsView
         var peer = link?.Peer;
         Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
             : (_clip.Trigger is { } trigger ? TriggerLabel(trigger) :
-                (_clip.Kind is Marker.Rolling or Marker.AiStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind)) +
+                (_clip.Kind is Marker.Rolling or Marker.AiStutter or Marker.PeerStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind)) +
               (_clip.Kind != Marker.Rolling && !_clip.Complete ? T(" · 片段不完整", " · Partial") : "") +
               (_compared ? T(" · 离线对照", " · Offline comparison") : "");
         var sourceBrush = _clip == null && connected

@@ -69,7 +69,7 @@ internal static class McpProtocol
         new("compare_windows", "从同一快照比较两段等长且不重叠的时间。两个结束偏移均从最后样本往前数秒。单屏或双屏须由用户指明。", true,
             new("seconds", "integer", true, 1, 900), new("firstEndSecondsAgo","integer", true, 0, 1799),
             new("secondEndSecondsAgo","integer", true, 0, 1799)),
-        new("list_clips", "按新到旧列出每页 30 个片段、来源和触发指标。offset 为跳过条数。Automatic 仅表示探测异常，HighUpload 是同一条记录中较早计数区间的高上传，不证明拥塞或实际卡顿。", true,
+        new("list_clips", "按新到旧列出每页 30 个片段、来源和触发指标。offset 为跳过条数。PeerStutter 表示对端快捷标记，Automatic 仅表示探测异常，HighUpload 是同一条记录中较早计数区间的高上传，不证明拥塞或实际卡顿。", true,
             new Parameter("offset", "integer", false, 0, 1000000)),
         new("read_clip", "根据 list_clips 的 id 回放标记前 20 秒、后 10 秒的两端样本。留意是否完整及时间可信度。", true,
             new Parameter("id", "string", true)),

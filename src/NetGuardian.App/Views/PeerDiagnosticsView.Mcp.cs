@@ -125,7 +125,7 @@ public partial class PeerDiagnosticsView
                     ? PeerReport.Describe(latest with { Direct = _connection == null ? null : status.Link }) : null;
                 return Done(new(new
                 {
-                    sampling = IsSamplingActive, canControl = McpControl.IsChecked == true, ownedByCaller = _mcpOwner == owner,
+                    sampling = IsSamplingActive, samplingOwner = Owner.ToString(), canControl = McpControl.IsChecked == true, ownedByCaller = _mcpOwner == owner,
                     autoCaptureEnabled = CaptureAnomalies.IsChecked == true, autoCaptureBlocked = _unsaved.Count > 0,
                     phase = status.Phase.ToString(), pending = _recorder.Pending, unsaved = _unsaved.Count,
                     now = DateTimeOffset.UtcNow, current = live, lastRecordedAt = latest?.Local.At,
@@ -174,8 +174,14 @@ public partial class PeerDiagnosticsView
                 Render();
                 return Done(new(new { started = true, seconds, independent = true }));
             case "stop_sampling":
-                return Done(StopMcpSampling(owner)
-                    ? new(new { stopped = true, unsaved = _unsaved.Count }) : McpReply.Fail("not_owned"));
+                if (!StopMcpSampling(owner)) return Done(McpReply.Fail("not_owned"));
+                var drain = _clipDrain;
+                return () =>
+                {
+                    // 这是后台执行的查询闭包。只等此次停采产生的片段，超时如实报告余量。
+                    drain.Wait(TimeSpan.FromSeconds(2), token);
+                    return new(new { stopped = true, unsaved = _unsaved.Count });
+                };
             case "mark_stutter":
                 if (_lastMcpMark is { } last && Environment.TickCount64 - last < 10000)
                     return Done(McpReply.Fail("mark_rate_limited"));

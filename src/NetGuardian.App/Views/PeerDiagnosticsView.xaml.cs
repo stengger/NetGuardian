@@ -26,8 +26,11 @@ public partial class PeerDiagnosticsView : UserControl
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer _play = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _addressDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    private readonly Queue<Clip> _unsaved = new();
-    private long _retrySaveAt;
+    private readonly PeerClipWriter _unsaved;
+    private Task _clipDrain = Task.CompletedTask;
+    private int _samplingGeneration;
+    private int _historyGeneration;
+    private int _writeFailures;
     internal Func<string[]> LocalAddresses { get; set; } = DefaultLocalAddressesFunc;
     private LocalAddressChoice[] _localChoices = [];
     private DirectDiagnosticDetail? _lastDirectFailureDetail;
@@ -85,10 +88,24 @@ public partial class PeerDiagnosticsView : UserControl
 
     public PeerDiagnosticsView()
     {
+        _unsaved = new((clip, generation, verified) =>
+        {
+            if (!Dispatcher.HasShutdownStarted)
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_closed && generation == _samplingGeneration) ClipWritten(clip, verified);
+                });
+        });
         InitializeComponent();
         SetLanguage(false);
         _markClock.Tick += (_, _) => UpdateMarkButtons();
-        _refresh.Tick += (_, _) => Render();
+        _followTimer.Tick += async (_, _) => await PollFollowAsync();
+        _refresh.Tick += (_, _) =>
+        {
+            if (StopExpiredFollow()) return;
+            ReceiveLinkedMark();
+            Render();
+        };
         _play.Tick += (_, _) =>
         {
             if (Seek.Value < Seek.Maximum) Seek.Value++;
@@ -178,6 +195,9 @@ public partial class PeerDiagnosticsView : UserControl
     {
         _closed = true;
         McpRead.IsChecked = false;
+        _followTimer.Stop();
+        _followGeneration++;
+        ReleaseShortcut();
         _shutdown.Cancel();
         _markClock.Stop();
         SetNetworkChangeSubscription(false);
@@ -187,7 +207,7 @@ public partial class PeerDiagnosticsView : UserControl
         _play.Stop();
         _mini?.Close();
         // 关窗后调度器即将退出。仅限时等待独立写入线程，超时按未正常结束的会话恢复。
-        _drained.Wait(TimeSpan.FromSeconds(2));
+        Task.WhenAll(_drained, _clipDrain).Wait(TimeSpan.FromSeconds(2));
     }
 
     private void Try(Action action)
@@ -208,22 +228,25 @@ public partial class PeerDiagnosticsView : UserControl
         else StopMonitoring(announce: true);
     }
 
-    private async void StartMonitoring()
+    private async void StartMonitoring(AppInstance? automatic = null)
     {
         if (_monitor != null || _closed) return;
         Notice.Text = "";
+        _samplingGeneration++;
+        ClearLinkedMarks();
+        _applicationOwned = automatic.HasValue;
         _recorder = new();
         _liveRow = null;
         _peerAt = null;
         _latest = null;
-        ShowClip(null);
+        if (!automatic.HasValue || _replayRows == null) ShowClip(null);
         using var lifetime = new CancellationTokenSource();
         _monitor = lifetime;
         if (JournalPanel.IsExpanded && IsVisible) _ = LoadSessionsAsync();
         var token = lifetime.Token;
         _writer = _journal == null ? null : new JournalWriter(_journal);
         PublishProgress();
-        var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<AppInstance?>)?.Value) { SpeedTests = SpeedTests, Protocols = new() };
+        var sampler = new PeerSampler(_wifi, automatic ?? (Apps.SelectedItem as Choice<AppInstance?>)?.Value) { SpeedTests = SpeedTests, Protocols = new() };
         _refresh.Start();
         Render();
         try
@@ -232,7 +255,6 @@ public partial class PeerDiagnosticsView : UserControl
             Task Publish(TimedSample timed) => Dispatcher.InvokeAsync(() =>
             {
                 if (_monitor != lifetime || _closed) return;
-                if (_unsaved.Count > 0 && Environment.TickCount64 >= _retrySaveAt) Persist([]);
                 var status = ActiveStatus;
                 var link = _connection != null && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
                     ? status.Link : null;
@@ -243,24 +265,27 @@ public partial class PeerDiagnosticsView : UserControl
                 _latest = frame.Local;
                 _localSeen = Environment.TickCount64;
                 var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0,
-                    timed.SpeedTest != null);
+                    timed.SpeedTest != null, queuedWrites: true);
                 if (completed.Length > 0) Persist(completed);
             }, DispatcherPriority.Background, token).Task;
             await Task.Run(() => source == null ? sampler.RunTimedAsync(Publish, token) :
                 source(sample => Publish(TimedSample.Untimed(sample)), token));
-            if (_monitor == lifetime) StopMonitoring();
+            if (_monitor == lifetime) StopMonitoring(reason: StopReason.Interrupted);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception)
         {
             if (_monitor != lifetime) return;
-            StopMonitoring();
+            StopMonitoring(reason: StopReason.Interrupted);
             Notice.Text = T("本机采样中断，请检查系统权限后重试。", "Sampling stopped. Check system permissions and retry.");
         }
     }
 
-    private void StopMonitoring(bool announce = false)
+    private void StopMonitoring(bool announce = false, StopReason reason = StopReason.Manual)
     {
+        StopFollowing(reason);
+        _applicationOwned = false;
+        ShareMark.IsChecked = false;
         ReleaseMcpOwnership();
         // 手动停止时，仅向已协商的直连端在下一次例行心跳报告停止。撤权和退出立即断开。
         if (announce && ActiveStatus is { Phase: PeerPhase.Connected, Observation: not null })
@@ -273,7 +298,9 @@ public partial class PeerDiagnosticsView : UserControl
         PublishProgress();
         _latest = null;
         _refresh.Stop();
-        Persist(_recorder.Finish());
+        Persist(_recorder.Finish(), retry: true);
+        _remoteMarks.Clear();
+        if (_shortcutMarks.Count > 0) KeyNotice.Text = T("已停止采样，本机片段待核对。", "Stopped. Local clip awaiting verification.");
         if (!_closed) _ = RenderAfterDrainAsync(_drained);
         Render();
     }
@@ -287,43 +314,77 @@ public partial class PeerDiagnosticsView : UserControl
         Render();
     }
 
-    private void Persist(IEnumerable<Clip> clips)
+    private void RetryClipsClick(object sender, RoutedEventArgs e)
     {
-        foreach (var item in clips)
-            if (item.Frames.Length > 0) _unsaved.Enqueue(item);
-        if (_unsaved.Count == 0 || _history == null) return;
-        _retrySaveAt = Environment.TickCount64 + 30000;
-        Try(() =>
+        if (_closed || !_unsaved.Failed) return;
+        _writeFailures = 0;
+        Persist([], retry: true);
+        Render();
+    }
+
+    private void Persist(IEnumerable<Clip> clips, bool retry = false)
+    {
+        if (_history == null) return;
+        var task = _unsaved.Write(_history, clips, _samplingGeneration, retry);
+        if (task == _clipDrain) return;
+        _clipDrain = task;
+        _ = RefreshAfterWriteAsync(task, _history);
+    }
+
+    private async Task RefreshAfterWriteAsync(Task task, ClipStore history)
+    {
+        await task;
+        if (_closed || task != _clipDrain || history != _history) return;
+        if (_unsaved.Failed)
         {
-            while (_unsaved.TryPeek(out var clip))
-            {
-                _history.Save(clip);
-                _unsaved.Dequeue();
-            }
-            LoadHistory(preserveSelection: _clip != null || History.IsDropDownOpen);
-        });
+            if (_shortcutMarks.Count > 0) KeyNotice.Text = T("本机片段写入失败，尚未确认保存。", "Local clip write failed. Save unconfirmed.");
+            // 联动最多在回执期内补试两次。新标记只排队，不绕过退避或自动重启重试。
+            if (++_writeFailures < 3 && IsSamplingActive)
+                _ = RetryWriteAsync(task, _remoteMarks.Count + _shortcutMarks.Count > 0 ? 2 : 30);
+        }
+        else _writeFailures = 0;
+        Render();
+        var stamp = ++_historyGeneration;
+        try
+        {
+            var files = await Task.Run(history.ReadOnlyHistory);
+            if (!_closed && history == _history && stamp == _historyGeneration && task == _clipDrain)
+                SetHistory(files, _clip != null || History.IsDropDownOpen);
+        }
+        catch (Exception ex) when (HistoryError(ex))
+        {
+            if (!_closed && stamp == _historyGeneration)
+                Notice.Text = T("无法读取片段列表。", "Cannot refresh saved clips.");
+        }
+    }
+
+    private async Task RetryWriteAsync(Task failed, int seconds)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(seconds), _shutdown.Token); }
+        catch (OperationCanceledException) { return; }
+        if (!_closed && failed == _clipDrain && _unsaved.Failed && IsSamplingActive)
+            Persist([], retry: true);
     }
 
     private void MarkClick(object sender, RoutedEventArgs e) =>
         MarkNow(sender == Stutter ? Marker.Stutter : (Marker)(OtherEvent.SelectedIndex + 1));
 
-    private bool MarkNow(Marker kind)
+    private bool MarkNow(Marker kind, DateTimeOffset? at = null)
     {
         if (_monitor == null || _recorder.Latest == null) return false;
-        if (_unsaved.Count > 0) Persist([]);
         if (_unsaved.Count + _recorder.Pending >= 12)
         {
             Notice.Text = T("待保存记录已满，请等待写入或检查目录权限。", "Pending queue full. Wait for writes or check folder permissions.");
             return false;
         }
-        _recorder.Mark(DateTimeOffset.UtcNow, kind);
+        _recorder.Mark(at ?? DateTimeOffset.UtcNow, kind);
         Render();
         return true;
     }
 
     private void RefreshClick(object sender, RoutedEventArgs e) => Try(() =>
     {
-        var choices = new List<Choice<AppInstance?>>();
+        var choices = new List<(string Label, AppInstance Key)>();
         foreach (var process in Process.GetProcesses())
         {
             using (process)
@@ -331,13 +392,12 @@ public partial class PeerDiagnosticsView : UserControl
                 try
                 {
                     if (process.MainWindowHandle != IntPtr.Zero && process.Id != Environment.ProcessId)
-                        choices.Add(new($"{process.ProcessName} · {process.Id}", new AppInstance(process.Id, process.StartTime.ToUniversalTime().Ticks)));
+                        choices.Add(($"{process.ProcessName} · {process.Id}", new AppInstance(process.Id, process.StartTime.ToUniversalTime().Ticks)));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
         }
-        Apps.ItemsSource = choices.OrderBy(c => c.Label).Prepend(new(T("不跟踪应用", "No app"), null));
-        Apps.SelectedIndex = 0;
+        SetApplicationChoices(choices);
     });
 
     private static string[] AvailableAddresses() =>
@@ -502,6 +562,7 @@ public partial class PeerDiagnosticsView : UserControl
                     "Note: This address is not on an active local adapter. If using port forwarding or overlay VPN, ensure port 48736 is reachable.");
             }
         }
+        _applicationOwned = false;
         ReleaseMcpOwnership();
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
@@ -523,6 +584,7 @@ public partial class PeerDiagnosticsView : UserControl
         finally
         {
             _connection = null;
+            _remoteMarks.Clear();
             _session = null;
             if (!_closed)
             {
@@ -548,6 +610,7 @@ public partial class PeerDiagnosticsView : UserControl
                 return;
             }
         }
+        _applicationOwned = false;
         ReleaseMcpOwnership();
         if (_monitor == null) StartMonitoring();
         else ShowClip(null);
@@ -590,6 +653,7 @@ public partial class PeerDiagnosticsView : UserControl
         finally
         {
             _connection = null;
+            _remoteMarks.Clear();
             _coordinatedSession = null;
             if (!_closed)
             {
@@ -619,8 +683,14 @@ public partial class PeerDiagnosticsView : UserControl
 
     private void LoadHistory(bool preserveSelection)
     {
+        _historyGeneration++;
+        SetHistory(_unsaved.Count == 0 ? _history!.History() : _history!.ReadOnlyHistory(), preserveSelection);
+    }
+
+    private void SetHistory(FileInfo[] files, bool preserveSelection)
+    {
         var selected = preserveSelection ? SelectedFile : null;
-        History.ItemsSource = _history!.History().Select(f =>
+        History.ItemsSource = files.Select(f =>
         {
             var at = long.TryParse(f.Name.Split('-').ElementAtOrDefault(1), out var ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks
                 ? new DateTime(ticks, DateTimeKind.Utc).ToLocalTime() : f.LastWriteTime;
