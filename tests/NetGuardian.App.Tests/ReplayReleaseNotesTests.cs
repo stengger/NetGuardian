@@ -174,6 +174,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 15, 1), new(1, 16, 0), ["快捷标记", "双端联动", "应用跟随", "保存与隐私"],
             "2026-12-29-release-1.16.0.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 进程流量与排行版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 16, 0), new(1, 17, 0), ["限时采集", "回看卡顿", "看懂趋势", "本机隐私"],
+            "2026-12-29-release-1.17.0.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {
