@@ -12,6 +12,65 @@ public sealed class DiagnosticJournalTests : IDisposable
     private JournalEntry Row(int seq, DateTimeOffset at) =>
         new(_id, seq, new(new(at)), null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
     [Fact]
+    public void 等待期与合并编解码共同保存且不改变旧段和线上读数()
+    {
+        var journal = Open();
+        var a = Row(1,_now.AddSeconds(-2));
+        var b = new JournalEntry(_id,2,new(new(_now.AddSeconds(-1),ExitKind.Wireless,1,PublicA:-1)),
+            null,TimedProbe.Unknown,new(new(1000,1400),ProbeOutcome.TimedOut,null),TimedProbe.Unknown,1000)
+        {
+            Performance = new AppPerformance(PerformanceState.Running,AppState.Responsive,1,1000,49,null,null,1) { Codec=30 },
+            ProbeTraffic = new(new(1000,1400),5_900_000)
+        };
+        var c = Row(3,_now);
+        journal.AppendBatch([a]);
+        journal.AppendBatch([b]);
+        journal.AppendBatch([c],_id);
+        Assert.Equal(new[] { a,b,c },Open().Snapshot().Rows);
+        var files = _dir.GetFiles("*.ngj");
+        Assert.Equal(3,files.Length);
+        var file = Assert.Single(files,f => File.ReadAllText(f.FullName).Contains("\"Schema\":7"));
+        var json = File.ReadAllText(file.FullName);
+        Assert.DoesNotContain("Mbps",json);
+        Assert.DoesNotContain("ProbeTraffic",System.Text.Json.JsonSerializer.Serialize(b.Frame));
+        foreach (var bad in new ProbeTraffic[] { new(new(0,1),1),new(new(1000,1000),1),
+            new(new(1000,1300),1), new(new(1000,6100),1),new(new(1000,1400),-1) })
+            Assert.Throws<InvalidDataException>(() => journal.AppendBatch([b with { ProbeTraffic=bad }]));
+        foreach (var damaged in new[] { json.Replace("\"Schema\":7","\"Schema\":6"),
+            json.Replace("\"SentBytes\":5900000","\"SentBytes\":-1") })
+        {
+            File.WriteAllText(file.FullName,damaged);
+            var recovered = Open().Snapshot();
+            Assert.True(recovered.Damaged);
+            Assert.Equal(new[] { a,c },recovered.Rows);
+        }
+    }
+
+    [Fact]
+    public async Task 跨会话不继承等待期仍保留本轮测速标记()
+    {
+        var writer = new JournalWriter(Open());
+        var reading = new Reading(_now.AddSeconds(-3),ExitKind.Ethernet,1,PublicA:-1,Up:1,Down:1);
+        var sample = new TimedSample(reading,new(0,1000),TimedProbe.Unknown,
+            new(new(1000,1400),ProbeOutcome.TimedOut,null),TimedProbe.Unknown,1000)
+            { ProbeTraffic=new(new(1000,1400),5_900_000),SpeedTest=new(_now.AddSeconds(-4),null) };
+        var first = writer.Add(sample,null);
+        Assert.Equal(sample.ProbeTraffic,first.ProbeTraffic);
+        var back = writer.Add(sample with { Reading=reading with { At=reading.At.AddSeconds(-1) } },null);
+        Assert.NotEqual(first.Session,back.Session);
+        Assert.Null(back.ProbeTraffic);
+        Assert.NotNull(back.SpeedTest);
+        typeof(JournalWriter).GetProperty(nameof(JournalWriter.Sequence))!.SetValue(writer,int.MaxValue);
+        var wrapped = writer.Add(sample,null);
+        Assert.Equal(1,wrapped.Sequence);
+        Assert.NotEqual(back.Session,wrapped.Session);
+        Assert.Null(wrapped.ProbeTraffic);
+        await writer.StopAsync();
+        Assert.Equal(0,writer.Dropped);
+        Assert.Equal(3,Open().Snapshot().Rows.Length);
+    }
+
+    [Fact]
     public void 合并编解码只为有读数的批次升级且旧版可继续读取其他段()
     {
         var performance = new AppPerformance(PerformanceState.Running, AppState.Responsive, 19, 34000, 50, null, null, 250);

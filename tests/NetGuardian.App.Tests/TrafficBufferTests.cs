@@ -110,7 +110,7 @@ public sealed class TrafficBufferTests
         var row = Assert.Single(buffer.Advance(At.AddSeconds(4)));
         Assert.Equal(new AppBytes(1,0,100,200,300,400),Assert.Single(row.Totals));
         Assert.Equal(4,row.Parts!.Length);
-        Assert.Equal(100,Assert.Single(row.Parts.Where(p => p.Path.Proxy)).Bytes.TcpUp);
+        Assert.Equal(100,Assert.Single(row.Parts,p => p.Path.Proxy).Bytes.TcpUp);
         Assert.Equal(251,row.Physical!.Sent);
     }
 

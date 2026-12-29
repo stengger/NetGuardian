@@ -62,6 +62,8 @@ public sealed class PeerMcpTests
                         Up: i == 1 ? 13_500_000 : 18_625_000),
                     new(new(t, Cpu: 51), 40, new(0, 30), new(1, 30), false)),
                 null, p, p, p, Started: t)).ToArray();
+            rows[0] = rows[0] with { AnchorMs=0,PublicA=new(new(0,400),ProbeOutcome.TimedOut,null),
+                ProbeTraffic=new(new(0,400),5_900_000) };
             foreach (var part in rows.Chunk(50)) history.AppendBatch(part);
             history.AppendBatch([rows[0] with { Session = Guid.NewGuid() }]);
             var segments = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
@@ -153,6 +155,10 @@ public sealed class PeerMcpTests
                         {
                             Assert.Equal(1, all[0]);
                             Assert.Contains("\"upMbps\":108", data[0].ToString());
+                            var wait = data[0].GetProperty("probeTraffic");
+                            Assert.Equal(5_900_000,wait.GetProperty("sentBytes").GetInt64());
+                            Assert.Equal(400,wait.GetProperty("endMs").GetInt64());
+                            Assert.True(wait.GetProperty("comparable").GetBoolean());
                             var latest = rows[^1] with { Sequence = 101, Frame = new(new(t.AddSeconds(100))) };
                             history.AppendBatch([latest]);
                             var afterSequence = page.GetProperty("nextAfterSequence").GetInt32();

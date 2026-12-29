@@ -30,6 +30,8 @@ public sealed class PeerReplayTrafficTests
                 new JournalEntry(id,i+1,new(new(start.AddSeconds(i),ExitKind.Ethernet,1,Down:1000,Up:i==2?15_000_000:2000)),
                     i == 0 ? null : new(1000L*i-1000,1000L*i),TimedProbe.Unknown,TimedProbe.Unknown,
                     TimedProbe.Unknown,1000L*i,start)).ToArray();
+            rows[1] = rows[1] with { Frame = new(rows[1].Frame.Local with { PublicA = -1 }),
+                PublicA = new(new(1000,1400),ProbeOutcome.TimedOut,null),ProbeTraffic = new(new(1000,1400),5_900_000) };
             new DiagnosticJournal(Path.Combine(dir.FullName,"journal")).AppendBatch(rows,id);
             var store = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
             var capture = Guid.NewGuid();
@@ -64,6 +66,8 @@ public sealed class PeerReplayTrafficTests
                     check.BringIntoView();
                     UiTransitionWait.Settle(window);
                     Assert.True(check.IsVisible);
+                    Assert.Contains("118 Mbps",view.LocalText.Text);
+                    Assert.Contains("1000–1400",view.LocalText.Text);
                     Assert.True(view.Seek.ActualWidth >= 90, view.Seek.ActualWidth.ToString());
                     DesktopFixture.Save(window,$"replay-point-{theme}-{english}.png");
                     Press(view.Play);

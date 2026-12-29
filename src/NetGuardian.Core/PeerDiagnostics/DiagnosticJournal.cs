@@ -20,12 +20,17 @@ public sealed record JournalEntry(Guid Session, int Sequence, Frame Frame, Sampl
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AppPerformance? Performance { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProbeTraffic? ProbeTraffic { get; init; }
+
     internal bool Valid => Performance is not { Valid: false } && Protocol is not { Valid: false } && SpeedTest is not { Valid: false } && (Observation == null || Observation.Valid && Frame?.Direct?.EffectiveMode == LinkMode.Direct) &&
         Session != Guid.Empty && Sequence > 0 && Frame?.Local is { Valid: true } local &&
         local.At.Year is >= 2000 and <= 9900 && (Started == null || Started.Value.Year >= 2000 && Started <= local.At) &&
         AnchorMs is null or >= 0 && (Traffic == null || Traffic is { StartMs: >= 0 } t && t.EndMs > t.StartMs &&
             local.Up != null && local.Down != null && local.Route > 0) &&
         ValidProbe(Gateway, local.Gateway) && ValidProbe(PublicA, local.PublicA) && ValidProbe(PublicB, local.PublicB) &&
+        (ProbeTraffic == null || local.Route > 0 && local.Exit != ExitKind.Unknown &&
+            ProbeTraffic.Valid(AnchorMs,PublicA,PublicB,Gateway)) &&
         Frame.Direct is not ({ Peer.Valid: false } or { Outgoing.Valid: false } or { Incoming.Valid: false }
             or { Rtt: < 0 or > 60000 }) && (Frame.Direct?.Mode is not { } mode || Enum.IsDefined(mode) &&
             (mode != LinkMode.SummaryOnly || Frame.Direct is { Rtt: null, Incoming: null, Outgoing: null }));
@@ -57,7 +62,12 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
     };
     private string? _current;
     private long _length, _minute;
-    private bool _limited, _codecSegment;
+    private bool _limited;
+    private int _segmentSchema;
+    private static int Schema(IReadOnlyList<JournalEntry> rows) =>
+        rows.Any(r => r.ProbeTraffic != null) ? 7 : rows.Any(r => r.Performance?.Codec != null) ? 6 :
+        rows.Any(r => r.Performance != null) ? 5 : rows.Any(r => r.Protocol != null) ? 4 :
+        rows.Any(r => r.SpeedTest != null) ? 3 : rows.Any(r => r.Observation != null) ? 2 : 1;
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
     private void CheckFolder()
@@ -91,9 +101,7 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
         if (entries.Count > 64 || entries.Any(r => r is not { Valid: true }) || closed == Guid.Empty)
             throw new InvalidDataException();
         if (entries.Count == 0 && closed == null) return;
-        var codec = entries.Any(r => r.Performance?.Codec != null);
-        var schema = codec ? 6 : entries.Any(r => r.Performance != null) ? 5 : entries.Any(r => r.Protocol != null) ? 4 :
-            entries.Any(r => r.SpeedTest != null) ? 3 : entries.Any(r => r.Observation != null) ? 2 : 1;
+        var schema = Schema(entries);
         var data = JsonSerializer.SerializeToUtf8Bytes(new Batch(schema, entries.ToArray(), closed), Options);
         if (data.Length > MaxLine) throw new InvalidDataException();
         lock (_gate)
@@ -114,13 +122,13 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                 else remaining -= file.Length;
             }
             // 旧版在未知批次处停止读取该段。隔离新字段，避免连带丢失后续可读记录。
-            var create = _current == null || minute != _minute || _codecSegment != codec ||
+            var create = _current == null || minute != _minute || _segmentSchema != Math.Max(5,schema) ||
                 _length + data.Length + 1 > MaxSegment;
             if (create)
             {
                 _current = Path.Combine(_folder.FullName, FormattableString.Invariant($"ng1-{minute:D12}-{Guid.NewGuid():N}.ngj"));
                 _minute = minute;
-                _codecSegment = codec;
+                _segmentSchema = Math.Max(5,schema);
                 _length = 0;
             }
             try
@@ -180,9 +188,8 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                     Batch? batch;
                     try { batch = JsonSerializer.Deserialize<Batch>(line[..end], Options); }
                     catch (JsonException) { damaged = true; break; }
-                    if (batch is not { Schema: >= 1 and <= 6, Rows.Length: <= 64 } ||
-                        batch.Rows.Any(r => r is not { Valid: true }) ||
-                        (batch.Schema == 6) != batch.Rows.Any(r => r.Performance?.Codec != null))
+                    if (batch is not { Schema: >= 1 and <= 7, Rows.Length: <= 64 } ||
+                        batch.Rows.Any(r => r is not { Valid: true }) || batch.Schema != Schema(batch.Rows))
                     {
                         damaged = true;
                         break;

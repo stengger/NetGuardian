@@ -460,7 +460,17 @@ public partial class PeerDiagnosticsView
             ProbeOutcome.NotSent => T("未发出", "Not sent"),
             _ => T("未知", "Unknown")
         };
-        return "\n" + T("网关 / 公网 A / B  ", "Gateway / A / B  ") +
+        var note = "\n" + T("网关 / 公网 A / B  ", "Gateway / A / B  ") +
             $"{Result(row.Gateway)} / {Result(row.PublicA)} / {Result(row.PublicB)}" + load;
+        if (row.Traffic is { } regular)
+            note += T($"\n常规网卡计数 {regular.StartMs}–{regular.EndMs} ms",
+                $"\nRegular adapter window {regular.StartMs}–{regular.EndMs} ms");
+        if (row.ProbeTraffic is not { } wait) return note;
+        var window = wait.Window;
+        bool comparable = wait.Comparable(row.PublicA,row.PublicB,row.Gateway);
+        return note + T($"\n探测附加计数 {window.StartMs}–{window.EndMs} ms · 发 {wait.SentBytes:N0} B",
+            $"\nProbe counter {window.StartMs}–{window.EndMs} ms · Sent {wait.SentBytes:N0} B") +
+            (comparable ? $" · {wait.Mbps:0.##} Mbps" :
+                T(" · 过短或偏离探测终点，仅列计数"," · Short or misaligned. Counts only."));
     }
 }

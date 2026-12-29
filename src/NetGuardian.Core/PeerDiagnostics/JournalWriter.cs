@@ -64,13 +64,17 @@ public sealed class JournalWriter
         {
             Session = Guid.NewGuid();
             Sequence = 0;
-            sample = sample with { Traffic = null, Protocol = null, Reading = sample.Reading with { Up = null, Down = null } };
+            sample = sample with { Traffic = null, Protocol = null, ProbeTraffic = null,
+                Reading = sample.Reading with { Up = null, Down = null } };
         }
         if (Sequence == 0) _started = at;
         _last = at;
         var row = new JournalEntry(Session, ++Sequence, new(sample.Reading, link), sample.Traffic,
             sample.Gateway, sample.PublicA, sample.PublicB, sample.AnchorMs, _started)
-            { Performance = sample.Performance, Protocol = sample.Protocol, SpeedTest = sample.SpeedTest, Observation = link?.EffectiveMode == LinkMode.Direct ? observation : null };
+            {
+                Performance = sample.Performance, Protocol = sample.Protocol, SpeedTest = sample.SpeedTest,
+                ProbeTraffic = sample.ProbeTraffic, Observation = link?.EffectiveMode == LinkMode.Direct ? observation : null
+            };
         if (!_queue.Writer.TryWrite(row)) Interlocked.Increment(ref _dropped);
         return row;
     }

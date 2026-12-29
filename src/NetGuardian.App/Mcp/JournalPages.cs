@@ -177,6 +177,11 @@ internal sealed class JournalPages
                 elapsedMs = counters.Window.EndMs - counters.Window.StartMs,
                 ipv4 = Protocol(counters.IPv4), ipv6 = Protocol(counters.IPv6)
             } : null,
+            probeTraffic = row.ProbeTraffic is { } wait ? new
+            {
+                startMs = wait.Window.StartMs, endMs = wait.Window.EndMs, sentBytes = wait.SentBytes,
+                comparable = wait.Comparable(row.PublicA,row.PublicB,row.Gateway) && row.SpeedTest == null
+            } : null,
             peerObservation = row.Observation,
             anchorMs = row.AnchorMs, trafficStartMs = row.Traffic?.StartMs, trafficEndMs = row.Traffic?.EndMs,
             gateway = Probe(row.Gateway), publicA = Probe(row.PublicA), publicB = Probe(row.PublicB),

@@ -19,6 +19,8 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
     internal IPAddress SecondTarget { get; init; } = IPAddress.Parse("119.29.29.29");
     internal sealed record ExitCounter(string Key, long Down, long Up, IPAddress? Gateway, ExitKind Exit, string? Adapter);
     internal Func<ExitCounter?>? Counter { get; init; }
+    internal Func<ExitCounter?>? ProbeCounter { get; init; }
+    internal Func<CancellationToken, Task<WifiConnectionInfo>>? Connection { get; init; }
     internal Func<IPAddress, CancellationToken, Task<(IPStatus Status, int Rtt)>> Probe { get; init; } = SendAsync;
     internal static long TimestampMs() => (long)Stopwatch.GetElapsedTime(0).TotalMilliseconds;
     internal Func<long> Milliseconds { get; init; } = TimestampMs;
@@ -96,13 +98,21 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
         return new($"{nic.Id}/{local}/{gateway}", stats.BytesReceived, stats.BytesSent, gateway, exit, nic.Name);
     }
 
+    private ExitCounter? TryCounter(bool closing)
+    {
+        try
+        {
+            var read = closing ? ProbeCounter ?? Counter : Counter;
+            return read == null ? ReadExit() : read();
+        }
+        catch (Exception e) when (e is NetworkInformationException or SocketException or InvalidOperationException
+            or UnauthorizedAccessException or System.Security.SecurityException or NotSupportedException) { return null; }
+    }
+
     private async Task<TimedSample> MeasureAsync(long start, int delay, PeerPerformanceSource? app, CancellationToken token)
     {
         var at = DateTimeOffset.UtcNow;
-        ExitCounter? counter = null;
-        try { counter = Counter == null ? ReadExit() : Counter(); }
-        catch (Exception e) when (e is NetworkInformationException or SocketException or InvalidOperationException
-            or UnauthorizedAccessException) { }
+        var counter = TryCounter(false);
         var end = Now;
         if (_route != counter?.Key)
         {
@@ -120,8 +130,23 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
         var a = PingAsync(FirstTarget, token);
         var b = PingAsync(SecondTarget, token);
         var g = PingAsync(counter?.Gateway, token);
+        // 在任何可阻塞的协议或无线查询之前注册完成等待。末次快照不推进常规计数基线。
+        var waiting = ReadAfterProbesAsync();
+        async Task<ProbeTraffic?> ReadAfterProbesAsync()
+        {
+            await Task.WhenAll(a,b,g).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (counter == null || exit == ExitKind.Unknown) return null;
+            var last = TryCounter(true);
+            var finish = Now;
+            token.ThrowIfCancellationRequested();
+            if (last == null || last.Key != counter.Key || last.Exit != exit || last.Adapter != counter.Adapter ||
+                !Equals(last.Gateway,counter.Gateway) || finish - start > 5000) return null;
+            return ProbeTraffic.Between(_routeNumber,_routeNumber,new(end,finish),counter.Up,last.Up);
+        }
         var protocol = Protocols?.Read(Now);
-        if (exit == ExitKind.Wireless && wifi != null && (_lastWifi == 0 || Environment.TickCount64 - _lastWifi >= 5000))
+        if (exit == ExitKind.Wireless && (Connection != null || wifi != null) &&
+            (_lastWifi == 0 || Environment.TickCount64 - _lastWifi >= 5000))
         {
             _lastWifi = Environment.TickCount64;
             _signal = null;
@@ -129,13 +154,13 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
             deadline.CancelAfter(750);
             try
             {
-                var info = await wifi.GetConnectionInfoAsync(deadline.Token).ConfigureAwait(false);
+                var info = await (Connection ?? wifi!.GetConnectionInfoAsync)(deadline.Token).ConfigureAwait(false);
                 if (info is { Connected: true, ReadSucceeded: true } && info.AdapterName == counter?.Adapter)
                     _signal = info.SignalPercent;
             }
             catch (Exception e) when (e is OperationCanceledException or Win32Exception or InvalidOperationException) { }
         }
-        await Task.WhenAll(a, b, g).ConfigureAwait(false);
+        var duringProbes = await waiting.ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         var performance = app?.Latest();
         var reading = new Reading(at, exit, exit == ExitKind.Unknown ? 0 : _routeNumber,
@@ -146,6 +171,7 @@ internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
         return new(reading, traffic, g.Result, a.Result, b.Result, start)
         {
             Protocol = protocol,
+            ProbeTraffic = duringProbes,
             Performance = performance,
             SpeedTest = SpeedTests?.Match(_origin + from, Milliseconds())
         };

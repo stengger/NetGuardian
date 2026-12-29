@@ -36,6 +36,7 @@ public sealed class PeerViewTests
         {
             Milliseconds = () => ms,
             Wait = (delay, _) => { ms += delay; return Task.CompletedTask; },
+            ProbeCounter = () => null, // 这个序列仅描述相邻的常规快照。
             Counter = () => ++index switch
             {
                 4 => null,

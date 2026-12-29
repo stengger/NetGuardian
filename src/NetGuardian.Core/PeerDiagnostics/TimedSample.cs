@@ -23,6 +23,7 @@ public sealed record TimedSample(Reading Reading, SampleWindow? Traffic,
 {
     public SpeedExposure? SpeedTest { get; init; }
     public ProtocolInterval? Protocol { get; init; }
+    public ProbeTraffic? ProbeTraffic { get; init; }
     public AppPerformance? Performance { get; init; }
     public static TimedSample Untimed(Reading reading) =>
         new(reading, null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
