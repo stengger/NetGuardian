@@ -14,6 +14,25 @@ public sealed class DiagnosticJournalTests : IDisposable
     public void Dispose() => _dir.Delete(true);
 
     [Fact]
+    public void 直连时钟与进度只留在本机且拒绝非法精度和摘要混入()
+    {
+        var row = Row(1, _now) with
+        {
+            Frame = new(new(_now), new(null, 5, null, null, true, LinkMode.Direct)),
+            Observation = new(new(12, 4, 3), new(true, 8, 5))
+        };
+        var journal = Open();
+        journal.AppendBatch([row]);
+        Assert.Equal(row, Assert.Single(Open().Snapshot().Rows));
+        Assert.DoesNotContain("Observation", System.Text.Json.JsonSerializer.Serialize(row.Frame));
+        Assert.Throws<InvalidDataException>(() => journal.AppendBatch([row with { Observation = new(new(0, -1, 1), null) }]));
+        Assert.Throws<InvalidDataException>(() => journal.AppendBatch([row with
+        {
+            Frame = new(new(_now), new(null, null, null, null, false, LinkMode.SummaryOnly))
+        }]));
+    }
+
+    [Fact]
     public async Task 快速重开与并发查询互不覆盖()
     {
         var journal = Open();

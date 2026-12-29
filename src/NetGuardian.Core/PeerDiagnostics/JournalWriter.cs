@@ -57,7 +57,7 @@ public sealed class JournalWriter
         }
     }
 
-    public JournalEntry Add(TimedSample sample, Link? link)
+    public JournalEntry Add(TimedSample sample, Link? link, PeerObservation? observation = null)
     {
         var at = sample.Reading.At;
         if (at <= _last || Sequence == int.MaxValue)
@@ -69,7 +69,8 @@ public sealed class JournalWriter
         if (Sequence == 0) _started = at;
         _last = at;
         var row = new JournalEntry(Session, ++Sequence, new(sample.Reading, link), sample.Traffic,
-            sample.Gateway, sample.PublicA, sample.PublicB, sample.AnchorMs, _started);
+            sample.Gateway, sample.PublicA, sample.PublicB, sample.AnchorMs, _started)
+            { Observation = link?.EffectiveMode == LinkMode.Direct ? observation : null };
         if (!_queue.Writer.TryWrite(row)) Interlocked.Increment(ref _dropped);
         return row;
     }
