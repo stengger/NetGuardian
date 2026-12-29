@@ -57,7 +57,7 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
     };
     private string? _current;
     private long _length, _minute;
-    private bool _limited;
+    private bool _limited, _codecSegment;
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
     private void CheckFolder()
@@ -91,7 +91,8 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
         if (entries.Count > 64 || entries.Any(r => r is not { Valid: true }) || closed == Guid.Empty)
             throw new InvalidDataException();
         if (entries.Count == 0 && closed == null) return;
-        var schema = entries.Any(r => r.Performance != null) ? 5 : entries.Any(r => r.Protocol != null) ? 4 :
+        var codec = entries.Any(r => r.Performance?.Codec != null);
+        var schema = codec ? 6 : entries.Any(r => r.Performance != null) ? 5 : entries.Any(r => r.Protocol != null) ? 4 :
             entries.Any(r => r.SpeedTest != null) ? 3 : entries.Any(r => r.Observation != null) ? 2 : 1;
         var data = JsonSerializer.SerializeToUtf8Bytes(new Batch(schema, entries.ToArray(), closed), Options);
         if (data.Length > MaxLine) throw new InvalidDataException();
@@ -112,11 +113,14 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                 }
                 else remaining -= file.Length;
             }
-            var create = _current == null || minute != _minute || _length + data.Length + 1 > MaxSegment;
+            // 旧版在未知批次处停止读取该段。隔离新字段，避免连带丢失后续可读记录。
+            var create = _current == null || minute != _minute || _codecSegment != codec ||
+                _length + data.Length + 1 > MaxSegment;
             if (create)
             {
                 _current = Path.Combine(_folder.FullName, FormattableString.Invariant($"ng1-{minute:D12}-{Guid.NewGuid():N}.ngj"));
                 _minute = minute;
+                _codecSegment = codec;
                 _length = 0;
             }
             try
@@ -176,7 +180,9 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                     Batch? batch;
                     try { batch = JsonSerializer.Deserialize<Batch>(line[..end], Options); }
                     catch (JsonException) { damaged = true; break; }
-                    if (batch is not { Schema: 1 or 2 or 3 or 4 or 5, Rows.Length: <= 64 } || batch.Rows.Any(r => r is not { Valid: true }))
+                    if (batch is not { Schema: >= 1 and <= 6, Rows.Length: <= 64 } ||
+                        batch.Rows.Any(r => r is not { Valid: true }) ||
+                        (batch.Schema == 6) != batch.Rows.Any(r => r.Performance?.Codec != null))
                     {
                         damaged = true;
                         break;

@@ -110,7 +110,7 @@ public sealed class PeerJournalViewTests
                     Up: i == 0 ? 13_500_000 : 18_625_000)), null, p, p, p)).ToArray();
             data[^1] = data[^1] with
             {
-                Performance = new(PerformanceState.Running, AppState.Responsive, 7.5, 512 * 1024 * 1024, 61.2, 28.6, null, 1240),
+                Performance = new(PerformanceState.Running, AppState.Responsive, 7.5, 512 * 1024 * 1024, 61.2, 28.6, null, 1240) { Codec = 41.2 },
                 Protocol = new(new(29000, 30250), new(250, 5, 1200, 0), new(null, null, 10, null)),
                 SpeedTest = new(at.AddSeconds(8), at.AddSeconds(10))
             };
@@ -152,10 +152,17 @@ public sealed class PeerJournalViewTests
                     Assert.True(view.PerformancePanel.IsVisible);
                     Assert.Contains("512", view.PerformanceText.Text);
                     Assert.Contains("GPU", view.PerformanceText.Text);
+                    Assert.Contains(english ? "Combined video" : "合并编解码", view.PerformanceText.Text);
+                    Assert.Contains("41.2%", view.PerformanceText.Text);
+                    Assert.Contains(english ? "Decode —" : "解码 —", view.PerformanceText.Text);
                     Assert.Contains("1.24", Assert.IsType<string>(view.PerformancePanel.Header));
                     view.PerformancePanel.IsExpanded = true;
                     UiTransitionWait.Settle(window);
+                    view.PerformancePanel.BringIntoView();
+                    UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"performance-{theme}-{english}.png");
+                    if (Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } plot)
+                        UiAuditCaptureTests.Save(window, plot, $"performance-150-{theme}-{english}.png", 1.5);
                     view.PerformancePanel.IsExpanded = false;
                     Assert.True(view.ProtocolPanel.IsVisible);
                     Assert.Contains("IPv4", view.ProtocolText.Text);

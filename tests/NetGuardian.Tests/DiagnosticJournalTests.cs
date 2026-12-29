@@ -12,6 +12,53 @@ public sealed class DiagnosticJournalTests : IDisposable
     private JournalEntry Row(int seq, DateTimeOffset at) =>
         new(_id, seq, new(new(at)), null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
     [Fact]
+    public void 合并编解码只为有读数的批次升级且旧版可继续读取其他段()
+    {
+        var performance = new AppPerformance(PerformanceState.Running, AppState.Responsive, 19, 34000, 50, null, null, 250);
+        var first = Row(1, _now.AddSeconds(-2)) with { Performance = performance };
+        var middle = Row(2, _now.AddSeconds(-1)) with { Performance = performance with { Codec = 0 } };
+        var last = Row(3, _now) with { Performance = performance };
+        var journal = Open();
+        journal.AppendBatch([first]);
+        journal.AppendBatch([middle]);
+        journal.AppendBatch([last], _id);
+        var files = _dir.GetFiles("*.ngj");
+        var modern = Assert.Single(files, f => File.ReadAllText(f.FullName).Contains("\"Schema\":6"));
+        var old = files.Where(f => f != modern).Select(f => File.ReadAllText(f.FullName)).ToArray();
+        Assert.Equal(2, old.Length);
+        Assert.All(old, data =>
+        {
+            Assert.Contains("\"Schema\":5", data);
+            Assert.DoesNotContain("Codec", data);
+        });
+        var restored = Open().Snapshot();
+        Assert.False(restored.Damaged);
+        Assert.Equal(new[] { first, middle, last }, restored.Rows);
+        Assert.Contains(_id, restored.Closed);
+        Assert.DoesNotContain("Codec", System.Text.Json.JsonSerializer.Serialize(middle.Frame));
+        var serialized = File.ReadAllText(modern.FullName);
+        File.WriteAllText(modern.FullName, serialized.Replace("\"Schema\":6", "\"Schema\":5"));
+        var wrong = Open().Snapshot();
+        Assert.True(wrong.Damaged);
+        Assert.Equal(new[] { first, last }, wrong.Rows);
+        File.WriteAllText(modern.FullName, serialized.Replace("\"Codec\":0", "\"Codec\":null"));
+        Assert.True(Open().Snapshot().Damaged);
+    }
+
+    [Fact]
+    public void 编解码合并数值不得越界超出峰值或出现在无效样本上()
+    {
+        var journal = Open();
+        var perf = new AppPerformance(PerformanceState.Running, AppState.Unknown, null, null, 65, null, null, 1);
+        foreach (var invalid in new[] {
+            perf with { Codec = double.NaN }, perf with { Codec = -1 }, perf with { Codec = 101 },
+            perf with { Codec = 66 }, perf with { Peak = null, Codec = 3 },
+            AppPerformance.Missing(PerformanceState.Stale) with { Codec = 0 }
+        })
+            Assert.Throws<InvalidDataException>(() => journal.AppendBatch([Row(1, _now) with { Performance = invalid }]));
+    }
+
+    [Fact]
     public async Task 主动测速按单调时段标注且跨秒计数不算自然卡顿()
     {
         var trace = new SpeedTimeline();

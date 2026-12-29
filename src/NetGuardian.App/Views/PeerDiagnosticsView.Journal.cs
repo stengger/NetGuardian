@@ -419,6 +419,9 @@ public partial class PeerDiagnosticsView
                   $"Process CPU (machine share) {Percent(value.Cpu)}    Working set {memory}") + "\n" +
                 T($"GPU 最忙引擎 {Percent(value.Peak)}    编码 {Percent(value.Encode)}    解码 {Percent(value.Decode)}",
                   $"GPU busiest engine {Percent(value.Peak)}    Encode {Percent(value.Encode)}    Decode {Percent(value.Decode)}") + "\n" +
+                (value.Codec == null ? "" :
+                    T($"合并编解码 {Percent(value.Codec)} · 此引擎不区分编码和解码。",
+                      $"Combined video codec {Percent(value.Codec)} · This engine does not separate encoding and decoding.") + "\n") +
                 T("来自 Windows 进程和 GPU 引擎计数器。— 表示未取得读数。",
                   "Windows process and GPU engine counters. — means unavailable."),
             _ => T("无法读取所选应用", "Selected app unavailable")

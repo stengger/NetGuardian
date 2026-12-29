@@ -104,7 +104,8 @@ internal sealed class PeerPerformanceSource : IAsyncDisposable
                 { load = default; }
                 if (app.HasExited) return AppPerformance.Missing(PerformanceState.Exited, 0,
                     app.ExitCode == 0 ? AppState.Exited : AppState.AbnormalExit);
-                return new(PerformanceState.Running, state, cpu, memory, load.Peak, load.Encode, load.Decode, 0);
+                return new(PerformanceState.Running, state, cpu, memory, load.Peak, load.Encode, load.Decode, 0)
+                    { Codec = load.Codec };
             }
         }
     }

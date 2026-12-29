@@ -119,7 +119,7 @@ public sealed class PeerPerformanceTests
         {
             var journal = new DiagnosticJournal(directory.FullName);
             var writer = new JournalWriter(journal);
-            var cpu = new AppPerformance(PerformanceState.Running, AppState.Responsive, 10.5, 1024000, 37, 30, null, 920);
+            var cpu = new AppPerformance(PerformanceState.Running, AppState.Responsive, 10.5, 1024000, 37, 30, null, 920) { Codec = 11 };
             var row = writer.Add(TimedSample.Untimed(new(DateTimeOffset.UtcNow)) with { Performance = cpu }, null);
             await writer.StopAsync();
             Assert.Equal(cpu, Assert.Single(journal.Snapshot().Rows).Performance);
@@ -130,6 +130,7 @@ public sealed class PeerPerformanceTests
             Assert.Equal(920, metrics.GetProperty("ageMs").GetInt64());
             Assert.Equal(10.5, metrics.GetProperty("cpuPercentOfMachine").GetDouble());
             Assert.Equal(30, metrics.GetProperty("gpuEncodePercent").GetDouble());
+            Assert.Equal(11, metrics.GetProperty("gpuCombinedVideoCodecPercent").GetDouble());
             Assert.Equal(JsonValueKind.Null, metrics.GetProperty("gpuDecodePercent").ValueKind);
             Assert.DoesNotContain("pid", metrics.ToString(), StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("WorkingSetBytes", JsonSerializer.Serialize(row.Frame));

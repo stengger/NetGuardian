@@ -168,7 +168,8 @@ internal sealed class JournalPages
             {
                 state = app.State.ToString(), window = app.Window.ToString(), ageMs = app.AgeMs,
                 cpuPercentOfMachine = app.Cpu, workingSetBytes = app.WorkingSetBytes,
-                gpuPeakEnginePercent = app.Peak, gpuEncodePercent = app.Encode, gpuDecodePercent = app.Decode
+                gpuPeakEnginePercent = app.Peak, gpuEncodePercent = app.Encode, gpuDecodePercent = app.Decode,
+                gpuCombinedVideoCodecPercent = app.Codec
             } : null,
             systemProtocol = row.Protocol is { } counters ? new
             {
