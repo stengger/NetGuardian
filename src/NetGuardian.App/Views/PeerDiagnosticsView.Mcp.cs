@@ -95,7 +95,12 @@ public partial class PeerDiagnosticsView
             var reply = await Dispatcher.InvokeAsync(() => PrepareMcpCall(owner, call, token),
                 DispatcherPriority.Background, token).Task.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            return await Task.Run(reply, token).ConfigureAwait(false);
+            var result = await Task.Run(reply, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return await Dispatcher.InvokeAsync(() =>
+                _closed || _mcp == null || McpRead.IsChecked != true ? McpReply.Fail("access_disabled") :
+                !call.ReadOnly && McpControl.IsChecked != true ? McpReply.Fail("control_disabled") : result,
+                DispatcherPriority.Background, token).Task.ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or InvalidOperationException or ArgumentException or OverflowException)
@@ -124,8 +129,18 @@ public partial class PeerDiagnosticsView
                     autoCaptureEnabled = CaptureAnomalies.IsChecked == true, autoCaptureBlocked = _unsaved.Count > 0,
                     phase = status.Phase.ToString(), pending = _recorder.Pending, unsaved = _unsaved.Count,
                     now = DateTimeOffset.UtcNow, current = live, lastRecordedAt = latest?.Local.At,
+                    localSession = _writer?.Session.ToString("N"), lastSequence = _writer?.Sequence,
+                    savedSequence = _writer?.Saved is { } saved && saved.Session == _writer.Session ? (int?)saved.Sequence : null,
+                    writeFailed = _writer?.Failed, dropped = _writer?.Dropped, lastUniquePeerAt = _peerAt,
+                    peerSamplingConfirmed = (bool?)null, peerSavingConfirmed = (bool?)null,
                     limits = PeerReport.Limits
                 }));
+            case "list_sessions":
+            case "read_samples":
+                if (_journal is not { } journal || call.Pages is not { } pages)
+                    return Done(McpReply.Fail("diagnostics_unavailable"));
+                var active = IsSamplingActive ? _writer?.Session : null;
+                return () => pages.Read(call, journal, active, token);
             case "list_clips":
             case "read_clip":
                 return () => PeerReport.History(call, history);

@@ -33,7 +33,7 @@ internal static class PeerReport
         };
     }
 
-    public const string Limits = "速率为网卡总量。Ping -1 表示无响应，null 表示未知。直连探针与远控路径可能不同。收发缺包为滚动窗口，不能逐秒累加。仅摘要或时钟不可靠时不能精确对时。";
+    public const string Limits = "速率为网卡总量。Ping -1 表示未应答或失败，null 表示未知。直连探针与远控路径可能不同。收发缺包为滚动窗口，不能逐秒累加。仅摘要或时钟不可靠时不能精确对时。";
 
     private static object PingStats(IEnumerable<int?> source)
     {

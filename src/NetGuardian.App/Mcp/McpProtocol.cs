@@ -16,6 +16,7 @@ internal sealed record McpReply(object Data, bool IsError = false)
 
 internal sealed record McpCall(string Name, JsonElement Arguments, bool ReadOnly)
 {
+    public JournalPages? Pages { get; init; }
     public int Number(string field, int fallback = 0) =>
         Arguments.TryGetProperty(field, out var value) ? value.GetInt32() : fallback;
 }
@@ -27,7 +28,7 @@ internal static class McpProtocol
         public bool Accepts(JsonElement value) => Type switch
         {
             "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n >= Minimum && n <= Maximum,
-            "string" => value.ValueKind == JsonValueKind.String && Guid.TryParseExact(value.GetString(), "N", out _),
+            "string" => value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 32 } id && Guid.TryParseExact(id, "N", out _),
             "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
             _ => false
         };
@@ -72,6 +73,11 @@ internal static class McpProtocol
             new Parameter("offset", "integer", false, 0, 1000000)),
         new("read_clip", "根据 list_clips 的 id 回放标记前 20 秒、后 10 秒的两端样本。留意是否完整及时间可信度。", true,
             new Parameter("id", "string", true)),
+        new("list_sessions", "列出本机最近一小时已写入的会话、UTC 起点、可查范围和缺口。offset 使用上一页的 nextOffset。", true,
+            new Parameter("offset", "integer", false, 0, 1000000)),
+        new("read_samples", "读取指定会话内已写入的样本。startSeconds 从会话原始起点起算，含起点、不含终点。同连接按 nextAfterSequence 续页。网卡总量和独立探测不能证明应用归属或串流丢包。", true,
+            new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
+            new("seconds", "integer", true, 1, 3600), new("afterSequence", "integer", false, 0, int.MaxValue)),
         new("start_sampling", "开始本机独立诊断，默认 600 秒，连接结束自动停止。存在上一轮内存样本时仅经用户同意再设 replacePrevious=true，已存片段保留。不会连接对端。", false,
             new("seconds", "integer", false, 15, 1800), new("replacePrevious", "boolean")),
         new("stop_sampling", "仅停止本 MCP 会话启动的独立采样。未收齐的标记会提前保存为不完整片段。", false),
@@ -87,6 +93,7 @@ internal static class McpProtocol
     {
         var buffer = new byte[4096];
         var line = new ArrayBufferWriter<byte>();
+        var pages = new JournalPages();
         var initialized = false;
         var ready = false;
         int count;
@@ -105,6 +112,7 @@ internal static class McpProtocol
                 line.Clear();
                 if (response == null) continue;
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(response);
+                token.ThrowIfCancellationRequested();
                 await stream.WriteAsync(bytes, token).ConfigureAwait(false);
                 await stream.WriteAsync("\n"u8.ToArray(), token).ConfigureAwait(false);
             }
@@ -158,7 +166,10 @@ internal static class McpProtocol
                 if (tool == null || !UniqueObject(args) || !tool.Valid(args))
                     return Error(-32602, "Invalid tool or arguments");
                 token.ThrowIfCancellationRequested();
-                var reply = await invoke(new(tool.Name, args, tool.ReadOnly)).ConfigureAwait(false);
+                var reply = await invoke(new(tool.Name, args, tool.ReadOnly) { Pages = pages }).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (tool.Name is "list_sessions" or "read_samples" &&
+                    JsonSerializer.SerializeToUtf8Bytes(id).Length > 1024) return Error(-32602, "Request id too long");
                 return Result(new { isError = reply.IsError, content = new[] { new { type = "text", text = JsonSerializer.Serialize(reply.Data) } } });
             }
         }

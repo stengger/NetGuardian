@@ -18,6 +18,113 @@ namespace NetGuardian.App.Tests;
 public sealed class PeerMcpTests
 {
     [Fact]
+    public void 翻页期间记录过期或查询撤销后不能继续取数()
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-expired-");
+        try
+        {
+            var time = DateTimeOffset.UtcNow;
+            var journal = new DiagnosticJournal(dir.FullName, () => time);
+            var session = Guid.NewGuid();
+            var pages = new JournalPages();
+            var p = TimedProbe.Unknown;
+            var rows = Enumerable.Range(1, 64).Select(i => new JournalEntry(session, i,
+                new(new(time.AddSeconds(i - 64))), null, p, p, p)).ToArray();
+            journal.AppendBatch(rows);
+            McpCall Query(int after) => new("read_samples", JsonSerializer.SerializeToElement(new
+            {
+                id = session.ToString("N"), startSeconds = 0, seconds = 100, afterSequence = after
+            }), true);
+            var first = pages.Read(Query(0), journal, null, CancellationToken.None);
+            var next = JsonSerializer.SerializeToElement(first.Data).GetProperty("nextAfterSequence").GetInt32();
+            Assert.Throws<OperationCanceledException>(() => pages.Read(Query(next), journal, null, new CancellationToken(true)));
+            time = time.AddHours(1);
+            var expired = pages.Read(Query(next), journal, null, CancellationToken.None);
+            Assert.True(expired.IsError);
+            Assert.Contains("snapshot_expired", JsonSerializer.Serialize(expired.Data));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void 历史会话分页冻结末尾并隔离连接且保持旧八条摘要()
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-history-mcp-");
+        try
+        {
+            var t = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var session = Guid.NewGuid();
+            var id = session.ToString("N");
+            var history = new DiagnosticJournal(Path.Combine(dir.FullName, "journal"));
+            var p = TimedProbe.Unknown;
+            var rows = Enumerable.Range(1, 100).Select(i => new JournalEntry(session, i,
+                new(new(t.AddSeconds(i - 1), ExitKind.Ethernet, 1, 2, i <= 12 ? -1 : 10, 12,
+                        Up: i == 1 ? 13_500_000 : 18_625_000),
+                    new(new(t, Cpu: 51), 40, new(0, 30), new(1, 30), false)),
+                null, p, p, p, Started: t)).ToArray();
+            foreach (var part in rows.Chunk(50)) history.AppendBatch(part);
+            history.AppendBatch([rows[0] with { Session = Guid.NewGuid() }]);
+            var old = PeerReport.Analyze(new("analyze_window", JsonSerializer.SerializeToElement(new { }), true),
+                rows.Select(r => r.Frame).ToArray());
+            var summary = JsonSerializer.SerializeToElement(old.Data).GetProperty("window");
+            Assert.Equal(12, summary.GetProperty("candidateCount").GetInt32());
+            Assert.Equal(8, summary.GetProperty("latestCandidates").GetArrayLength());
+            DesktopFixture.Run(window =>
+            {
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.Initialize(dir.FullName, null);
+                view.LocalAddresses = () => ["127.0.0.1"];
+                try
+                {
+                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    using var frames = new UiTransitionWait.FrameRequests(window);
+                    view.McpRead.IsChecked = true;
+                    using var client = new Session();
+                    using var other = new Session();
+                    Assert.False(view.McpControl.IsEnabled && view.McpControl.IsChecked == true);
+                    var listing = JsonSerializer.Deserialize<JsonElement>(client.Call("list_sessions"));
+                    Assert.Equal(2, listing.GetProperty("sessions").GetArrayLength());
+                    Assert.Contains(id, listing.ToString());
+                    client.Call("read_samples", new { id = "../private", startSeconds = 0, seconds = 3600 }, true);
+                    client.Call("read_samples", new { id = " " + id, startSeconds = 0, seconds = 3600 }, true);
+                    client.Call("read_samples", new { id, startSeconds = int.MaxValue, seconds = 1 }, true);
+                    client.Call("read_samples", new { id, startSeconds = 0, seconds = 3601 }, true);
+                    client.Call("read_samples", new { id, startSeconds = 0, seconds = 30, path = "bad" }, true);
+                    int cursor = 0;
+                    var all = new List<int>();
+                    do
+                    {
+                        var page = JsonSerializer.Deserialize<JsonElement>(client.Call("read_samples",
+                            new { id, startSeconds = 0, seconds = 3600, afterSequence = cursor }));
+                        Assert.DoesNotContain(dir.FullName, page.ToString());
+                        Assert.DoesNotContain("127.0.0.1", page.ToString());
+                        Assert.Equal(100, page.GetProperty("throughSequence").GetInt32());
+                        var data = page.GetProperty("samples");
+                        Assert.InRange(data.GetArrayLength(), 1, 60);
+                        all.AddRange(data.EnumerateArray().Select(s => s.GetProperty("sequence").GetInt32()));
+                        if (cursor == 0)
+                        {
+                            Assert.Equal(1, all[0]);
+                            Assert.Contains("\"upMbps\":108", data[0].ToString());
+                            var latest = rows[^1] with { Sequence = 101, Frame = new(new(t.AddSeconds(100))) };
+                            history.AppendBatch([latest]);
+                            var afterSequence = page.GetProperty("nextAfterSequence").GetInt32();
+                            other.Call("read_samples", new { id, startSeconds = 0, seconds = 3600, afterSequence }, true);
+                            client.Call("read_samples", new { id, startSeconds = 1, seconds = 3599, afterSequence }, true);
+                        }
+                        cursor = page.GetProperty("nextAfterSequence").ValueKind == JsonValueKind.Null ? 0 :
+                            page.GetProperty("nextAfterSequence").GetInt32();
+                    } while (cursor > 0 && all.Count <= 100);
+                    Assert.Equal(Enumerable.Range(1, 100), all);
+                    Assert.False(view.IsSamplingActive);
+                }
+                finally { view.Shutdown(); }
+            });
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void 自动写入失败暂停新捕获且停止时重试()
     {
         var folder = Directory.CreateTempSubdirectory("ng-write-");
@@ -391,8 +498,15 @@ public sealed class PeerMcpTests
                 _process.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
                 var tools = Exchange(new { jsonrpc="2.0", id="list", method="tools/list" })
                     .GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-                Assert.Equal(8, tools.Length);
-                Assert.Equal(5, tools.Count(t => t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()));
+                var expected = new[] { "get_status", "analyze_window", "compare_windows", "list_clips", "read_clip",
+                    "list_sessions", "read_samples", "start_sampling", "stop_sampling", "mark_stutter" };
+                Assert.Equal(expected.Order(), tools.Select(t => t.GetProperty("name").GetString()).Order());
+                foreach (var tool in tools)
+                {
+                    var name = tool.GetProperty("name").GetString();
+                    Assert.Equal(name is not ("start_sampling" or "stop_sampling" or "mark_stutter"),
+                        tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+                }
             }
             catch { Dispose(); throw; }
         }
@@ -421,6 +535,7 @@ public sealed class PeerMcpTests
             Assert.True(UiTransitionWait.UntilFrame(() => response.IsCompleted, 4000));
             var line = response.GetAwaiter().GetResult();
             Assert.True(line != null, _process.HasExited ? _process.StandardError.ReadToEnd() : "MCP 已断开");
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(line), 1, 48 * 1024);
             return JsonSerializer.Deserialize<JsonElement>(line);
         }
 

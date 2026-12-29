@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using NetGuardian.Core.PeerDiagnostics;
+
+namespace NetGuardian.App.Mcp;
+
+// 每条管道独享，按请求顺序访问。只缓存分页边界，过期数据不能靠旧游标取回。
+internal sealed class JournalPages
+{
+    private sealed record Query(Guid Id, int Start, int Duration);
+    private sealed record Cursor(int After, int Through, int First, DateTimeOffset Started,
+        DateTimeOffset Issued, int Count);
+    private readonly Dictionary<Query, Cursor> _queries = new();
+    private (Guid Id, int First, int Last)[]? _sessions;
+    private int _offset;
+    private DateTimeOffset _listed;
+    private static McpReply Expired() => McpReply.Fail("snapshot_expired");
+
+    public McpReply Read(McpCall call, DiagnosticJournal journal, Guid? active, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var snapshot = journal.Snapshot();
+        token.ThrowIfCancellationRequested();
+        var sessions = JournalSession.From(snapshot);
+        var now = DateTimeOffset.UtcNow;
+        if (call.Name == "list_sessions")
+        {
+            var offset = call.Number("offset");
+            if (offset == 0)
+            {
+                _sessions = sessions.Select(s => (s.Id, s.First.Sequence, s.Last.Sequence)).ToArray();
+                _listed = now;
+            }
+            else if (_sessions == null || offset != _offset || offset >= _sessions.Length ||
+                     now < _listed || now - _listed > TimeSpan.FromMinutes(5)) return Expired();
+            var byId = sessions.ToDictionary(s => s.Id);
+            var page = new List<object>();
+            foreach (var (id, first, last) in _sessions.Skip(offset).Take(30))
+            {
+                if (!byId.TryGetValue(id, out var session) || first != session.First.Sequence) return Expired();
+                var rows = session.Rows.TakeWhile(r => r.Sequence <= last).ToArray();
+                if (rows.Length == 0 || rows[^1].Sequence != last) return Expired();
+                var frozen = session with { Rows = rows };
+                page.Add(new
+                {
+                    id = id.ToString("N"), startedUtc = session.Started.ToUniversalTime(),
+                    firstUtc = frozen.First.Frame.Local.At.ToUniversalTime(), lastUtc = frozen.Last.Frame.Local.At.ToUniversalTime(),
+                    firstSequence = first, throughSequence = last, count = rows.Length, gaps = frozen.Gaps,
+                    startMissing = first > 1, state = active == id ? "sampling" : session.Closed ? "stopped" : "end_unknown",
+                    peerReadings = rows.Select(r => r.Frame.Direct?.Peer?.At).OfType<DateTimeOffset>().Distinct().Count(),
+                    trafficWindows = rows.Count(r => r.Traffic != null), timedProbes = rows.Count(r => r.AnchorMs != null),
+                    cpuSamples = rows.Count(r => r.Frame.Local.Cpu != null)
+                });
+            }
+            _offset = offset + page.Count;
+            return new(new { sessions = page, nextOffset = _offset < _sessions.Length ? (int?)_offset : null,
+                damaged = snapshot.Damaged, capacityLimited = snapshot.Limited });
+        }
+
+        var key = new Query(Guid.ParseExact(call.Arguments.GetProperty("id").GetString()!, "N"),
+            call.Number("startSeconds"), call.Number("seconds"));
+        if ((long)key.Start + key.Duration > int.MaxValue) return McpReply.Fail("invalid_range");
+        var after = call.Number("afterSequence");
+        var target = sessions.FirstOrDefault(s => s.Id == key.Id);
+        if (target == null) return after == 0 ? McpReply.Fail("session_unavailable") : Expired();
+        var from = target.Started.AddSeconds(key.Start).ToUniversalTime();
+        var until = from.AddSeconds(key.Duration);
+        int through = target.Last.Sequence;
+        var issued = now;
+        Cursor? prior = null;
+        if (after != 0)
+        {
+            if (!_queries.TryGetValue(key, out prior) || prior.After != after || prior.Started != target.Started ||
+                target.First.Sequence > prior.First || target.Last.Sequence < prior.Through ||
+                now < prior.Issued || now - prior.Issued > TimeSpan.FromMinutes(5)) return Expired();
+            through = prior.Through;
+            issued = prior.Issued;
+        }
+        var window = target.Rows.Where(r => r.Sequence <= through && r.Frame.Local.At >= from && r.Frame.Local.At < until).ToArray();
+        if (prior != null && (window.Length != prior.Count || !window.Any(r => r.Sequence == after))) return Expired();
+        if (window.Length == 0) return McpReply.Fail("no_samples");
+        var pageRows = new List<object>();
+        var bytes = 0;
+        int? next = null;
+        var seen = new HashSet<DateTimeOffset>();
+        JournalEntry? previous = null;
+        foreach (var row in window)
+        {
+            token.ThrowIfCancellationRequested();
+            var firstPeer = row.Frame.Direct?.Peer is { } peer && seen.Add(peer.At);
+            if (row.Sequence > after)
+            {
+                var data = Describe(row, previous, firstPeer);
+                // 线上结果是嵌套 JSON 字符串，按实际二次转义后的 UTF-8 字节数预留响应头。
+                bytes += JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Serialize(data)).Length + 1;
+                if (pageRows.Count == 60 || bytes > 44 * 1024)
+                {
+                    if (pageRows.Count == 0) return McpReply.Fail("sample_too_large");
+                    next = previous!.Sequence;
+                    break;
+                }
+                pageRows.Add(data);
+            }
+            previous = row;
+        }
+        _queries.Remove(key);
+        if (next is { } cursor)
+        {
+            if (_queries.Count >= 8) _queries.Remove(_queries.MinBy(p => p.Value.Issued).Key);
+            _queries[key] = new(cursor, through, window[0].Sequence, target.Started, issued, window.Length);
+        }
+        return new(new
+        {
+            id = target.Id.ToString("N"), startUtc = from, endExclusiveUtc = until,
+            firstUtc = window[0].Frame.Local.At.ToUniversalTime(), lastUtc = window[^1].Frame.Local.At.ToUniversalTime(),
+            throughSequence = through, samples = pageRows, nextAfterSequence = next, damaged = snapshot.Damaged,
+            capacityLimited = snapshot.Limited, limits = PeerReport.Limits
+        });
+    }
+
+    private static object Describe(JournalEntry row, JournalEntry? previous, bool firstPeer)
+    {
+        static object Probe(TimedProbe probe) => new
+        {
+            outcome = probe.Outcome.ToString(), startMs = probe.Window?.StartMs,
+            endMs = probe.Window?.EndMs, rttMs = probe.RttMs
+        };
+        bool? Overlap(TimedProbe? probe) => previous == null || row.Sequence - previous.Sequence != 1 ? null :
+            SampleWindow.Matches(row.Session, row.Frame.Local.Route, row.Traffic,
+                previous.Session, previous.Frame.Local.Route, probe?.Window);
+        return new
+        {
+            sequence = row.Sequence, frame = PeerReport.Describe(row.Frame), uniquePeerInWindow = firstPeer,
+            gapBefore = previous == null ? (bool?)null : row.Sequence - previous.Sequence != 1 ||
+                (row.Frame.Local.At - previous.Frame.Local.At).TotalSeconds > 2.5,
+            anchorMs = row.AnchorMs, trafficStartMs = row.Traffic?.StartMs, trafficEndMs = row.Traffic?.EndMs,
+            gateway = Probe(row.Gateway), publicA = Probe(row.PublicA), publicB = Probe(row.PublicB),
+            trafficOverlapsPreviousProbe = new { gateway = Overlap(previous?.Gateway),
+                publicA = Overlap(previous?.PublicA), publicB = Overlap(previous?.PublicB) }
+        };
+    }
+}
