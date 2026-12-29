@@ -3,11 +3,19 @@ namespace NetGuardian.Core.PeerDiagnostics;
 public sealed record MetricRange(double Min, double Max);
 public sealed record TimelineCell(int Column, MetricRange? Upload, MetricRange? Download, MetricRange? ProcessUpload,
     MetricRange? Response, MetricRange? Cpu, MetricRange? AppCpu, MetricRange? Gpu, int Timeouts, bool Load,
-    bool Marked, bool SystemEvent);
+    bool Marked, bool SystemEvent, int ValidProbes, int MissingProbes)
+{
+    public MetricRange? TimeoutRange => ValidProbes > 0 ? new(0, Timeouts) : null;
+}
 
 public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, TimelineCell[][] Segments,
     int[] Markers, int[] Events)
 {
+    private IEnumerable<TimelineCell> Cells => Segments.SelectMany(s => s);
+    public int ValidProbes => Cells.Sum(c => c.ValidProbes);
+    public int MissingProbes => Cells.Sum(c => c.MissingProbes);
+    public int TotalTimeouts => Cells.Sum(c => c.Timeouts);
+
     public static DiagnosticTimeline Build(JournalEntry[] rows, int columns, DateTimeOffset[] marks,
         DateTimeOffset[] events, IReadOnlyDictionary<DateTimeOffset, long>? measuredProcessBytes = null)
     {
@@ -28,6 +36,8 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
         TimelineCell Cell(IGrouping<int, JournalEntry> group)
         {
             var probes = group.SelectMany(row => new[] { row.PublicA, row.PublicB }).ToArray();
+            var valid = probes.Count(p => p.Outcome is ProbeOutcome.Reply or ProbeOutcome.TimedOut
+                or ProbeOutcome.Unreachable or ProbeOutcome.OtherStatus);
             return new(group.Key,
                 Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Up * 8d / 1_000_000 : null)),
                 Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Down * 8d / 1_000_000 : null)),
@@ -38,7 +48,7 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
                 Span(group.Select(r => (double?)r.Frame.Local.Cpu)),
                 Span(group.Select(r => r.Performance?.Cpu)), Span(group.Select(r => r.Performance?.Peak)),
                 probes.Count(p => p.Outcome == ProbeOutcome.TimedOut), group.First().SpeedTest != null,
-                markers.Contains(group.Key), system.Contains(group.Key));
+                markers.Contains(group.Key), system.Contains(group.Key), valid, probes.Length - valid);
         }
         var segments = new List<TimelineCell[]>();
         int first = 0;

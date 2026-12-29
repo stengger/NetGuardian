@@ -36,11 +36,11 @@ public sealed class PeerTrendChart : FrameworkElement
             dc.DrawText(run, new Point(right ? x - run.Width : x, y));
         }
         const double left = 125;
-        var right = ActualWidth - 92;
+        var right = ActualWidth - 109;
         double X(int col) => left + (right - left) * col / Math.Max(1, line.Columns - 1);
         var all = line.Segments.SelectMany(segment => segment).ToArray();
         string T(string zh, string en) => _english ? en : zh;
-        Text(T("各行峰值", "Peak per row"), ActualWidth, 0, true);
+        Text(T("峰值 / 超时合计", "Peak / total"), ActualWidth, 0, true);
         Text(line.Summary.First.ToLocalTime().ToString("HH:mm:ss"), left, 0);
         Text(line.Summary.Last.ToLocalTime().ToString("HH:mm:ss"), right, 0, true);
         foreach (var segment in line.Segments.Where(s => s[0].Load))
@@ -51,12 +51,12 @@ public sealed class PeerTrendChart : FrameworkElement
         foreach (var point in line.Events) dc.DrawLine(new Pen(warning, 1), new(X(point), 20), new(X(point), 224));
         foreach (var point in line.Markers) dc.DrawLine(new Pen(ink, 1) { DashStyle = DashStyles.Dash }, new(X(point), 20), new(X(point), 224));
         int band = 0;
-        void Plot(string title, Func<TimelineCell, MetricRange?> read, string unit, bool percent = false)
+        void Plot(string title, Func<TimelineCell, MetricRange?> read, string unit, bool percent = false, string? total = null)
         {
             double top = 23 + band++ * 25, bottom = top + 18;
             Text(title, 0, top);
             var peak = all.Max(c => read(c)?.Max);
-            Text(peak.HasValue ? $"{peak:0.#} {unit}" : "—", ActualWidth, top, true);
+            Text(total ?? (peak.HasValue ? $"{peak:0.#} {unit}" : T("无数据", "No data")), ActualWidth, top, true);
             dc.PushOpacity(.16);
             dc.DrawLine(new Pen(ink, 1), new(left, bottom), new(right, bottom));
             dc.Pop();
@@ -79,11 +79,10 @@ public sealed class PeerTrendChart : FrameworkElement
         Plot(T("网卡下载", "Adapter down"), c => c.Download, "Mbps");
         Plot(T("进程上传", "App upload"), c => c.ProcessUpload, "Mbps");
         Plot(T("公网回复", "Public Ping"), c => c.Response, "ms");
-        Plot(T("公网超时", "Timeouts"), c => c.Timeouts == 0 ? null : new(0, c.Timeouts), T("次", "hits"));
+        Plot(T("公网超时 / 有效", "Timeouts / valid"), c => c.TimeoutRange, "",
+            total: line.ValidProbes == 0 ? T("无有效探测", "No valid probes") : $"{line.TotalTimeouts} / {line.ValidProbes}");
         Plot(T("整机 CPU", "System CPU"), c => c.Cpu, "%", true);
         Plot(T("应用 CPU", "App CPU"), c => c.AppCpu, "%", true);
         Plot(T("应用 GPU 峰值", "App GPU peak"), c => c.Gpu, "%", true);
-        Text(T("断线表示缺测或换出口   ·   虚线为片段标记   ·   竖实线为系统事件   ·   顶部粗线为测速",
-            "Gaps or route changes break lines. Dashed markers · Solid events · Top bar for speed tests"), 0, 230);
     }
 }

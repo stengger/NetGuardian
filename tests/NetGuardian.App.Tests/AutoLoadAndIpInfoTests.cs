@@ -218,6 +218,14 @@ public sealed class AutoLoadAndIpInfoTests
                 Core.Diagnostics.FaultLayerConclusion.Healthy,
                 ["MultiTargetHintHealthy"]);
             view.SetReport(sampleReport, labels);
+            var hint = (TextBlock)view.FindName("ConclusionHintText");
+            Assert.Contains("2", hint.Text);
+            Assert.Contains(labels.T("MultiTargetLayerGateway"), hint.Text);
+            Assert.Contains("DNS", hint.Text);
+            Assert.DoesNotContain(labels.T("MultiTargetLayerPublic"), hint.Text);
+            Assert.DoesNotContain(labels.T("MultiTargetLayerCustom"), hint.Text);
+            Assert.Contains(hint.Text, view.RedactedSummary);
+            Assert.DoesNotContain("192.168.31.1", view.RedactedSummary);
 
             DesktopFixture.Layout(window, width, height);
             UiTransitionWait.Settle(window);
@@ -231,6 +239,34 @@ public sealed class AutoLoadAndIpInfoTests
             Assert.False(autoBounds.IntersectsWith(runBounds), $"自动检测开关与运行按钮重叠：{autoBounds} vs {runBounds}");
             Assert.InRange(autoBounds.Right, 1, window.ActualWidth);
             DesktopFixture.Save(window, $"multitarget-autoload-{theme}-{language}.png");
+
+            var gateway = sampleReport.Outcomes[0];
+            var dns = sampleReport.Outcomes[1];
+            var silent = gateway with { Ping = gateway.Ping with { Received = 0, PacketLossPercent = 100 } };
+            var reference = dns with { Spec = dns.Spec with { IsPublicReference = true } };
+            void Display(params Core.Diagnostics.TargetDiagnosticOutcome[] outcomes)
+            {
+                var (conclusion, keys) = Core.Diagnostics.MultiTargetDiagnosticService.ClassifyFaultLayer(outcomes);
+                view.SetReport(sampleReport with { Outcomes = outcomes, Conclusion = conclusion, HintKeys = keys }, labels);
+            }
+            Display(silent, reference);
+            Assert.Contains(labels.T("MultiTargetHintGatewayIcmpBlocked"), hint.Text);
+            Assert.Contains("1", hint.Text);
+            Assert.DoesNotContain("2", hint.Text);
+            Assert.Contains(hint.Text, view.RedactedSummary);
+            var custom = dns with { Spec = dns.Spec with { Kind = Core.Diagnostics.DiagnosticTargetKind.CustomHost, Label = "private-app" } };
+            Display(gateway, dns, custom);
+            Assert.Contains("3", hint.Text);
+            Assert.Contains(labels.T("MultiTargetLayerCustom"), hint.Text);
+            Assert.DoesNotContain("private-app", view.RedactedSummary);
+            Display(gateway, custom with { Ping = silent.Ping, HttpReachable = true, HttpStatusCode = 200 });
+            Assert.Contains(labels.T("MultiTargetHintIcmpBlocked"), hint.Text);
+            Display(gateway, custom with { Spec = custom.Spec with { PingHost = "test.invalid" }, ResolvedAddress = null });
+            Assert.Contains(labels.T("MultiTargetHintDnsIssue"), hint.Text);
+            Display();
+            Assert.Equal(labels.T("MultiTargetHintNoTargets"), hint.Text);
+            view.SetReport(null, labels);
+            Assert.Empty(view.RedactedSummary);
         }, theme);
     }
 

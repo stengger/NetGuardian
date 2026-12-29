@@ -12,6 +12,7 @@ internal static class PeerInsights
         var summary = line.Summary;
         var a = summary.Analysis;
         var time = $"{summary.First.ToLocalTime():yyyy-MM-dd HH:mm:ss} – {summary.Last.ToLocalTime():HH:mm:ss}";
+        var probes = line.ValidProbes == 0 ? T("无有效探测", "No valid probes") : $"{line.TotalTimeouts} / {line.ValidProbes}";
         var next = a.UniquePeerSamples == 0
             ? T("保持设备和画面设置不变，两端同时采样，再各标记一次流畅与卡顿时段。",
                 "Keep devices and video settings fixed. Sample both ends and mark smooth and stuttering intervals.")
@@ -22,6 +23,8 @@ internal static class PeerInsights
                 $"Local history   {time}   ·   Samples {summary.Count}   ·   Gaps {summary.Gaps}"),
             T($"观察   网卡平均上传 {Rate(summary.MeanUpMbps)}，下载 {Rate(summary.MeanDownMbps)}。公网 Ping 回复 P95 {summary.ProbeP95Ms?.ToString() ?? "—"} ms。",
                 $"Observed   Adapter mean upload {Rate(summary.MeanUpMbps)}, download {Rate(summary.MeanDownMbps)}. Public Ping reply P95 {summary.ProbeP95Ms?.ToString() ?? "—"} ms."),
+            T($"全段   公网超时 / 有效探测 {probes}，缺测或失败 {line.MissingProbes} 次。含测速时段。",
+                $"Full range   Public timeouts / valid probes {probes}, missing or failed {line.MissingProbes}. Includes speed tests."),
             T($"证据   可配准 {a.Matched} 组。高上传伴异常 {a.HighWithIssue} 组，其他上传伴异常 {a.OtherWithIssue} 组。异常时最高上传 {Rate(a.IssuePeakMbps)}。",
                 $"Evidence   {a.Matched} matched groups. Anomalies with high upload {a.HighWithIssue}, other upload {a.OtherWithIssue}. Peak during anomalies {Rate(a.IssuePeakMbps)}."),
             T($"反例   高上传且两个公网响应均低于 100 ms 有 {a.HighWithReplies} 组，最高上传 {Rate(a.CounterexamplePeakMbps)}。",

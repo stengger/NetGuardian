@@ -6,6 +6,28 @@ namespace NetGuardian.Tests;
 public sealed class DiagnosticTimelineTests
 {
     [Fact]
+    public void 公网超时分母排除失败未发出和未知且降采样不改变总数()
+    {
+        var rows = Enumerable.Range(1, 5).Select(i => EvidenceAnalysisTests.Row(i, 1000, i == 5)).ToArray();
+        rows[1] = rows[1] with { PublicA = TimedProbe.Unknown, PublicB = new(null, ProbeOutcome.NotSent, null) };
+        rows[2] = rows[2] with { PublicA = new(new(3000, 3001), ProbeOutcome.Unreachable, null),
+            PublicB = new(new(3000, 3001), ProbeOutcome.Failed, null) };
+        rows[3] = rows[3] with { PublicA = new(new(4000, 4001), ProbeOutcome.OtherStatus, null) };
+        foreach (var width in new[] { 1, 10 })
+        {
+            var line = DiagnosticTimeline.Build(rows, width, [], []);
+            Assert.Equal(7, line.ValidProbes);
+            Assert.Equal(3, line.MissingProbes);
+            Assert.Equal(2, line.TotalTimeouts);
+            if (width == 1) continue;
+            var cells = Assert.Single(line.Segments);
+            Assert.Equal(0, cells[0].TimeoutRange!.Max);
+            Assert.Null(cells[1].TimeoutRange);
+            Assert.Equal(1, cells[2].ValidProbes);
+        }
+    }
+
+    [Fact]
     public void 降采样保留极值缺口与标记不伪造进程或硬件读数()
     {
         var rows = Enumerable.Range(1, 120).Where(i => i is < 30 or > 60)

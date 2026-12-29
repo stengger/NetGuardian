@@ -42,7 +42,7 @@ public partial class PeerInsightsView : UserControl
     private void ClearResult()
     {
         _canSave = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
-        Report.Text = Message.Text = Status.Text = "";
+        Legend.Text = Report.Text = Message.Text = Status.Text = "";
         Chart.Display(null, _english);
         AutomationProperties.SetName(Chart, "");
         Baselines.ItemsSource = null;
@@ -146,6 +146,8 @@ public partial class PeerInsightsView : UserControl
             });
             if (gen != _generation) return;
             Chart.Display(result.Line, _english);
+            Legend.Text = T("各行刻度独立，断线表示缺测或换出口。虚线为标记，竖实线为系统事件，顶部粗线为测速。",
+                "Rows use independent scales. Gaps or route changes break lines. Dashed marks · Solid events · Top bar for speed tests.");
             Report.Text = PeerInsights.Report(result.Line, _english);
             AutomationProperties.SetName(Chart, Report.Text);
             Copy.IsEnabled = true;

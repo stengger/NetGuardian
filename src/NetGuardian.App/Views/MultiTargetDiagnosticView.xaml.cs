@@ -152,7 +152,7 @@ public partial class MultiTargetDiagnosticView : UserControl
 
         ConclusionBanner.Visibility = Visibility.Visible;
         ConclusionTitleText.Text = ConclusionTitle(_report.Conclusion);
-        ConclusionHintText.Text = string.Join(" ", _report.HintKeys.Select(key => _localizer.T(key)));
+        ConclusionHintText.Text = FormatHints(_report);
         ApplyConclusionVisual(_report.Conclusion);
 
         foreach (var item in _report.Outcomes)
@@ -212,11 +212,21 @@ public partial class MultiTargetDiagnosticView : UserControl
         ConclusionBanner.SetResourceReference(Border.BorderBrushProperty, brushKey);
     }
 
+    private string FormatHints(MultiTargetDiagnosticReport report)
+    {
+        // 网关可能屏蔽 ICMP。这种情况下，健康结论只覆盖确有回复的目标。
+        var responding = report.Outcomes.Where(o => o.Ping.Received > 0).ToArray();
+        var layers = responding.Select(o => LayerLabel(o.Spec.Kind)).Distinct();
+        var labels = string.Join(_localizer.Language == "zh-CN" ? "、" : ", ", layers);
+        return string.Join(" ", report.HintKeys.Select(key => key == "MultiTargetHintHealthy"
+            ? string.Format(_localizer.T(key), responding.Length, labels) : _localizer.T(key)));
+    }
+
     private string BuildRedactedSummary(MultiTargetDiagnosticReport report)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"NetGuardian · {_localizer.T("MultiTargetTab")}");
-        sb.AppendLine($"{ConclusionTitle(report.Conclusion)} — {ConclusionHintText.Text}");
+        sb.AppendLine($"{ConclusionTitle(report.Conclusion)} — {FormatHints(report)}");
         var idx = 1;
         foreach (var item in report.Outcomes)
         {

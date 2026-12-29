@@ -68,6 +68,9 @@ public sealed class PeerInsightsViewTests
                     Assert.Contains("108.0", panel.Report.Text);
                     Assert.DoesNotContain(dir.FullName, panel.Report.Text);
                     Assert.NotNull(panel.Chart.Line);
+                    Assert.Contains("4 / 114", panel.Report.Text);
+                    var legend = Assert.IsType<TextBlock>(panel.FindName("Legend"));
+                    Assert.Contains(english ? "independent" : "刻度独立", legend.Text);
                     UiTransitionWait.Settle(window);
                     view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset +
                         panel.Section.TranslatePoint(new Point(), view.Scroll).Y);
@@ -75,6 +78,19 @@ public sealed class PeerInsightsViewTests
                     Assert.InRange(panel.Chart.TranslatePoint(new Point(), view.Scroll).Y, 0, view.Scroll.ViewportHeight - panel.Chart.ActualHeight);
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"trends-{theme}-{english}.png");
+                    var original = panel.Chart.Line;
+                    var good = rows.Where(r => r.PublicA.Outcome == ProbeOutcome.Reply).ToArray();
+                    var zero = DiagnosticTimeline.Build(good, 20, [], []);
+                    Assert.Contains("0 / 110", PeerInsights.Report(zero, english));
+                    panel.Chart.Display(zero, english);
+                    panel.Report.Text = PeerInsights.Report(zero, english);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"trends-zero-{theme}-{english}.png");
+                    var missing = DiagnosticTimeline.Build(rows.Select(r => r with
+                        { PublicA = TimedProbe.Unknown, PublicB = new(null, ProbeOutcome.NotSent, null) }).ToArray(), 20, [], []);
+                    Assert.Contains(english ? "No valid probes" : "无有效探测", PeerInsights.Report(missing, english));
+                    panel.Chart.Display(original, english);
+                    panel.Report.Text = PeerInsights.Report(original, english);
                     panel.TagSection.IsExpanded = true;
                     panel.Feeling.SelectedIndex = 1;
                     panel.Screens.SelectedIndex = 1;
