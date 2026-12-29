@@ -63,4 +63,18 @@ public sealed class DiagnosticTimelineTests
         Assert.Equal(10, sampled[3].AppCpu!.Max);
         Assert.Throws<InvalidDataException>(() => DiagnosticTimeline.Build([], 100, [], []));
     }
+
+    [Fact]
+    public void 进程流量按实测样本计算且合并列不能跨越缺测秒连线()
+    {
+        var rows = Enumerable.Range(1, 5).Select(i => EvidenceAnalysisTests.Row(i, 1000)).ToArray();
+        var measured = new Dictionary<DateTimeOffset,long> {
+            [rows[0].Frame.Local.At] = 0, [rows[2].Frame.Local.At] = 12_500_000,
+            [rows[3].Frame.Local.At] = -1, [rows[4].Frame.Local.At] = 10 };
+        var line = DiagnosticTimeline.Build(rows,1,[],[],measured);
+        Assert.Equal(3,line.ProcessReadings);
+        var cell = Assert.Single(Assert.Single(line.Segments));
+        Assert.Equal(new MetricRange(0,100),cell.ProcessUpload);
+        Assert.True(cell.ProcessGap);
+    }
 }

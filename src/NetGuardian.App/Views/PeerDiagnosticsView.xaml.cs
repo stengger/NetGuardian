@@ -745,7 +745,7 @@ public partial class PeerDiagnosticsView : UserControl
     }
 
     private void BindInsights() => Insights.Bind(_replayRows, _experiments, _journal, _history,
-        _events?.Events.Select(e => e.At).ToArray() ?? [], _english);
+        _events?.Events.Select(e => e.At).ToArray() ?? [], _english, _traffic);
 
     private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {

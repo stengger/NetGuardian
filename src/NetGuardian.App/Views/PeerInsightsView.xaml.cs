@@ -18,6 +18,7 @@ public partial class PeerInsightsView : UserControl
     private ExperimentStore? _store;
     private DiagnosticJournal? _journal;
     private ClipStore? _clips;
+    private TrafficJournal? _traffic;
     private DateTimeOffset[] _events = [];
     private int _generation;
     private bool _english, _binding, _saving, _canSave;
@@ -49,7 +50,7 @@ public partial class PeerInsightsView : UserControl
     }
 
     internal void Bind(JournalEntry[]? rows, ExperimentStore? store, DiagnosticJournal? journal,
-        ClipStore? clips, DateTimeOffset[] events, bool english)
+        ClipStore? clips, DateTimeOffset[] events, bool english, TrafficJournal? traffic = null)
     {
         _generation++;
         _binding = true;
@@ -58,6 +59,7 @@ public partial class PeerInsightsView : UserControl
         _store = store;
         _journal = journal;
         _clips = clips;
+        _traffic = traffic;
         _events = events;
         _english = english;
         ClearResult();
@@ -121,6 +123,7 @@ public partial class PeerInsightsView : UserControl
         var columns = (int)Math.Clamp(ActualWidth - 240, 80, 1024);
         var events = _events;
         var clips = _clips;
+        var traffic = _traffic;
         ClearResult();
         Status.Text = T("正在核对记录…", "Checking history…");
         try
@@ -134,7 +137,7 @@ public partial class PeerInsightsView : UserControl
                 var marks = (clips?.ReadOnlyHistory() ?? []).Select(f => f.Name.Split('-').ElementAtOrDefault(1))
                     .Where(s => long.TryParse(s, out var ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks)
                     .Select(s => new DateTimeOffset(long.Parse(s!, CultureInfo.InvariantCulture), TimeSpan.Zero)).ToArray();
-                var line = DiagnosticTimeline.Build(selected, columns, marks, events);
+                var line = PeerInsights.Timeline(selected, columns, marks, events, traffic);
                 try
                 {
                     var stored = store.Read();

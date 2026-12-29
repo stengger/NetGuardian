@@ -116,7 +116,9 @@ public sealed class PeerMcpTests
                     client.Call("rank_traffic",new { seconds = 60, capture = true },true);
                     client.Call("start_traffic",new { seconds = 60 },true);
                     client.Call("stop_traffic",new { },true);
-                    Assert.Contains("Unmatched", client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120 }));
+                    var analysis = client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120 });
+                    Assert.Contains("Unmatched",analysis);
+                    Assert.Equal(2,JsonSerializer.Deserialize<JsonElement>(analysis).GetProperty("ProcessReadings").GetInt32());
                     Assert.Contains("items", client.Call("list_experiments"));
                     client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120, path = "bad" }, true);
                     client.Call("compare_experiments", new { first = id, second = "../private" }, true);

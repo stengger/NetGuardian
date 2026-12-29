@@ -51,7 +51,7 @@ public sealed class PeerTrendChart : FrameworkElement
         foreach (var point in line.Events) dc.DrawLine(new Pen(warning, 1), new(X(point), 20), new(X(point), 224));
         foreach (var point in line.Markers) dc.DrawLine(new Pen(ink, 1) { DashStyle = DashStyles.Dash }, new(X(point), 20), new(X(point), 224));
         int band = 0;
-        void Plot(string title, Func<TimelineCell, MetricRange?> read, string unit, bool percent = false, string? total = null)
+        void Plot(string title, Func<TimelineCell, MetricRange?> read, string unit, bool percent = false, string? total = null, bool process = false)
         {
             double top = 23 + band++ * 25, bottom = top + 18;
             Text(title, 0, top);
@@ -69,15 +69,16 @@ public sealed class PeerTrendChart : FrameworkElement
                 {
                     if (read(cell) is not { } range) { previous = null; continue; }
                     var point = new Point(X(cell.Column), bottom - 17 * range.Max / scale);
+                    if (process && cell.ProcessGap) previous = null;
                     if (previous.HasValue) dc.DrawLine(pen, previous.Value, point);
                     dc.DrawLine(pen, point, new(point.X, Math.Max(point.Y + 1, bottom - 17 * range.Min / scale)));
-                    previous = point;
+                    previous = process && cell.ProcessGap ? null : point;
                 }
             }
         }
         Plot(T("网卡上传", "Adapter up"), c => c.Upload, "Mbps");
         Plot(T("网卡下载", "Adapter down"), c => c.Download, "Mbps");
-        Plot(T("进程上传", "App upload"), c => c.ProcessUpload, "Mbps");
+        Plot(T("进程发送合计", "Processes sent"), c => c.ProcessUpload, "Mbps", process: true);
         Plot(T("公网回复", "Public Ping"), c => c.Response, "ms");
         Plot(T("公网超时 / 有效", "Timeouts / valid"), c => c.TimeoutRange, "",
             total: line.ValidProbes == 0 ? T("无有效探测", "No valid probes") : $"{line.TotalTimeouts} / {line.ValidProbes}");

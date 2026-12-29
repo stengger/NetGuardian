@@ -146,7 +146,8 @@ public partial class PeerDiagnosticsView
             case "analyze_history":
                 if (_journal is not { } local || _experiments is not { } stored)
                     return Done(McpReply.Fail("diagnostics_unavailable"));
-                return () => ExperimentQueries.Read(call, local, stored, token);
+                var processHistory = _traffic;
+                return () => ExperimentQueries.Read(call, local, stored, token, processHistory);
             case "read_system_events":
             case "list_sessions":
             case "read_samples":

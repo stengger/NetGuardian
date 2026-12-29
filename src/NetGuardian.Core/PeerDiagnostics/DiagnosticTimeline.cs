@@ -5,6 +5,8 @@ public sealed record TimelineCell(int Column, MetricRange? Upload, MetricRange? 
     MetricRange? Response, MetricRange? Cpu, MetricRange? AppCpu, MetricRange? Gpu, int Timeouts, bool Load,
     bool Marked, bool SystemEvent, int ValidProbes, int MissingProbes)
 {
+    public int MeasuredProcesses { get; init; }
+    public bool ProcessGap { get; init; }
     public MetricRange? TimeoutRange => ValidProbes > 0 ? new(0, Timeouts) : null;
 }
 
@@ -12,6 +14,9 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
     int[] Markers, int[] Events)
 {
     private IEnumerable<TimelineCell> Cells => Segments.SelectMany(s => s);
+    public int ProcessReadings => Cells.Sum(c => c.MeasuredProcesses);
+    public double? ProcessPeak => Cells.Max(c => c.ProcessUpload?.Max);
+    public bool TrafficLimited { get; init; }
     public int ValidProbes => Cells.Sum(c => c.ValidProbes);
     public int MissingProbes => Cells.Sum(c => c.MissingProbes);
     public int TotalTimeouts => Cells.Sum(c => c.Timeouts);
@@ -35,20 +40,22 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
         }
         TimelineCell Cell(IGrouping<int, JournalEntry> group)
         {
+            var measured = group.Select(r => measuredProcessBytes != null &&
+                measuredProcessBytes.TryGetValue(r.Frame.Local.At, out var bytes) && bytes >= 0
+                ? bytes * 8d / 1_000_000 : (double?)null).ToArray();
             var probes = group.SelectMany(row => new[] { row.PublicA, row.PublicB }).ToArray();
             var valid = probes.Count(p => p.Outcome is ProbeOutcome.Reply or ProbeOutcome.TimedOut
                 or ProbeOutcome.Unreachable or ProbeOutcome.OtherStatus);
             return new(group.Key,
                 Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Up * 8d / 1_000_000 : null)),
                 Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Down * 8d / 1_000_000 : null)),
-                Span(group.Select(r => measuredProcessBytes != null &&
-                    measuredProcessBytes.TryGetValue(r.Frame.Local.At, out var bytes) && bytes >= 0
-                    ? bytes * 8d / 1_000_000 : (double?)null)),
+                Span(measured),
                 Span(probes.Where(p => p.Outcome == ProbeOutcome.Reply).Select(p => (double?)p.RttMs)),
                 Span(group.Select(r => (double?)r.Frame.Local.Cpu)),
                 Span(group.Select(r => r.Performance?.Cpu)), Span(group.Select(r => r.Performance?.Peak)),
                 probes.Count(p => p.Outcome == ProbeOutcome.TimedOut), group.First().SpeedTest != null,
-                markers.Contains(group.Key), system.Contains(group.Key), valid, probes.Length - valid);
+                markers.Contains(group.Key), system.Contains(group.Key), valid, probes.Length - valid)
+                { MeasuredProcesses = measured.Count(n => n.HasValue), ProcessGap = measured.Any(n => !n.HasValue) };
         }
         var segments = new List<TimelineCell[]>();
         int first = 0;

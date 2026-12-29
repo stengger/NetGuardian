@@ -8,7 +8,8 @@ namespace NetGuardian.App.Mcp;
 
 internal static class ExperimentQueries
 {
-    public static McpReply Read(McpCall call, DiagnosticJournal journal, ExperimentStore store, CancellationToken token)
+    public static McpReply Read(McpCall call, DiagnosticJournal journal, ExperimentStore store, CancellationToken token,
+        TrafficJournal? traffic = null)
     {
         if (!call.ReadOnly || call.Name is not ("analyze_history" or "list_experiments" or "compare_experiments"))
             return McpReply.Fail("unknown_tool");
@@ -29,12 +30,12 @@ internal static class ExperimentQueries
             var until = from.AddSeconds(seconds);
             var window = session.Rows.Where(r => r.Frame.Local.At >= from && r.Frame.Local.At < until).ToArray();
             if (window.Length == 0) return McpReply.Fail("no_samples");
-            var line = DiagnosticTimeline.Build(window, 80, [], []);
+            var line = PeerInsights.Timeline(window, 80, [], [], traffic);
             token.ThrowIfCancellationRequested();
             return new(new
             {
                 startUtc = from, endExclusiveUtc = until, first = line.Summary.First, last = line.Summary.Last,
-                line.Summary.Analysis, line.Summary.Gaps, snapshot.Damaged, snapshot.Limited,
+                line.Summary.Analysis, line.Summary.Gaps, line.ProcessReadings, line.TrafficLimited, snapshot.Damaged, snapshot.Limited,
                 report = PeerInsights.Report(line, false), limits = PeerReport.Limits
             });
         }

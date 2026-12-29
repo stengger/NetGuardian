@@ -43,6 +43,15 @@ public sealed class PeerInsightsViewTests
                 };
             }).ToArray();
             new DiagnosticJournal(Path.Combine(dir.FullName, "journal")).AppendBatch(rows, id);
+            var detail = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
+            var capture = Guid.NewGuid();
+            var second = DateTimeOffset.FromUnixTimeSeconds(start.ToUnixTimeSeconds());
+            for (int i = 0; i < 60; i += 5)
+            {
+                if (i is 15 or 25) continue;
+                detail.Append(id,Enumerable.Range(i,5).Select(n => new AppTrafficSecond(capture,second.AddSeconds(n),
+                    TrafficQuality.Measured, [new(1,0,n == 12 ? 12_500_000 : 300_000 + n * 12000,0,0,0)])).ToArray());
+            }
             DesktopFixture.Run(window =>
             {
                 if (theme == ApplicationTheme.HighContrast)
@@ -56,7 +65,7 @@ public sealed class PeerInsightsViewTests
                 view.SetLanguage(english);
                 try
                 {
-                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    PanelNavigationPresenter.Show(window, "PeerToolsTab", text);
                     DesktopFixture.Layout(window, width, 760);
                     using var frames = new UiTransitionWait.FrameRequests(window);
                     view.JournalPanel.IsExpanded = true;
@@ -69,6 +78,11 @@ public sealed class PeerInsightsViewTests
                     Assert.DoesNotContain(dir.FullName, panel.Report.Text);
                     Assert.NotNull(panel.Chart.Line);
                     Assert.Contains("4 / 114", panel.Report.Text);
+                    Assert.Contains("100.0 Mbps", panel.Report.Text);
+                    Assert.Contains(english ? "process" : "进程",panel.Report.Text);
+                    Assert.Equal(100, panel.Chart.Line.Segments.SelectMany(s => s).Max(c => c.ProcessUpload?.Max));
+                    Assert.Contains(panel.Chart.Line.Segments.SelectMany(s => s),c => c.ProcessUpload == null);
+                    Assert.DoesNotContain(capture.ToString("N"),panel.Report.Text);
                     var legend = Assert.IsType<TextBlock>(panel.FindName("Legend"));
                     Assert.Contains(english ? "independent" : "刻度独立", legend.Text);
                     UiTransitionWait.Settle(window);
