@@ -36,6 +36,7 @@ internal static class ExperimentQueries
             {
                 startUtc = from, endExclusiveUtc = until, first = line.Summary.First, last = line.Summary.Last,
                 line.Summary.Analysis, line.Summary.Gaps, line.ProcessReadings, line.TrafficLimited, snapshot.Damaged, snapshot.Limited,
+                uplink = line.Uplink, processProtocol = line.ProcessProtocol,
                 report = PeerInsights.Report(line, false), limits = PeerReport.Limits
             });
         }

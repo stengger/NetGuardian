@@ -14,6 +14,20 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class PeerInsightsViewTests
 {
+    [Fact]
+    public void 只有调用失败的分档保留缺口而不显示零分母()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var probe = new TimedProbe(new(0,400),ProbeOutcome.Failed,null);
+        var row = new JournalEntry(Guid.NewGuid(),1,new(new(at,ExitKind.Ethernet,1)),
+            null,TimedProbe.Unknown,probe,probe,0,at) { ProbeTraffic=new(new(0,400),100_000) };
+        var line = DiagnosticTimeline.Build([row],10,[],[]);
+        Assert.Equal(1,line.Uplink!.Waiting[0].Failed);
+        Assert.DoesNotContain("0/0", PeerInsights.Bands(line,false));
+        Assert.DoesNotContain("0/0", PeerInsights.Bands(line,true));
+        Assert.Contains("失败 1", PeerInsights.Bands(line,false));
+    }
+
     [Theory]
     [InlineData(ApplicationTheme.Light, false, 1180)]
     [InlineData(ApplicationTheme.Dark, false, 1040)]
@@ -39,6 +53,8 @@ public sealed class PeerInsightsViewTests
                     i == 0 ? null : new(tick-1000, tick), TimedProbe.Unknown, a, b, tick, start)
                 {
                     SpeedTest = i is >= 32 and <= 38 ? new(start.AddSeconds(32), start.AddSeconds(38)) : null,
+                    ProbeTraffic = i == 6 ? new(new(tick,tick+750),9_600_000) : null,
+                    Protocol = i == 7 ? new(new(tick-1000,tick),new(40,2,50,0),new(null,null,null,null)) : null,
                     Performance = new(PerformanceState.Running, AppState.Responsive, 15, 50000000, i%24+24, null, null, 1500)
                 };
             }).ToArray();
@@ -92,6 +108,21 @@ public sealed class PeerInsightsViewTests
                     Assert.InRange(panel.Chart.TranslatePoint(new Point(), view.Scroll).Y, 0, view.Scroll.ViewportHeight - panel.Chart.ActualHeight);
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"trends-{theme}-{english}.png");
+                    Assert.Contains("≥75",panel.Bands.Text);
+                    Assert.Contains(english ? "counterexamples" : "反例",panel.Bands.Text);
+                    Assert.Contains(panel.Bands.Text,PeerInsights.Report(panel.Chart.Line,english));
+                    panel.BandSection.IsExpanded=true;
+                    UiTransitionWait.Settle(window);
+                    view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset +
+                        panel.BandSection.TranslatePoint(new Point(),view.Scroll).Y);
+                    UiTransitionWait.Settle(window);
+                    Assert.InRange(panel.Bands.TranslatePoint(new Point(),view.Scroll).Y,0,view.Scroll.ViewportHeight-60);
+                    DesktopFixture.Save(window,$"uplink-{theme}-{english}.png");
+                    view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset +
+                        panel.Bands.TranslatePoint(new Point(0,panel.Bands.ActualHeight),view.Scroll).Y - view.Scroll.ViewportHeight + 10);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window,$"uplink-end-{theme}-{english}.png");
+                    panel.BandSection.IsExpanded=false;
                     var original = panel.Chart.Line;
                     var good = rows.Where(r => r.PublicA.Outcome == ProbeOutcome.Reply).ToArray();
                     var zero = DiagnosticTimeline.Build(good, 20, [], []);

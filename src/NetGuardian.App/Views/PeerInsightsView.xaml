@@ -14,6 +14,9 @@
             <TextBlock x:Name="Legend" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
             <TextBlock x:Name="Report" Margin="0,0,0,6" LineHeight="23" TextWrapping="Wrap" />
+            <Expander x:Name="BandSection" Margin="0,6,0,0">
+                <TextBlock x:Name="Bands" Margin="6,4,6,8" LineHeight="22" TextWrapping="Wrap"/>
+            </Expander>
             <Expander x:Name="TagSection" Margin="0,12,0,0">
                 <StackPanel Margin="6,4">
                     <TextBlock x:Name="Help" TextWrapping="Wrap" Margin="0,0,0,10"/>

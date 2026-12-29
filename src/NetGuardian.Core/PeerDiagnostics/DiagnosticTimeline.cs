@@ -17,6 +17,8 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
     public int ProcessReadings => Cells.Sum(c => c.MeasuredProcesses);
     public double? ProcessPeak => Cells.Max(c => c.ProcessUpload?.Max);
     public bool TrafficLimited { get; init; }
+    public UplinkBreakdown? Uplink { get; init; }
+    public ProcessProtocol? ProcessProtocol { get; init; }
     public int ValidProbes => Cells.Sum(c => c.ValidProbes);
     public int MissingProbes => Cells.Sum(c => c.MissingProbes);
     public int TotalTimeouts => Cells.Sum(c => c.Timeouts);
@@ -68,6 +70,6 @@ public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, 
             segments.Add(rows[first..i].GroupBy(row => Column(row.Frame.Local.At)).Select(Cell).ToArray());
             first = i;
         }
-        return new(summary, columns, segments.ToArray(), markers, system);
+        return new(summary, columns, segments.ToArray(), markers, system) { Uplink = UplinkBreakdown.Analyze(rows) };
     }
 }

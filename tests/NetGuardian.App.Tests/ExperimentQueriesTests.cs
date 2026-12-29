@@ -44,6 +44,10 @@ public sealed class ExperimentQueriesTests
             var history = Call("analyze_history", new { id = id.ToString("N"), startSeconds = 0, seconds = 20 });
             Assert.False(history.IsError);
             Assert.Contains("Unmatched", JsonSerializer.Serialize(history.Data));
+            var result = JsonSerializer.SerializeToElement(history.Data);
+            Assert.Equal(20,result.GetProperty("uplink").GetProperty("NoRegularWindow").GetInt32());
+            Assert.Equal(4,result.GetProperty("uplink").GetProperty("Regular").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null,result.GetProperty("uplink").GetProperty("PublicA").GetProperty("P95Ms").ValueKind);
             var line = DiagnosticTimeline.Build(rows, 50, [], []);
             string report = PeerInsights.Report(line, false);
             Assert.Contains("无法配准", report);

@@ -43,7 +43,7 @@ public partial class PeerInsightsView : UserControl
     private void ClearResult()
     {
         _canSave = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
-        Legend.Text = Report.Text = Message.Text = Status.Text = "";
+        Legend.Text = Report.Text = Bands.Text = Message.Text = Status.Text = "";
         Chart.Display(null, _english);
         AutomationProperties.SetName(Chart, "");
         Baselines.ItemsSource = null;
@@ -63,7 +63,8 @@ public partial class PeerInsightsView : UserControl
         _events = events;
         _english = english;
         ClearResult();
-        if (!same) Section.IsExpanded = TagSection.IsExpanded = false;
+        if (!same) Section.IsExpanded = TagSection.IsExpanded = BandSection.IsExpanded = false;
+        BandSection.Header = T("上行分档、探测等待期与协议活动","Upload bands, probe windows and protocol activity");
         Visibility = rows is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         Section.Header = T("趋势、反例与诊断报告", "Trends, counterexamples and report");
         TagSection.Header = T("保存基准与对照实验", "Save and compare baselines");
@@ -151,8 +152,9 @@ public partial class PeerInsightsView : UserControl
             Chart.Display(result.Line, _english);
             Legend.Text = T("各行刻度独立，断线表示缺测或换出口。虚线为标记，竖实线为系统事件，顶部粗线为测速。",
                 "Rows use independent scales. Gaps or route changes break lines. Dashed marks · Solid events · Top bar for speed tests.");
-            Report.Text = PeerInsights.Report(result.Line, _english);
-            AutomationProperties.SetName(Chart, Report.Text);
+            Report.Text = PeerInsights.Overview(result.Line, _english);
+            Bands.Text = PeerInsights.Bands(result.Line,_english);
+            AutomationProperties.SetName(Chart, PeerInsights.Report(result.Line,_english));
             Copy.IsEnabled = true;
             _canSave = !result.Failed;
             Save.IsEnabled = _canSave && !_saving;
@@ -230,7 +232,7 @@ public partial class PeerInsightsView : UserControl
     private void CopyClick(object sender, RoutedEventArgs e)
     {
         if (Report.Text.Length == 0) return;
-        try { Clipboard.SetText(Report.Text); Status.Text = T("已复制", "Copied"); }
+        try { Clipboard.SetText(Report.Text + "\n\n" + Bands.Text); Status.Text = T("已复制", "Copied"); }
         catch (System.Runtime.InteropServices.COMException) { Status.Text = T("剪贴板正忙", "Clipboard busy"); }
     }
 }

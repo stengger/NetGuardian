@@ -41,24 +41,7 @@ public sealed record EvidenceAnalysis(int HighWithIssue, int HighWithReplies, in
             if (Issue(probe.PublicA) is not bool a || Issue(probe.PublicB) is not bool b)
             { unknown++; continue; }
             var abnormal = a || b;
-            bool nearHigh = false;
-            long? matched = null;
-            for (int j = Math.Max(0, i - 1); j <= Math.Min(i + 2, rows.Count - 1); j++)
-            {
-                var candidate = rows[j];
-                if (candidate.Frame.Local.Up is not { } up || candidate.Traffic is not { } interval ||
-                    !Continuous(rows, i, j)) continue;
-                var wa = probe.PublicA.Window!.Value;
-                var wb = probe.PublicB.Window!.Value;
-                if (interval.Overlaps(wa) && interval.Overlaps(wb))
-                {
-                    // 重叠多个不同的计数区间时无法唯一归属。
-                    if (matched != null) { matched = null; break; }
-                    matched = up;
-                }
-                else if (up >= HighBytesPerSecond && !interval.Overlaps(wa) && !interval.Overlaps(wb) &&
-                    (Near(interval, wa) || Near(interval, wb))) nearHigh = true;
-            }
+            var matched = Match(rows,i,out bool nearHigh)?.Frame.Local.Up;
             if (nearHigh && abnormal && matched is not >= HighBytesPerSecond) nearby++;
             if (matched == null) { unknown++; continue; }
             if (abnormal) issuePeak = Math.Max(issuePeak ?? 0, matched.Value);
@@ -73,6 +56,30 @@ public sealed record EvidenceAnalysis(int HighWithIssue, int HighWithReplies, in
         return new(highBad, highOk, otherBad, otherOk, unknown, active, nearby,
             issuePeak * 8d / 1_000_000, counterPeak * 8d / 1_000_000,
             peers.Count, calibrated.Count, outgoing, incoming);
+    }
+
+    internal static JournalEntry? Match(IReadOnlyList<JournalEntry> rows,int i,out bool nearHigh)
+    {
+        nearHigh = false;
+        var probe = rows[i];
+        if (probe.PublicA.Window is not { } wa || probe.PublicB.Window is not { } wb ||
+            wa.EndMs <= wa.StartMs || wb.EndMs <= wb.StartMs) return null;
+        JournalEntry? matched = null;
+        for (int j = Math.Max(0, i - 1); j <= Math.Min(i + 2, rows.Count - 1); j++)
+        {
+            var candidate = rows[j];
+            if (candidate.Frame.Local.Up is not { } up || candidate.Traffic is not { } interval ||
+                !Continuous(rows, i, j)) continue;
+            if (interval.Overlaps(wa) && interval.Overlaps(wb))
+            {
+                // 重叠多个不同的计数区间时无法唯一归属。
+                if (matched != null) return null;
+                matched = candidate;
+            }
+            else if (up >= HighBytesPerSecond && !interval.Overlaps(wa) && !interval.Overlaps(wb) &&
+                (Near(interval, wa) || Near(interval, wb))) nearHigh = true;
+        }
+        return matched;
     }
 
     private static bool Continuous(IReadOnlyList<JournalEntry> rows, int i, int j)
@@ -94,7 +101,7 @@ public sealed record EvidenceAnalysis(int HighWithIssue, int HighWithReplies, in
     private static bool Near(SampleWindow a, SampleWindow b) =>
         a.EndMs <= b.StartMs ? b.StartMs - a.EndMs <= 1000 : a.StartMs >= b.EndMs && a.StartMs - b.EndMs <= 1000;
 
-    private static bool? Issue(TimedProbe probe)
+    internal static bool? Issue(TimedProbe probe)
     {
         if (probe.Window is not { } w || w.EndMs <= w.StartMs) return null;
         return probe.Outcome switch
