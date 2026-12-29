@@ -132,15 +132,19 @@ public partial class PeerDiagnosticsView
                     localSession = _writer?.Session.ToString("N"), lastSequence = _writer?.Sequence,
                     savedSequence = _writer?.Saved is { } saved && saved.Session == _writer.Session ? (int?)saved.Sequence : null,
                     writeFailed = _writer?.Failed, dropped = _writer?.Dropped, lastUniquePeerAt = _peerAt,
-                    peerSamplingConfirmed = (bool?)null, peerSavingConfirmed = (bool?)null,
+                    peerSamplingConfirmed = status.Observation?.Progress?.Sampling,
+                    peerSavingConfirmed = status.Observation?.Progress?.Saved is > 0 ? true : (bool?)null,
+                    peerObservation = status.Observation, lastPeerStopReport = LastPeerStop,
                     limits = PeerReport.Limits
                 }));
+            case "read_system_events":
             case "list_sessions":
             case "read_samples":
                 if (_journal is not { } journal || call.Pages is not { } pages)
                     return Done(McpReply.Fail("diagnostics_unavailable"));
                 var active = IsSamplingActive ? _writer?.Session : null;
-                return () => pages.Read(call, journal, active, token);
+                var system = SystemEvents;
+                return () => pages.Read(call, journal, active, token, system);
             case "list_clips":
             case "read_clip":
                 return () => PeerReport.History(call, history);

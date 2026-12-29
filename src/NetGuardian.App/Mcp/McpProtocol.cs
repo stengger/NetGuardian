@@ -75,6 +75,9 @@ internal static class McpProtocol
             new Parameter("id", "string", true)),
         new("list_sessions", "列出本机最近一小时已写入的会话、UTC 起点、可查范围和缺口。offset 使用上一页的 nextOffset。", true,
             new Parameter("offset", "integer", false, 0, 1000000)),
+        new("read_system_events", "只读查询已记录会话起点后的本机事件类别、时间和采样空白，包含会话停止后到下一轮开始前的系统事件。不返回日志正文。", true,
+            new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
+            new("seconds", "integer", true, 1, 3600)),
         new("read_samples", "读取指定会话内已写入的样本。startSeconds 从会话原始起点起算，含起点、不含终点。同连接按 nextAfterSequence 续页。网卡总量和独立探测不能证明应用归属或串流丢包。", true,
             new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
             new("seconds", "integer", true, 1, 3600), new("afterSequence", "integer", false, 0, int.MaxValue)),
@@ -168,7 +171,7 @@ internal static class McpProtocol
                 token.ThrowIfCancellationRequested();
                 var reply = await invoke(new(tool.Name, args, tool.ReadOnly) { Pages = pages }).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (tool.Name is "list_sessions" or "read_samples" &&
+                if (tool.Name is "list_sessions" or "read_samples" or "read_system_events" &&
                     JsonSerializer.SerializeToUtf8Bytes(id).Length > 1024) return Error(-32602, "Request id too long");
                 return Result(new { isError = reply.IsError, content = new[] { new { type = "text", text = JsonSerializer.Serialize(reply.Data) } } });
             }

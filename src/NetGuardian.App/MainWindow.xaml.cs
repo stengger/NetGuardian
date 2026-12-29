@@ -141,6 +141,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _speedTester = speedTester;
 
         InitializeComponent();
+        PeerView.SystemEvents = PeerSystemEvents.Windows;
         PeerView.Initialize(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "NetGuardian", "PeerDiagnostics"), _wifi, _fileLog);
         _windowWorkArea = new WindowWorkArea(this);

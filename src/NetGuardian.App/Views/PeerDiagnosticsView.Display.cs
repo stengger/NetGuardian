@@ -19,8 +19,8 @@ public partial class PeerDiagnosticsView
         McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
         McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
         McpHint.Text = T(
-            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录和历史片段，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
-            "For this session only. Local apps under your Windows account can read samples from the past hour and saved clips. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
+            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录、系统事件类别与时间、历史片段，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
+            "For this session only. Local apps under your Windows account can read samples and system event types and times from the past hour, plus saved clips. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
         Stutter.Content = T("刚才卡了", "Stutter");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
         OtherEvent.SelectedIndex = 0;
@@ -359,7 +359,8 @@ public partial class PeerDiagnosticsView
             : T("对端", "Peer") + Clock(peer);
         var entry = _clip == null ? (active ? _liveRow : null) : _replayRows?.ElementAtOrDefault((int)Seek.Value);
         if (_replayRows != null) Source.Text = T("本机历史 · 最近一小时", "Local history · Past hour");
-        Coverage.Text = _clip == null ? CoverageText(liveLink) : T("回放 · 对端采样与保存状态未确认", "Replay · Peer sampling and storage unconfirmed");
+        Coverage.Text = _clip == null ? CoverageText(liveLink, status.Observation) :
+            T("回放 · ", "Replay · ") + ObservationText(entry?.Observation);
         LocalText.Text = Metrics(frame?.Local) + ProbeText(entry);
         PeerText.Text = Metrics(peer ?? stalePeer);
         if (_clip != null && frame != null)
@@ -374,7 +375,7 @@ public partial class PeerDiagnosticsView
             _mini.Mark.IsEnabled = ready;
             _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct, liveStatus: connected ? status : null) + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
-                "\n" + Progress.Text + "\n" + CoverageText(liveLink) : CoverageText(null);
+                "\n" + Progress.Text + "\n" + CoverageText(liveLink, status.Observation) : CoverageText(null);
         }
     }
 

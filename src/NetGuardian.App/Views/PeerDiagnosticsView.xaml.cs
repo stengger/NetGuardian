@@ -60,6 +60,14 @@ public partial class PeerDiagnosticsView : UserControl
     private CancellationTokenSource? _monitor, _connection;
     private readonly CancellationTokenSource _shutdown = new();
     private volatile Reading? _latest;
+    private volatile PeerProgress? _progress;
+
+    private void PublishProgress()
+    {
+        if (_writer is not { } writer) { _progress = null; return; }
+        var saved = writer.Saved;
+        _progress = new(IsSamplingActive, writer.Sequence, saved?.Session == writer.Session ? saved.Sequence : null);
+    }
     private PeerMiniWindow? _mini;
     internal Action<PeerMiniWindow> ShowMini { get; set; } = window => window.Show();
     private Clip? _clip;
@@ -70,6 +78,7 @@ public partial class PeerDiagnosticsView : UserControl
     private static Visibility Show(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
     private Device? Selected => (Trusted.SelectedItem as Choice<Device>)?.Value;
     private string? SelectedFile => (History.SelectedItem as Choice<string>)?.Value;
+    private PeerStopReport? LastPeerStop => _coordinatedSession?.LastStop ?? _session?.LastStop;
     private PeerStatus ActiveStatus => _coordinatedSession?.Status ?? _session?.Status ?? new(PeerPhase.Idle);
 
     public PeerDiagnosticsView()
@@ -190,7 +199,7 @@ public partial class PeerDiagnosticsView : UserControl
     private void MonitorClick(object sender, RoutedEventArgs e)
     {
         if (_monitor == null) StartMonitoring();
-        else StopMonitoring();
+        else StopMonitoring(announce: true);
     }
 
     private async void StartMonitoring()
@@ -207,6 +216,7 @@ public partial class PeerDiagnosticsView : UserControl
         if (JournalPanel.IsExpanded && IsVisible) _ = LoadSessionsAsync();
         var token = lifetime.Token;
         _writer = _journal == null ? null : new JournalWriter(_journal);
+        PublishProgress();
         var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<int?>)?.Value);
         _refresh.Start();
         Render();
@@ -221,7 +231,8 @@ public partial class PeerDiagnosticsView : UserControl
                 var link = _connection != null && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly
                     ? status.Link : null;
                 ObservePeer(link?.Peer);
-                _liveRow = _writer?.Add(timed, link);
+                _liveRow = _writer?.Add(timed, link, status.Observation);
+                PublishProgress();
                 var frame = _liveRow?.Frame ?? new Frame(timed.Reading, link);
                 _latest = frame.Local;
                 var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
@@ -240,14 +251,18 @@ public partial class PeerDiagnosticsView : UserControl
         }
     }
 
-    private void StopMonitoring()
+    private void StopMonitoring(bool announce = false)
     {
         ReleaseMcpOwnership();
-        _connection?.Cancel();
+        // 手动停止时，仅向已协商的直连端在下一次例行心跳报告停止。撤权和退出立即断开。
+        if (announce && ActiveStatus is { Phase: PeerPhase.Connected, Observation: not null })
+            _connection?.CancelAfter(1200);
+        else _connection?.Cancel();
         if (_monitor != null && _writer != null)
             _drained = Task.WhenAll(_drained, _writer.StopAsync());
         _monitor?.Cancel();
         _monitor = null;
+        PublishProgress();
         _latest = null;
         _refresh.Stop();
         Persist(_recorder.Finish());
@@ -259,6 +274,7 @@ public partial class PeerDiagnosticsView : UserControl
     {
         await drain;
         if (_closed || drain != _drained || IsSamplingActive) return;
+        PublishProgress();
         if (JournalPanel.IsExpanded && IsVisible) await LoadSessionsAsync();
         Render();
     }
@@ -486,7 +502,7 @@ public partial class PeerDiagnosticsView : UserControl
         using var lifetime = new CancellationTokenSource();
         _peerAt = null;
         _connection = lifetime;
-        _session = new DirectSession(_devices, () => _latest, DirectPort, _log is null ? null : _log.Write);
+        _session = new DirectSession(_devices, () => _latest, DirectPort, _log is null ? null : _log.Write) { Progress = () => _progress };
         var session = _session;
         Render();
         try { await Task.Run(() => session.RunAsync(host, input, id, lifetime.Token)); }
@@ -541,6 +557,7 @@ public partial class PeerDiagnosticsView : UserControl
             CoordinatedConnectFilter,
             _log is null ? null : _log.Write)
         {
+            Progress = () => _progress,
             SyncInterval = CoordinatedSyncInterval ?? TimeSpan.FromSeconds(2),
             DirectRetryInterval = CoordinatedDirectRetryInterval ?? TimeSpan.FromSeconds(4),
             PairingPollInterval = CoordinatedPairingPollInterval ?? TimeSpan.FromSeconds(1),

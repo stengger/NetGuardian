@@ -76,6 +76,16 @@
                             <Button x:Name="SavePast" Click="SavePastClick" Margin="0,0,8,6"/>
                         </WrapPanel>
                         <TextBlock x:Name="JournalHelp" Style="{StaticResource Hint}"/>
+                        <Expander x:Name="EventPanel" Margin="0,8,0,0">
+                            <StackPanel Margin="4,4,4,0">
+                                <TextBlock x:Name="EventSummary" Style="{StaticResource Hint}"/>
+                                <ItemsControl x:Name="EventRows">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3,0,0"/></DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Expander>
                 <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">

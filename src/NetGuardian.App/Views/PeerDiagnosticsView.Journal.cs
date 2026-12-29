@@ -6,12 +6,16 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.PeerDiagnostics;
 
 namespace NetGuardian.App.Views;
 
 public partial class PeerDiagnosticsView
 {
+    internal PeerSystemEvents? SystemEvents { get; set; }
+    private PeerEventWindow? _events;
+    private DateTimeOffset _eventsThrough;
     private int _queryGeneration;
     private bool _savingPast;
     private bool _limitedHistory, _damagedHistory;
@@ -24,6 +28,7 @@ public partial class PeerDiagnosticsView
 
     private void JournalLabels()
     {
+        EventPanel.Header = T("系统事件与采样空白", "System events and sampling gaps");
         JournalPanel.Header = T("最近一小时 · 回放与补标", "Past hour · Replay and mark");
         RefreshSessions.Content = T("刷新记录", "Refresh");
         ReplaySession.Content = T("回放本轮", "Replay session");
@@ -55,6 +60,8 @@ public partial class PeerDiagnosticsView
         if (_journal is not { } journal || _closed || _savingPast) return;
         int generation = ++_queryGeneration;
         var selected = SelectedSession?.Id;
+        var events = SystemEvents;
+        var token = _shutdown.Token;
         Sessions.ItemsSource = null;
         RefreshSessions.IsEnabled = false;
         JournalInfo.Text = T("正在读取本机记录…", "Reading local history…");
@@ -64,9 +71,13 @@ public partial class PeerDiagnosticsView
             var result = await Task.Run(() =>
             {
                 var snapshot = journal.Snapshot();
-                return (Sessions: JournalSession.From(snapshot), snapshot.Damaged, snapshot.Limited);
+                var now = DateTimeOffset.UtcNow;
+                var system = snapshot.Rows.Length > 0 ? events?.Query(now.AddHours(-1), now, token) : null;
+                return (Sessions: JournalSession.From(snapshot), snapshot.Damaged, snapshot.Limited, System: system, Through: now);
             });
             if (!CurrentQuery(generation)) return;
+            _events = result.System;
+            _eventsThrough = result.Through;
             _damagedHistory = result.Damaged;
             _limitedHistory = result.Limited;
             Sessions.ItemsSource = result.Sessions.Select(s => new Choice<JournalSession>(
@@ -75,6 +86,7 @@ public partial class PeerDiagnosticsView
                 Math.Max(0, Array.FindIndex(result.Sessions, s => s.Id == selected));
             DescribeSession();
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) when (HistoryError(e))
         {
             if (CurrentQuery(generation)) JournalInfo.Text = T("无法读取本机记录，请检查目录权限。", "Cannot read local history. Check folder access.");
@@ -90,6 +102,8 @@ public partial class PeerDiagnosticsView
     private void DescribeSession()
     {
         var session = SelectedSession;
+        EventPanel.Visibility = Show(session != null);
+        if (session != null) DisplaySystemEvents(session);
         ReplaySession.IsEnabled = SavePast.IsEnabled = MarkTime.IsEnabled = session != null && !_savingPast;
         PastTen.IsEnabled = PastThirty.IsEnabled = !_savingPast && (session != null || IsSamplingActive);
         var warning = (_damagedHistory ? T("有损坏批次 · ", "Damaged batch · ") : "") +
@@ -111,6 +125,38 @@ public partial class PeerDiagnosticsView
         JournalInfo.Text = warning + status + T($" · 本机 {session.Rows.Length} 条 · 缺口 {session.Gaps} 处 · 对端独立读数 {peers} 条",
             $" · {session.Rows.Length} local · {session.Gaps} gaps · {peers} distinct peer readings") +
             (session.First.Sequence > 1 ? T(" · 开头缺失", " · Start missing") : "");
+    }
+
+    private void DisplaySystemEvents(JournalSession session)
+    {
+        var from = session.First.Frame.Local.At;
+        // 保留下轮开始前的事件，以便看见上次采样停止之后的系统记录。
+        var end = Sessions.Items.Cast<Choice<JournalSession>>().Select(c => c.Value.First.Frame.Local.At)
+            .Where(t => t > session.Last.Frame.Local.At).DefaultIfEmpty(_eventsThrough).Min();
+        var events = (_events?.Events ?? []).Where(e => e.At >= from && e.At < end)
+            .Concat(PeerSystemEvents.Gaps(session.Rows)).OrderBy(e => e.At).ToArray();
+        var warning = _events == null ? T("系统记录不可用。", "System log unavailable. ") :
+            _events.Unavailable.Length == 0 ? "" :
+            T("无法读取以下通道 ", "Unavailable channels ") + string.Join(", ", _events.Unavailable) + " · ";
+        EventSummary.Text = warning + T($"截至 {end.ToLocalTime():HH:mm:ss}，共 {events.Length} 项。系统事件按写入时间展示，缺样原因未知。",
+            $"Through {end.ToLocalTime():HH:mm:ss} · {events.Length} entries. System log times only. Gaps have unknown causes.") +
+            (events.Length > 128 || _events?.Truncated == true ? T(" · 仅显示部分记录", " · Partial history") : "");
+        EventRows.ItemsSource = events.TakeLast(128).Select(e =>
+        {
+            var label = e.Kind switch
+            {
+                PeerEventKind.UnexpectedRestart => T("上次关机异常", "Unexpected shutdown"),
+                PeerEventKind.BugCheck => T("系统错误检查记录（蓝屏）", "System bug check"),
+                PeerEventKind.Sleep => T("进入睡眠", "Sleep"),
+                PeerEventKind.Wake => T("从低功耗状态恢复", "Resume"),
+                PeerEventKind.WifiDisconnect => T("无线连接断开", "Wi-Fi disconnected"),
+                PeerEventKind.AdapterReset => T("网络接口开始重置", "Adapter reset started"),
+                _ => T("采样中断 · 原因未知", "Sampling gap · Cause unknown")
+            };
+            var range = e.Until == null ? "" : $" – {e.Until.Value.ToLocalTime():HH:mm:ss}";
+            var source = e.Kind == PeerEventKind.UnknownGap ? T("本机采样", "Sample") : T("系统日志", "System log");
+            return $"{e.At.ToLocalTime():HH:mm:ss}{range}  ·  {source}  ·  {label}";
+        }).ToArray();
     }
 
     private void ReplayJournal(object sender, RoutedEventArgs e)
@@ -232,7 +278,21 @@ public partial class PeerDiagnosticsView
         _peerSeen = Environment.TickCount64;
     }
 
-    private string CoverageText(Link? liveLink)
+    private string ObservationText(PeerObservation? observation)
+    {
+        if (observation == null) return T("对端采样与保存未确认", "Peer sampling and storage unconfirmed");
+        var state = observation.Progress is { } progress ?
+            (progress.Sampling ? T("对端采样中", "Peer sampling") : T("对端已停止", "Peer stopped")) +
+            $" #{progress.Sequence}" + (progress.Saved is { } saved ?
+                T($" · 已写入 #{saved}", $" · Saved #{saved}") : T(" · 保存未确认", " · Storage unconfirmed")) :
+            T("对端采样与保存未确认", "Peer sampling and storage unconfirmed");
+        return state + (observation.Timing is { } timing ?
+            T($" · 对端时钟偏差 {timing.OffsetMs:+0.0;-0.0;0} ± {timing.RadiusMs:0.0} ms",
+              $" · Peer clock offset {timing.OffsetMs:+0.0;-0.0;0} ± {timing.RadiusMs:0.0} ms") :
+            T(" · 对时误差未知", " · Clock error unknown"));
+    }
+
+    private string CoverageText(Link? liveLink, PeerObservation? observation = null)
     {
         var local = IsSamplingActive ? T("本机采样中", "Local sampling") : T("本机已停止", "Local stopped");
         if (_writer != null)
@@ -253,8 +313,11 @@ public partial class PeerDiagnosticsView
         };
         var freshness = _peerAt == null ? T("无读数", "No data") :
             T($"最近新读数 {(Environment.TickCount64 - _peerSeen) / 1000} 秒前", $"Last new reading {(Environment.TickCount64 - _peerSeen) / 1000}s ago");
+        var history = liveLink?.EffectiveMode != LinkMode.Direct && LastPeerStop is { } stop
+            ? T($" · {stop.ReceivedUtc.ToLocalTime():HH:mm:ss} 收到对端停止报告",
+                $" · Peer stop reported at {stop.ReceivedUtc.ToLocalTime():HH:mm:ss}") : "";
         return local + T("  ·  对端 ", "  ·  Peer ") + mode + " · " + freshness +
-            T(" · 对端采样与保存未确认", " · Peer sampling and storage unconfirmed");
+            " · " + ObservationText(liveLink?.EffectiveMode == LinkMode.Direct ? observation : null) + history;
     }
 
     private string ProbeText(JournalEntry? row)

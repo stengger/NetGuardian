@@ -108,6 +108,10 @@ public sealed class PeerJournalViewTests
                 var view = (PeerDiagnosticsView)window.FindName("PeerView");
                 view.LocalAddresses = () => ["127.0.0.1"];
                 view.Initialize(dir.FullName, null);
+                view.SystemEvents = new((log, start, end) => log == "System" ?
+                    [new(at.AddSeconds(20), "Microsoft-Windows-Kernel-Power", 41),
+                     new(at.AddSeconds(22), "Microsoft-Windows-WER-SystemErrorReporting", 1001),
+                     new(at.AddMinutes(1), "Microsoft-Windows-NDIS", 10400)] : []);
                 view.SetLanguage(english);
                 try
                 {
@@ -127,6 +131,16 @@ public sealed class PeerJournalViewTests
                     DesktopFixture.Save(window, $"journal-{theme}-{english}.png");
                     if (Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } path)
                         UiAuditCaptureTests.Save(window, path, $"journal-150-{theme}-{english}.png", 1.5);
+                    view.EventPanel.IsExpanded = true;
+                    Assert.Equal(2, view.EventRows.Items.Count);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.EventRows.ActualHeight > 0, 3000));
+                    UiTransitionWait.Settle(window);
+                    var top = view.EventPanel.TranslatePoint(new Point(), view.Scroll).Y;
+                    view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset + top - 12);
+                    UiTransitionWait.Settle(window);
+                    var bottom = view.EventRows.TranslatePoint(new Point(0, view.EventRows.ActualHeight), view.Scroll).Y;
+                    Assert.InRange(bottom, view.EventRows.ActualHeight, view.Scroll.ViewportHeight);
+                    DesktopFixture.Save(window, $"events-{theme}-{english}.png");
                     view.MarkTime.Text = "25:60:00";
                     Click(view.SavePast);
                     Assert.Empty(view.History.Items);

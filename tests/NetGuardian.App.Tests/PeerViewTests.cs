@@ -117,7 +117,8 @@ public sealed class PeerViewTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
         var port = DirectTestPort.Find();
         var remote = new DirectSession(new DeviceStore(Path.Combine(directory.FullName, "other")),
-            () => new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 1, 16, 19, 84, 1000, 35000, 20, 5), port);
+            () => new(DateTimeOffset.UtcNow, ExitKind.Wireless, 2, 1, 16, 19, 84, 1000, 35000, 20, 5), port)
+            { Progress = () => new(true, 123, 120) };
         Task? remoteTask = null;
         try
         {
@@ -151,6 +152,8 @@ public sealed class PeerViewTests
                     Click(view.Accept);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500),
                         $"回环端口 {port}，对端阶段 {remote.Status.Phase}，详情 {remote.LastDetail}，{view.Notice.Text}");
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Coverage.Text.Contains("已写入 #120") &&
+                        view.Coverage.Text.Contains("时钟偏差"), 4000), view.Coverage.Text);
                     view.McpRead.IsChecked = true;
                     view.McpControl.IsChecked = true;
                     using (var ai = new PeerMcpTests.Session())
@@ -158,6 +161,8 @@ public sealed class PeerViewTests
                         Assert.True(UiTransitionWait.UntilFrame(() => view.Rolling.IsEnabled, 1500));
                         var status = ai.Call("get_status");
                         Assert.Contains("\"wifiPercent\":84", status);
+                        Assert.Contains("\"peerSamplingConfirmed\":true", status);
+                        Assert.Contains("\"peerSavingConfirmed\":true", status);
                         Assert.DoesNotContain(invite, status);
                         Assert.DoesNotContain("127.0.0.1", status);
                         ai.Call("stop_sampling", error: true);
@@ -170,6 +175,8 @@ public sealed class PeerViewTests
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"peer-live-{theme}.png");
                     Click(view.Monitor);
+                    Assert.True(UiTransitionWait.UntilFrame(() => remote.LastStop?.Progress.Sampling == false, 3000),
+                        "对端应明确收到停止报告");
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Trusted.Items.Count == 1 && view.Monitor.IsEnabled, 3000));
                     Assert.Single(view.History.Items);
                     Click(view.Open);

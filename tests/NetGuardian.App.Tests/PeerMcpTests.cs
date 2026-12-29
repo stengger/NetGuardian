@@ -72,6 +72,8 @@ public sealed class PeerMcpTests
             DesktopFixture.Run(window =>
             {
                 var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.SystemEvents = new((log, from, to) => log == "System" ?
+                    [new(t.AddSeconds(31), "Microsoft-Windows-NDIS", 10400)] : []);
                 view.Initialize(dir.FullName, null);
                 view.LocalAddresses = () => ["127.0.0.1"];
                 try
@@ -85,6 +87,10 @@ public sealed class PeerMcpTests
                     var listing = JsonSerializer.Deserialize<JsonElement>(client.Call("list_sessions"));
                     Assert.Equal(2, listing.GetProperty("sessions").GetArrayLength());
                     Assert.Contains(id, listing.ToString());
+                    var events = client.Call("read_system_events", new { id, startSeconds = 0, seconds = 120 });
+                    Assert.Contains("AdapterReset", events);
+                    Assert.DoesNotContain("NDIS", events);
+                    client.Call("read_system_events", new { id, startSeconds = 0, seconds = 120, path = "bad" }, true);
                     client.Call("read_samples", new { id = "../private", startSeconds = 0, seconds = 3600 }, true);
                     client.Call("read_samples", new { id = " " + id, startSeconds = 0, seconds = 3600 }, true);
                     client.Call("read_samples", new { id, startSeconds = int.MaxValue, seconds = 1 }, true);
@@ -499,7 +505,7 @@ public sealed class PeerMcpTests
                 var tools = Exchange(new { jsonrpc="2.0", id="list", method="tools/list" })
                     .GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
                 var expected = new[] { "get_status", "analyze_window", "compare_windows", "list_clips", "read_clip",
-                    "list_sessions", "read_samples", "start_sampling", "stop_sampling", "mark_stutter" };
+                    "list_sessions", "read_samples", "read_system_events", "start_sampling", "stop_sampling", "mark_stutter" };
                 Assert.Equal(expected.Order(), tools.Select(t => t.GetProperty("name").GetString()).Order());
                 foreach (var tool in tools)
                 {

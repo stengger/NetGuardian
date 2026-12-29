@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.PeerDiagnostics;
 
 namespace NetGuardian.App.Mcp;
@@ -19,7 +20,8 @@ internal sealed class JournalPages
     private DateTimeOffset _listed;
     private static McpReply Expired() => McpReply.Fail("snapshot_expired");
 
-    public McpReply Read(McpCall call, DiagnosticJournal journal, Guid? active, CancellationToken token)
+    public McpReply Read(McpCall call, DiagnosticJournal journal, Guid? active, CancellationToken token,
+        PeerSystemEvents? system = null)
     {
         token.ThrowIfCancellationRequested();
         var snapshot = journal.Snapshot();
@@ -68,6 +70,25 @@ internal sealed class JournalPages
         if (target == null) return after == 0 ? McpReply.Fail("session_unavailable") : Expired();
         var from = target.Started.AddSeconds(key.Start).ToUniversalTime();
         var until = from.AddSeconds(key.Duration);
+        if (call.Name == "read_system_events")
+        {
+            if (system == null) return McpReply.Fail("events_unavailable");
+            var limit = sessions.Select(s => s.First.Frame.Local.At).Where(t => t > target.Last.Frame.Local.At)
+                .DefaultIfEmpty(now).Min();
+            var lower = from < target.First.Frame.Local.At ? target.First.Frame.Local.At : from;
+            var upper = until < limit ? until : limit;
+            if (upper <= lower) return McpReply.Fail("outside_buffer");
+            var result = system.Query(lower, upper, token);
+            var events = result.Events.Concat(PeerSystemEvents.Gaps(target.Rows))
+                .Where(e => e.At >= lower && e.At < upper).OrderBy(e => e.At).ToArray();
+            return new(new
+            {
+                startUtc = lower.ToUniversalTime(), endExclusiveUtc = upper.ToUniversalTime(),
+                unavailable = result.Unavailable, truncated = result.Truncated || events.Length > 128,
+                events = events.TakeLast(128).Select(e => new { at = e.At, until = e.Until, kind = e.Kind.ToString(),
+                    source = e.Kind == PeerEventKind.UnknownGap ? "sampling" : "system_log" })
+            });
+        }
         int through = target.Last.Sequence;
         var issued = now;
         Cursor? prior = null;
@@ -136,6 +157,7 @@ internal sealed class JournalPages
             sequence = row.Sequence, frame = PeerReport.Describe(row.Frame), uniquePeerInWindow = firstPeer,
             gapBefore = previous == null ? (bool?)null : row.Sequence - previous.Sequence != 1 ||
                 (row.Frame.Local.At - previous.Frame.Local.At).TotalSeconds > 2.5,
+            peerObservation = row.Observation,
             anchorMs = row.AnchorMs, trafficStartMs = row.Traffic?.StartMs, trafficEndMs = row.Traffic?.EndMs,
             gateway = Probe(row.Gateway), publicA = Probe(row.PublicA), publicB = Probe(row.PublicB),
             trafficOverlapsPreviousProbe = new { gateway = Overlap(previous?.Gateway),
