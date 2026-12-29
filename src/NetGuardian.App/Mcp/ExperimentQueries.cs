@@ -47,6 +47,24 @@ internal static class ExperimentQueries
         {
             id = s.Id.ToString("N"), s.First, s.Last, s.Expires, detailsAvailable = s.DetailsAvailable(snapshot.Rows, now),
             pinned = s.Pinned, ordinaryExpired = s.Expires <= now, detailStatus = s.DetailState(snapshot.Rows,now).ToString(),
+            stream = s.Stream is not { } log ? null : new
+            {
+                origin = "firstLocalSample", signals = log.Signals,
+                observations = log.Marks.OrderBy(m => m.StartMs).Select(m => new
+                {
+                    startMs = m.StartMs, endExclusiveMs = m.EndExclusiveMs,
+                    precision = m.EndExclusiveMs.HasValue ? "range" : "point",
+                    source = m.Source.ToString(), side = m.Side.ToString(), symptom = m.Symptom.ToString(),
+                    mode = m.Mode.ToString(), actualMbps = m.Actual?.ActualMbps, actualFps = m.Actual?.ActualFps,
+                    lossPercent = m.Actual?.LossPercent, frameMs = m.Actual?.FrameMs,
+                    actualWidth = m.Resolution?.Width, actualHeight = m.Resolution?.Height,
+                    localUpload = m.Uplink == null ? null : new
+                    {
+                        windowBandMbps = PeerStream.Band(m.Uplink.AtBand),
+                        earlierPeakBandMbps = PeerStream.Band(m.Uplink.EarlierPeakBand), earlierGaps = m.Uplink.EarlierGaps
+                    }
+                }).ToArray()
+            },
             trial = s.Labels.Settings is not { } settings ? null : new
             {
                 targetFps = settings.TargetFps, targetWidth = settings.Resolution?.Width, targetHeight = settings.Resolution?.Height,

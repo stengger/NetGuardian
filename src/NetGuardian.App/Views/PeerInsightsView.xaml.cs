@@ -23,11 +23,13 @@ public partial class PeerInsightsView : UserControl
     private int _generation;
     private bool _english, _binding, _saving, _storeReady;
     private string _comparison = "";
+    private DateTimeOffset? _pendingMoment;
     private string T(string zh, string en) => _english ? en : zh;
 
     public PeerInsightsView()
     {
         InitializeComponent();
+        StreamNotes.Changed += InputChanged;
         foreach (var choice in new[] { Controller, Host, Screens, Bitrate, Remote, Network, HostNetwork,
                      Proxy, BackgroundLoad, Load, Feeling, Baselines })
             choice.SelectionChanged += (_, _) => InputChanged();
@@ -37,6 +39,7 @@ public partial class PeerInsightsView : UserControl
         {
             if (e.OriginalSource != Section || _binding) return;
             _generation++;
+            _pendingMoment=null;
             TagSection.Visibility = Visibility.Collapsed;
             ClearResult();
         };
@@ -54,6 +57,7 @@ public partial class PeerInsightsView : UserControl
         {
             if (!IsVisible)
             {
+                _pendingMoment=null;
                 _generation++;
                 ClearResult();
             }
@@ -77,7 +81,7 @@ public partial class PeerInsightsView : UserControl
 
     private void ClearResult()
     {
-        _storeReady = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
+        _storeReady = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = Inputs.IsEnabled = false;
         Legend.Text = Report.Text = Bands.Text = Message.Text = Status.Text = _comparison = "";
         SelectedBaseline.Text = "";
         Reuse.IsEnabled = TogglePin.IsEnabled = RemoveBaseline.IsEnabled = false;
@@ -100,6 +104,8 @@ public partial class PeerInsightsView : UserControl
         _traffic = traffic;
         _events = events;
         _english = english;
+        _pendingMoment = null;
+        StreamNotes.Configure(english,!same);
         ClearResult();
         if (!same) Section.IsExpanded = TagSection.IsExpanded = BandSection.IsExpanded = false;
         BandSection.Header = T("上行分档、探测等待期与协议活动","Upload bands, probe windows and protocol activity");
@@ -242,7 +248,12 @@ public partial class PeerInsightsView : UserControl
 
     private async void ChangeRange(object sender, SelectionChangedEventArgs e)
     {
-        if (!_binding && Section.IsExpanded) await RefreshAsync();
+        if (!_binding && Section.IsExpanded)
+        {
+            _pendingMoment = null;
+            StreamNotes.Configure(_english,true);
+            await RefreshAsync();
+        }
     }
 
     private static bool Unavailable(Exception e) => e is IOException or UnauthorizedAccessException or
@@ -283,15 +294,18 @@ public partial class PeerInsightsView : UserControl
                     .Where(s => long.TryParse(s, out var ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks)
                     .Select(s => new DateTimeOffset(long.Parse(s!, CultureInfo.InvariantCulture), TimeSpan.Zero)).ToArray();
                 var line = PeerInsights.Timeline(selected, columns, marks, events, traffic);
+                var signals = StreamSignals.From(line,selected);
                 try
                 {
-                    return (Line: line, Items: ReadBaselines(store,journal,now), Failed: false);
+                    return (Line: line, Signals: signals, Rows: selected, Items: ReadBaselines(store,journal,now), Failed: false);
                 }
                 catch (Exception e) when (Unavailable(e))
-                { return (Line: line, Items: Array.Empty<(ExperimentSummary Item, DetailStatus Details)>(), Failed: true); }
+                { return (Line: line, Signals: signals, Rows: selected, Items: Array.Empty<(ExperimentSummary Item, DetailStatus Details)>(), Failed: true); }
             });
             if (gen != _generation) return;
             Chart.Display(result.Line, _english);
+            StreamNotes.SetWindow(result.Line.Summary,result.Signals,result.Rows);
+            Inputs.IsEnabled = !_saving;
             Legend.Text = T("各行刻度独立，断线表示缺测或换出口。虚线为标记，竖实线为系统事件，顶部粗线为测速。",
                 "Rows use independent scales. Gaps or route changes break lines. Dashed marks · Solid events · Top bar for speed tests.");
             Report.Text = PeerInsights.Overview(result.Line, _english);
@@ -302,18 +316,56 @@ public partial class PeerInsightsView : UserControl
             Save.IsEnabled = _storeReady && !_saving;
             Status.Text = result.Failed ? T("无法读取已存基准", "Baselines unavailable") : "";
             DisplayOptions(result.Items);
+            ShowMoment();
         }
         catch (Exception ex) when (Unavailable(ex))
         {
-            if (gen == _generation) Status.Text = T("记录已过期或不可用", "History expired or unavailable");
+            if (gen == _generation)
+            {
+                _pendingMoment=null;
+                Status.Text = T("记录已过期或不可用", "History expired or unavailable");
+            }
         }
+    }
+
+    internal void RecordStreamAt(DateTimeOffset moment)
+    {
+        if (!HasReplay || !IsVisible || _saving) return;
+        _pendingMoment = moment;
+        Section.IsExpanded = TagSection.IsExpanded = true;
+        if (Chart.Line != null) ShowMoment();
+    }
+
+    private void ShowMoment()
+    {
+        if (_pendingMoment is not { } at || !Section.IsExpanded || !TagSection.IsExpanded) return;
+        _pendingMoment = null;
+        StreamNotes.SetMoment(at);
+        var request = _generation;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (request != _generation || !StreamNotes.IsVisible || !StreamNotes.Editor.IsExpanded) return;
+            PeerDiagnosticsView.FocusReplayField(this,StreamNotes,StreamNotes.Side);
+        },System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private ExperimentSummary? CurrentExperiment(DiagnosticTimeline line)
+    {
+        if (Labels() is not { } labels) return null;
+        if (StreamNotes.Attach(line.Summary with { Labels = labels },out var result)) return result;
+        Message.Text = StreamNotes.HasInput
+            ? T("请先加入或清空尚未提交的串流观察。","Add or clear the pending stream observation first.")
+            : T("选区已过期或已切换，请刷新记录。","Window expired or changed. Refresh history.");
+        StreamNotes.Editor.IsExpanded = true;
+        Message.BringIntoView();
+        return null;
     }
 
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
         if (!_storeReady || _saving || _store is not { } store || Chart.Line is not { } line) return;
-        if (Labels() is not { } labels) return;
-        var summary = line.Summary with { Id = Guid.NewGuid(), Labels = labels };
+        if (CurrentExperiment(line) is not { } experiment) return;
+        var summary = experiment with { Id = Guid.NewGuid() };
         var gen = _generation;
         DismissChange();
         SetBusy(true);
@@ -331,7 +383,10 @@ public partial class PeerInsightsView : UserControl
         }
         catch (Exception ex) when (Unavailable(ex))
         {
-            if (gen == _generation) Message.Text = T("无法确认保存，请检查本机记录。", "Save unconfirmed. Check local history.");
+            if (gen == _generation) Message.Text = ex is ExperimentLimitException
+                ? T("摘要或串流观察已达存储上限（64 份或 256 KiB）。请先删除不需要的摘要。",
+                    "Storage limit reached (64 summaries or 256 KiB). Remove an unwanted summary first.")
+                : T("无法确认保存，请检查本机记录。", "Save unconfirmed. Check local history.");
         }
         finally
         {
@@ -349,8 +404,7 @@ public partial class PeerInsightsView : UserControl
             Message.Text = T("回放明细已过期，请刷新记录。", "Replay expired. Refresh history.");
             return;
         }
-        if (Labels() is not { } labels) return;
-        var b = line.Summary with { Labels = labels };
+        if (CurrentExperiment(line) is not { } b) return;
         var saved = Baselines.Items.Cast<Option>().Select(o => o.Summary).Where(s => s.Visible(DateTimeOffset.UtcNow)).ToArray();
         Message.Text = _comparison = PeerInsights.Comparison(a,b,saved,_english);
     }
@@ -360,9 +414,11 @@ public partial class PeerInsightsView : UserControl
         if (Chart.Line == null || Report.Text.Length == 0) return null;
         var text = Report.Text + "\n\n" + Bands.Text;
         if (_comparison.Length != 0) return text + "\n\n" + _comparison;
-        if (!TagSection.IsExpanded) return text;
-        if (Labels() is not { } labels) return null;
-        return text + "\n\n" + T("当前实验   ","Current experiment   ") + PeerInsights.Conditions(labels,_english);
+        if (!TagSection.IsExpanded && !StreamNotes.HasNotes && !StreamNotes.HasInput) return text;
+        if (StreamNotes.HasInput) TagSection.IsExpanded = true;
+        if (CurrentExperiment(Chart.Line) is not { } current) return null;
+        return text + "\n\n" + T("当前实验   ","Current experiment   ") + PeerInsights.Conditions(current.Labels,_english) +
+            "\n" + PeerStream.Describe(current,_english);
     }
     private void CopyClick(object sender, RoutedEventArgs e)
     {

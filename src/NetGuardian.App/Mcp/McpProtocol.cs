@@ -87,7 +87,7 @@ internal static class McpProtocol
         new("analyze_history", "按会话起点的相对秒数分析本机证据、反例和缺口。仅在同一出口和实际重叠的计数区间内作比较。", true,
             new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
             new("seconds", "integer", true, 1, 3600)),
-        new("list_experiments", "列出匿名基准、目标设置、置顶状态和明细可用性。Expires 是普通期限，置顶仅延长摘要。同一连接按 nextOffset 续页。", true,
+        new("list_experiments", "列出匿名基准、目标、手动串流观察和明细状态。时间相对首条样本，区间不定位到单秒。Expires 是普通期限，置顶仅延长摘要。同一连接按 nextOffset 续页。", true,
             new Parameter("offset","integer",false,0,63)),
         new("compare_experiments", "只读对比两个已保存的匿名基准。覆盖或对时不足时仅描述差异。", true,
             new("first", "string", true), new("second", "string", true)),

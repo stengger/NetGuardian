@@ -18,13 +18,13 @@ internal sealed class JournalPages
     private (Guid Id, int First, int Last)[]? _sessions;
     private int _offset;
     private DateTimeOffset _listed;
-    private (Guid[] Ids, int Offset, DateTimeOffset At)? _experiments;
+    private ((Guid Id,bool Pinned)[] Ids, int Offset, DateTimeOffset At)? _experiments;
 
     public McpReply Experiments(int offset, ExperimentSummary[] rows, Func<ExperimentSummary,object> describe,
         CancellationToken token)
     {
         var now = DateTimeOffset.UtcNow;
-        var ids = rows.Select(r => r.Id).ToArray();
+        var ids = rows.Select(r => (r.Id,r.Pinned)).ToArray();
         if (offset != 0 && (_experiments is not { } prior || prior.Offset != offset ||
             now < prior.At || now - prior.At > TimeSpan.FromMinutes(5) || !ids.SequenceEqual(prior.Ids)))
             return Expired();

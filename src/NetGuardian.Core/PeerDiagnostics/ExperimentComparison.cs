@@ -29,6 +29,8 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WirelessCoverage? Wireless { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StreamLog? Stream { get; init; }
     public bool Pinned { get; init; }
     public bool Visible(DateTimeOffset now) => BaselinePolicy.Visible(Last,now,Pinned);
     public DetailStatus DetailState(IEnumerable<JournalEntry> rows, DateTimeOffset now) =>
@@ -39,7 +41,7 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
         Last.Year <= 9900 && Last >= First && Last - First <= TimeSpan.FromHours(1) &&
         FirstSequence > 0 && LastSequence >= FirstSequence && Count is > 0 and <= 7200 &&
         LastSequence - FirstSequence + 1 >= Count && Labels is { Valid: true } &&
-        (Wireless == null || Wireless.Valid(Count)) &&
+        (Wireless == null || Wireless.Valid(Count)) && (Stream == null || Stream.Fits(this)) &&
         Analysis is { HighWithIssue: >= 0, HighWithReplies: >= 0, OtherWithIssue: >= 0, OtherWithReplies: >= 0,
             Unmatched: >= 0, ActiveTests: >= 0 } &&
         (long)Analysis.HighWithIssue + Analysis.HighWithReplies + Analysis.OtherWithIssue + Analysis.OtherWithReplies +

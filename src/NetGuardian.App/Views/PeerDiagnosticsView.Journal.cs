@@ -34,6 +34,10 @@ public partial class PeerDiagnosticsView
         RefreshSessions.Content = T("刷新记录", "Refresh");
         ReplaySession.Content = T("回放本轮", "Replay session");
         ManageBaselines.Content = T("管理基准","Manage baselines");
+        StreamPast.Content = T("补记串流","Add stream note");
+        StreamHere.Content = T("记录此刻串流","Note stream here");
+        StreamPast.ToolTip = T("使用填写的本地时间打开实验记录。不会另存卡顿片段。",
+            "Open the experiment at the entered local time. No stutter clip will be created.");
         PastTen.Content = T("距今 10 秒", "10 s ago");
         PastThirty.Content = T("距今 30 秒", "30 s ago");
         SavePast.Content = T("补标卡顿", "Mark stutter");
@@ -68,7 +72,8 @@ public partial class PeerDiagnosticsView
         bool CanMark(DateTimeOffset at) => !_savingPast && at >= first && at <= last;
         PastTen.IsEnabled = CanMark(now.AddSeconds(-10));
         PastThirty.IsEnabled = CanMark(now.AddSeconds(-30));
-        ReplayMark.IsEnabled = !_savingPast && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } row &&
+        StreamPast.IsEnabled = !_savingPast && session != null;
+        ReplayMark.IsEnabled = StreamHere.IsEnabled = !_savingPast && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } row &&
             row.Frame.Local.At > now.AddHours(-1) && row.Frame.Local.At <= now;
         _markClock.IsEnabled = IsVisible && !_closed && !IsSamplingActive && (JournalPanel.IsExpanded || _replayRows != null);
     }
@@ -132,7 +137,7 @@ public partial class PeerDiagnosticsView
 
     private void SessionChanged(object sender, SelectionChangedEventArgs e) => DescribeSession();
 
-    private void DescribeSession()
+    private void DescribeSession(bool resetTime = true)
     {
         var session = SelectedSession;
         EventPanel.Visibility = Show(session != null);
@@ -150,7 +155,7 @@ public partial class PeerDiagnosticsView
         var first = session.First.Frame.Local.At;
         var last = session.Last.Frame.Local.At;
         var mark = last.AddSeconds(-10);
-        MarkTime.Text = (mark < first ? first : mark).ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture);
+        if (resetTime) MarkTime.Text = (mark < first ? first : mark).ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture);
         var status = session.Closed ? T("已结束", "Ended") :
             IsSamplingActive && session.Id == _writer?.Session ? T("采样中", "Sampling") :
             T("未正常结束或缺少结束记录", "Interrupted or missing end record");
@@ -200,6 +205,38 @@ public partial class PeerDiagnosticsView
         ShowClip(new(rows[^1].Frame.Local.At, Marker.Rolling, rows.Select(r => r.Frame).ToArray()), journalRows: rows);
     }
 
+    private void RecordStreamClick(object sender,RoutedEventArgs e)
+    {
+        if (_closed || _savingPast || !IsVisible) return;
+        Pause();
+        if (sender == StreamHere && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } row)
+        {
+            Insights.RecordStreamAt(row.Frame.Local.At);
+            return;
+        }
+        if (sender != StreamPast || SelectedSession is not { } session) return;
+        var now = DateTimeOffset.UtcNow;
+        var rows = session.Rows.Where(r => r.Frame.Local.At > now.AddHours(-1) && r.Frame.Local.At <= now).ToArray();
+        bool valid = ParseLocal(MarkTime.Text,out var at);
+        // 补标框只显示到毫秒。重新输入画面中的样本时间时按原样本定位，避免亚毫秒截断落到前一个窗口。
+        if (valid && MarkTime.Text.Trim().Contains('.'))
+        {
+            var displayed = at.ToUnixTimeMilliseconds();
+            var exact = rows.Where(r => r.Frame.Local.At.ToUnixTimeMilliseconds() == displayed).Take(2).ToArray();
+            if (exact.Length == 1) at = exact[0].Frame.Local.At;
+        }
+        if (!valid || rows.Length == 0 || at < rows[0].Frame.Local.At || at > rows[^1].Frame.Local.At)
+        {
+            JournalInfo.Text = T("请填写所选记录内最近一小时的有效本地时间。",
+                "Enter a valid local time within the selected session and the past hour.");
+            return;
+        }
+        DescribeSession(resetTime:false);
+        if (_replayRows == null || !_replayRows.SequenceEqual(rows))
+            ShowClip(new(rows[^1].Frame.Local.At,Marker.Rolling,rows.Select(r => r.Frame).ToArray()),journalRows:rows);
+        Insights.RecordStreamAt(at);
+    }
+
     private void ReplayTrafficClick(object sender, RoutedEventArgs e)
     {
         if (_replayRows?.ElementAtOrDefault((int)Seek.Value) is not { } row || _closed) return;
@@ -209,17 +246,26 @@ public partial class PeerDiagnosticsView
         {
             if (_closed || !IsVisible || !Traffic.Range.IsVisible || !Traffic.Section.IsExpanded ||
                 _replayRows?.ElementAtOrDefault((int)Seek.Value) != row) return;
-            // 展开动画会在布局完成后继续平移内容。按布局偏移定位，避免跟随动画中途的坐标。
-            var top = Traffic.TranslatePoint(new Point(),Scroll).Y;
-            for (System.Windows.Media.Visual? child = Traffic.Range; child != Traffic;
-                 child = System.Windows.Media.VisualTreeHelper.GetParent(child) as System.Windows.Media.Visual)
-            {
-                if (child == null) return;
-                top += System.Windows.Media.VisualTreeHelper.GetOffset(child).Y;
-            }
-            Traffic.Range.Focus();
-            Scroll.ScrollToVerticalOffset(Scroll.VerticalOffset + top - 8);
+            FocusReplayField(Traffic,Traffic.Range,Traffic.Range);
         },System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    internal static void FocusReplayField(FrameworkElement section, FrameworkElement first, UIElement field)
+    {
+        // 嵌套的展开动画会在布局完成后继续平移内容。用各级布局偏移，避开动画中途的渲染坐标。
+        DependencyObject? parent = section;
+        while (parent != null && parent is not ScrollViewer)
+            parent = System.Windows.Media.VisualTreeHelper.GetParent(parent);
+        if (parent is not ScrollViewer scroll) return;
+        var top = section.TranslatePoint(new Point(),scroll).Y;
+        for (System.Windows.Media.Visual? child = first; child != section;
+             child = System.Windows.Media.VisualTreeHelper.GetParent(child) as System.Windows.Media.Visual)
+        {
+            if (child == null) return;
+            top += System.Windows.Media.VisualTreeHelper.GetOffset(child).Y;
+        }
+        field.Focus();
+        scroll.ScrollToVerticalOffset(scroll.VerticalOffset + top - 8);
     }
 
     internal static bool ParseLocal(string text, out DateTimeOffset at)

@@ -61,8 +61,8 @@ internal static class PeerInsights
                 $"Evidence   {a.Matched} matched groups. Anomalies with high upload {a.HighWithIssue}, other upload {a.OtherWithIssue}. Peak during anomalies {Rate(a.IssuePeakMbps)}."),
             T($"反例   高上传且两个公网响应均低于 100 ms 有 {a.HighWithReplies} 组，最高上传 {Rate(a.CounterexamplePeakMbps)}。",
                 $"Counterexamples   Both public replies under 100 ms during high upload in {a.HighWithReplies} case(s). Peak {Rate(a.CounterexamplePeakMbps)}."),
-            T($"缺少的数据   无法配准 {a.Unmatched} 组，另排除测速 {a.ActiveTests} 条。对端独立读数 {a.UniquePeerSamples} 条，其中对时可用 {a.CalibratedSamples} 条。未采集远控串流丢帧。",
-                $"Coverage   {a.Unmatched} unmatched, {a.ActiveTests} test samples excluded. {a.UniquePeerSamples} unique peer readings, {a.CalibratedSamples} calibrated. Stream frame loss was not measured."),
+            T($"缺少的数据   无法配准 {a.Unmatched} 组，另排除测速 {a.ActiveTests} 条。对端独立读数 {a.UniquePeerSamples} 条，其中对时可用 {a.CalibratedSamples} 条。网络探针未采集串流丢帧。",
+                $"Coverage   {a.Unmatched} unmatched, {a.ActiveTests} test samples excluded. {a.UniquePeerSamples} unique peer readings, {a.CalibratedSamples} calibrated. Network probes do not measure dropped stream frames."),
             traffic,
             T($"判断   10 Mbps 是筛选门槛。两次探测均与同一网卡区间重叠才配准。超时、不可达或响应至少 100 ms 计为异常。仅邻近 1 秒的高上传 {a.HighNearIssue} 组。时间重叠不能确认卡顿原因。",
                 $"Limits   10 Mbps is a filter. Both probes must overlap the same adapter interval. Anomalies include timeout, unreachable or at least 100 ms. Nearby-only high upload within 1 s appeared in {a.HighNearIssue} groups. Timing alone cannot identify a cause."),
@@ -135,7 +135,9 @@ internal static class PeerInsights
             T("单变量对照，差异不能确认因果。", "Single change. Differences do not establish causation.") :
             T("仅描述差异。请核对标签、时长、对端覆盖和对时。", "Descriptive only. Check labels, duration, peer coverage and clock.")) +
             "\n" + T("基准   ", "Baseline   ") + Conditions(a.Labels,english) + "\n" + Show(a) +
+            "\n" + PeerStream.Describe(a,english) +
             "\n" + T("当前   ", "Current   ") + Conditions(b.Labels,english) + "\n" + Show(b) +
+            "\n" + PeerStream.Describe(b,english) +
             "\n" + T("下一次   ", "Next test   ") + Next(TrialGuide.Next(b,a,saved),english);
     }
 
@@ -144,14 +146,13 @@ internal static class PeerInsights
         if (line.Uplink is not { } stats) return "";
         string T(string zh,string en) => english ? en : zh;
         var text = new List<string>();
-        string[] ranges = ["<15","15–<40","40–<75","≥75"];
         void Show(UploadBand[] bands,string title)
         {
             text.Add(title);
             for (int i=0; i<bands.Length; i++)
             {
                 var b = bands[i];
-                var rate = ranges[i] + " Mbps";
+                var rate = PeerStream.Band(i) + " Mbps";
                 if (b.Groups == 0)
                 {
                     text.Add(rate + (b.Failed == 0 ? T("   无可配准组","   No matched groups")

@@ -10,6 +10,143 @@ namespace NetGuardian.App.Tests;
 public sealed class ExperimentQueriesTests
 {
     [Fact]
+    public void 八条完整手记与最长请求编号仍在响应上限内且缺测不能写成零()
+    {
+        var dir=Directory.CreateTempSubdirectory("ng-manual-maximum-");
+        try
+        {
+            var store=new ExperimentStore(Path.Combine(dir.FullName,"baselines"));
+            var journal=new DiagnosticJournal(Path.Combine(dir.FullName,"history"));
+            ExperimentSummary Sample(int minutes, int rate, Experience feeling)
+            {
+                var rows=ExperimentViewFixture.Rows(DateTimeOffset.UtcNow.AddMinutes(-minutes),60)
+                    .Select(r => r with { PublicA=TimedProbe.Unknown,PublicB=TimedProbe.Unknown }).ToArray();
+                var line=PeerInsights.Timeline(rows,60,[],[],null);
+                var raw=line.Summary;
+                var marks=Enumerable.Range(0,8).Select(i => new StreamMark(57000+i,null,StreamSide.Controller,
+                    StreamSymptom.Skipping,StreamMode.Direct,StreamSource.Manual,
+                    new(999999.999,9999.999,99.999,3599999.999),new(16384,16384))
+                    { Uplink=StreamUplink.At(raw,rows,57000+i) }).ToArray();
+                var labels = new ExperimentLabels(Endpoint.Laptop,Endpoint.Desktop,ScreenCount.Dual,rate,
+                    RemoteCategory.Wujie,LinkCategory.Wireless,Workload.GameAndVideo,feeling)
+                {
+                    Settings=new(1000,ProxyCondition.Enabled,new(16384,16384),LinkCategory.Wireless,BackgroundLoad.Quiet)
+                };
+                var value = raw with { Labels=labels,
+                    Stream=new(raw.Session,raw.First,raw.Last,[.. marks],StreamSignals.From(line,rows)) };
+                store.Save(value);
+                return value;
+            }
+            var a=Sample(10,999,Experience.Stutter);
+            var b=Sample(5,1000,Experience.Mixed);
+            var args=new { first=a.Id.ToString("N"),second=b.Id.ToString("N") };
+            var reply=ExperimentQueries.Read(new("compare_experiments",JsonSerializer.SerializeToElement(args),true),
+                journal,store,default);
+            Assert.False(reply.IsError);
+            var data=JsonSerializer.SerializeToElement(reply.Data);
+            var report=data.GetProperty("report").GetString()!;
+            Assert.Contains("无有效探测",report);
+            Assert.DoesNotContain("0/0",report);
+            Assert.DoesNotContain(a.Session.ToString(),report);
+            Assert.Contains("此前完整窗口最高档 ≥75 Mbps",report);
+            var stream=data.GetProperty("second").GetProperty("labels").GetProperty("stream");
+            var last=stream.GetProperty("observations")[7];
+            Assert.Equal("<15",last.GetProperty("localUpload").GetProperty("windowBandMbps").GetString());
+            Assert.Equal("≥75",last.GetProperty("localUpload").GetProperty("earlierPeakBandMbps").GetString());
+            var wire=JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc="2.0", id=new string('q',1022),
+                result=new { isError=false,content=new[]{new { type="text",text=JsonSerializer.Serialize(reply.Data) }} } });
+            Assert.InRange(wire.Length+1,1,48*1024);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void 手动串流多项观察分页保留零值区间与来源且不泄露本机标识()
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-manual-mcp-");
+        try
+        {
+            var journal = new DiagnosticJournal(Path.Combine(dir.FullName,"journal"));
+            var store = new ExperimentStore(Path.Combine(dir.FullName,"experiments"));
+            var start = DateTimeOffset.UtcNow.AddMinutes(-14);
+            var summary = new List<ExperimentSummary>();
+            for (int n=0; n<16; n++)
+            {
+                var rows = ExperimentViewFixture.Rows(start.AddSeconds(n*40));
+                var line = PeerInsights.Timeline(rows,60,[],[],null);
+                var log = new StreamLog(line.Summary.Session,line.Summary.First,line.Summary.Last,
+                    [.. Enumerable.Range(0,StreamLog.Limit).Select(i => new StreamMark(i==0 ? 10000 : 11000+i,
+                        i==0 ? null : 21000+i,StreamSide.Controller,i==0 ? StreamSymptom.Blurry : StreamSymptom.Smooth,
+                        StreamMode.Relay,StreamSource.Manual,i==0 ? new(22.8,21,43.4,null) : new(28.1,48,0,11),
+                        new(1920,1080)))],StreamSignals.From(line,rows));
+                var item = line.Summary with { Stream=log,Labels=ExperimentLabels.Empty with { BitrateMbps=30 } };
+                store.Save(item);
+                summary.Add(item);
+            }
+            var owner = new JournalPages();
+            McpReply Call(string name,object args) => ExperimentQueries.Read(
+                new(name,JsonSerializer.SerializeToElement(args),true) { Pages=owner },journal,store,default);
+            JsonElement Read(McpReply reply)
+            {
+                Assert.False(reply.IsError);
+                var plain = JsonSerializer.Serialize(reply.Data);
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc="2.0",id=new string('x',1022),
+                    result=new { isError=false,content=new[] { new { type="text",text=plain } } } });
+                Assert.InRange(bytes.Length+1,1,48*1024);
+                Assert.DoesNotContain(dir.FullName,plain);
+                foreach (var item in summary)
+                {
+                    Assert.DoesNotContain(item.Session.ToString("N"),plain);
+                    Assert.DoesNotContain(item.Session.ToString("D"),plain);
+                }
+                return JsonSerializer.SerializeToElement(reply.Data);
+            }
+            int offset=0,pages=0;
+            var ids = new HashSet<string>();
+            do
+            {
+                var page = Read(Call("list_experiments",new { offset }));
+                foreach (var row in page.GetProperty("items").EnumerateArray())
+                {
+                    Assert.True(ids.Add(row.GetProperty("id").GetString()!));
+                    Assert.Equal(30,row.GetProperty("bitrateMbps").GetInt32());
+                    var marks = row.GetProperty("stream").GetProperty("observations");
+                    Assert.Equal(8,marks.GetArrayLength());
+                    Assert.Equal("Manual",marks[0].GetProperty("source").GetString());
+                    Assert.Equal("Blurry",marks[0].GetProperty("symptom").GetString());
+                    Assert.Equal("point",marks[0].GetProperty("precision").GetString());
+                    Assert.Equal(22.8,marks[0].GetProperty("actualMbps").GetDouble());
+                    Assert.Equal(21,marks[0].GetProperty("actualFps").GetInt32());
+                    Assert.Equal(43.4,marks[0].GetProperty("lossPercent").GetDouble());
+                    Assert.Equal(JsonValueKind.Null,marks[0].GetProperty("frameMs").ValueKind);
+                    Assert.Equal(0,marks[1].GetProperty("lossPercent").GetDouble());
+                    Assert.Equal("range",marks[1].GetProperty("precision").GetString());
+                    Assert.Equal(21001,marks[1].GetProperty("endExclusiveMs").GetInt32());
+                }
+                pages++;
+                var cursor = page.GetProperty("nextOffset");
+                offset = cursor.ValueKind==JsonValueKind.Null ? 0 : cursor.GetInt32();
+            } while(offset>0);
+            Assert.True(pages>1);
+            Assert.Equal(16,ids.Count);
+            var args = new { first=summary[0].Id.ToString("N"), second=summary[1].Id.ToString("N") };
+            var report = Read(Call("compare_experiments",args)).GetProperty("report").GetString();
+            Assert.Equal(PeerInsights.Comparison(summary[0],summary[1],store.Read(),false),report);
+            Assert.Contains("手动串流观察",report);
+            Assert.Contains("网卡峰值窗在前",report);
+            Assert.Contains("仅时段",report);
+            Assert.Contains("loss 0%",report);
+            Assert.Contains("进程发送峰值 —",report);
+            Assert.True(Call("save_stream_mark",args).IsError);
+            var firstPage = Read(Call("list_experiments",new { offset=0 }));
+            var nextOffset = firstPage.GetProperty("nextOffset").GetInt32();
+            store.SetPinned(summary[^1].Id,true);
+            Assert.True(Call("list_experiments",new { offset=nextOffset }).IsError);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void 置顶仅延长匿名摘要并保持本机写操作不可通过查询执行()
     {
         var dir = Directory.CreateTempSubdirectory("ng-pinned-queries-");

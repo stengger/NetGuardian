@@ -118,7 +118,10 @@
                             <Slider x:Name="Seek" Margin="12,0,0,0" VerticalAlignment="Center" TickFrequency="1" IsSnapToTickEnabled="True"
                                     IsMoveToPointEnabled="True" ValueChanged="SeekChanged"/>
                         </DockPanel>
-                        <Button x:Name="PeakTraffic" Click="ReplayTrafficClick" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                        <WrapPanel>
+                            <Button x:Name="PeakTraffic" Click="ReplayTrafficClick" Visibility="Collapsed" Margin="0,8,8,0"/>
+                            <Button x:Name="StreamHere" Click="RecordStreamClick" Visibility="Collapsed" Margin="0,8,0,0"/>
+                        </WrapPanel>
                         <TextBlock x:Name="ReplayFeedback" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </Border>
@@ -137,6 +140,7 @@
                             <Button x:Name="PastThirty" Click="SavePastClick" Margin="0,0,8,6"/>
                             <TextBox x:Name="MarkTime" Width="206" Margin="0,0,8,6" VerticalContentAlignment="Center"/>
                             <Button x:Name="SavePast" Click="SavePastClick" Margin="0,0,8,6"/>
+                            <Button x:Name="StreamPast" Click="RecordStreamClick" Margin="0,0,8,6"/>
                         </WrapPanel>
                         <TextBlock x:Name="JournalHelp" Style="{StaticResource Hint}"/>
                         <Expander x:Name="EventPanel" Margin="0,8,0,0">

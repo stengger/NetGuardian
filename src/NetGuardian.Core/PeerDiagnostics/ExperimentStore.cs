@@ -4,6 +4,8 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace NetGuardian.Core.PeerDiagnostics;
 
+public sealed class ExperimentLimitException : IOException;
+
 public static class BaselinePolicy
 {
     public const int MaximumPinned = 8;
@@ -95,13 +97,15 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
         FileData? data;
         try { data = document.Deserialize<FileData>(Json); }
         catch (JsonException e) { throw new InvalidDataException("实验摘要字段不完整或无效。",e); }
-        if (data is not { Schema:1 or 2, Rows.Length: <= BaselinePolicy.Capacity } ||
+        if (data is not { Schema:1 or 2 or 3, Rows.Length: <= BaselinePolicy.Capacity } ||
             data.Rows.Any(r => r is not { Valid:true }) ||
             data.Rows.Count(r => r.Pinned) > BaselinePolicy.MaximumPinned ||
+            data.Rows.Any(r => r.Stream != null) != (data.Schema == 3) ||
             data.Rows.DistinctBy(r => r.Id).Count() != data.Rows.Length) throw new InvalidDataException();
         foreach (var row in document.RootElement.GetProperty("Rows").EnumerateArray())
         {
             if (row.TryGetProperty("Pinned",out _) != (data.Schema >= 2) ||
+                data.Schema < 3 && row.TryGetProperty("Stream",out _) ||
                 data.Schema == 1 && (row.TryGetProperty("Wireless",out _) ||
                     row.GetProperty("Labels").TryGetProperty("Settings",out _)))
                 throw new InvalidDataException();
@@ -125,7 +129,8 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
     {
         Change((rows,now) =>
         {
-            if (item.Pinned || !item.Valid || !item.Visible(now)) throw new InvalidDataException();
+            if (item.Pinned || !item.Valid || !item.Visible(now) ||
+                item.Stream != null && !item.Stream.CanAttach(item,now)) throw new InvalidDataException();
             if (rows.Find(r => r.Id == item.Id) is { } existing)
             {
                 if (existing != item) throw new InvalidDataException();
@@ -133,7 +138,12 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
             }
             rows.Insert(0,item);
             if (rows.Count > BaselinePolicy.Capacity)
-                rows.RemoveAt(rows.FindLastIndex(r => !r.Pinned));
+            {
+                var oldest = rows.FindLastIndex(r => !r.Pinned);
+                // 已有手动录入或正在录入时，提示用户选择要删除的内容，不能悄悄覆盖。
+                if (item.Stream != null || rows[oldest].Stream != null) throw new ExperimentLimitException();
+                rows.RemoveAt(oldest);
+            }
         });
     }
 
@@ -178,8 +188,10 @@ public sealed class ExperimentStore(string directory, Func<DateTimeOffset>? cloc
             var rows = current.Where(r => r.Visible(now)).ToList();
             update(rows,now);
             var proposed = rows.OrderByDescending(r => r.Pinned).ToArray();
-            var json = JsonSerializer.SerializeToUtf8Bytes(new FileData(2,proposed),Json);
-            if (json.Length > MaxBytes || !Decode(json).SequenceEqual(proposed)) throw new InvalidDataException();
+            int schema = proposed.Any(r => r.Stream != null) ? 3 : 2;
+            var json = JsonSerializer.SerializeToUtf8Bytes(new FileData(schema,proposed),Json);
+            if (json.Length > MaxBytes) throw new ExperimentLimitException();
+            if (!Decode(json).SequenceEqual(proposed)) throw new InvalidDataException();
             Replace(file,previous,json,proposed);
         }
     }

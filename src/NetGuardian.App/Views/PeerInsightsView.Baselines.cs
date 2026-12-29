@@ -48,6 +48,7 @@ public partial class PeerInsightsView
         _saving = saving;
         Save.IsEnabled = _storeReady && Chart.Line != null && !saving && IsVisible;
         Baselines.IsEnabled = !saving;
+        Inputs.IsEnabled = !saving && Chart.Line != null;
         Commands();
     }
 
@@ -73,7 +74,8 @@ public partial class PeerInsightsView
         var expiry = item.Pinned ? T($"已置顶 · 普通期限 {date}", $"Pinned · Ordinary expiry {date}")
             : T($"保留至 {date}", $"Expires {date}");
         SelectedBaseline.Text = T("已选基准   ","Selected baseline   ") + expiry + " · " + DetailsLabel(option.Details) +
-            T($" · {item.Count} 条",$" · {item.Count} samples") + "\n" + PeerInsights.Conditions(item.Labels,_english);
+            T($" · {item.Count} 条",$" · {item.Count} samples") + "\n" + PeerInsights.Conditions(item.Labels,_english) +
+            "\n" + PeerStream.Describe(item,_english);
     }
 
     private static (ExperimentSummary Item, DetailStatus Details)[] ReadBaselines(
