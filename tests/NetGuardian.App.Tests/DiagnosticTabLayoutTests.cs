@@ -33,7 +33,7 @@ public sealed class DiagnosticTabLayoutTests
             PanelNavigationPresenter.Show(window, "SpeedToolsTab", localizer);
             speed.Update(session, localizer, TimeSpan.Zero);
             DesktopFixture.Layout(window, 960, 500);
-            UiTransitionWait.Settle(window);
+            UiTransitionWait.SettleWhileRendering(window);
             DesktopFixture.Save(window, $"speed-after-wifi-{theme}.png");
             var headers = tabs.Items.Cast<TabItem>().ToArray();
             var top = headers[0].TranslatePoint(new Point(), window).Y;
@@ -103,7 +103,7 @@ public sealed class DiagnosticTabLayoutTests
                 PanelNavigationPresenter.Show(window, "ToolsPanel", localizer);
                 speed.Update(session, localizer, TimeSpan.FromSeconds(1));
                 DesktopFixture.Layout(window, width, width == 960 ? 500 : 760);
-                UiTransitionWait.Settle(window);
+                UiTransitionWait.SettleWhileRendering(window);
                 var row = headers.Select(Bounds).ToArray();
                 Assert.All(row, rect => Assert.Equal(row[0].Top, rect.Top));
                 var labels = headers.Select(header => Bounds(

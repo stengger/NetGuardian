@@ -50,6 +50,15 @@ internal static class UiTransitionWait
         Drain(window);
     }
 
+    // 测速进度条会持续渲染，空闲优先级的轮询有时无法获得足够的布局样本。
+    // 保持相同的全窗快照、稳定时长和超时条件，按渲染优先级观察。
+    internal static void SettleWhileRendering(Window window)
+    {
+        Drain(window);
+        WaitForStableLayout(window, DispatcherPriority.Render);
+        Drain(window);
+    }
+
     internal static void RecordFrames(Window window, Action trigger, Action sample)
     {
         // 持续订阅 Rendering 时，空闲优先级可能长时间得不到调度。采样期间与渲染同级检查，
