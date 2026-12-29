@@ -40,6 +40,8 @@ public sealed class CoordinatedSession(
     private Link? _directLink;
     private PeerObservation? _observation;
     public Func<PeerProgress?>? Progress { get; init; }
+    private volatile PeerStopReport? _lastStop;
+    public PeerStopReport? LastStop => _lastStop;
     private long _lastDirectPulse;
     private long _directConnectedTick;
     private DirectDiagnosticDetail? _directDetail;
@@ -1108,6 +1110,7 @@ public sealed class CoordinatedSession(
         lock (_stateGate)
         {
             _directLink = link;
+            _lastStop = PeerStopReport.From(observation);
             _observation = observation;
             _lastDirectPulse = Environment.TickCount64;
             _directActive = true;

@@ -133,8 +133,9 @@ public sealed class PeerDiagnosticsTests : IDisposable
         var a = new DeviceStore(Path.Combine(_dir.FullName, "A"));
         var b = new DeviceStore(Path.Combine(_dir.FullName, "B"));
         var host = new DirectSession(a, () => new(DateTimeOffset.UtcNow, Cpu: 23), port);
+        var sampling = true;
         var client = new DirectSession(b, () => new(DateTimeOffset.UtcNow, Cpu: 47), port)
-            { Progress = () => new(true, 35, 30) };
+            { Progress = () => new(Volatile.Read(ref sampling), 35, 30) };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
         var first = host.RunAsync(true, "127.0.0.1", null, timeout.Token);
         if (first.IsCompleted) await first;
@@ -184,6 +185,12 @@ public sealed class PeerDiagnosticsTests : IDisposable
             Assert.Equal(new PeerProgress(true, 35, 30), host.Status.Observation!.Progress);
             Assert.InRange(host.Status.Observation.Timing!.RadiusMs, 1, 100);
             Assert.Null(client.Status.Observation?.Progress);
+            Assert.Null(host.LastStop);
+            Volatile.Write(ref sampling, false);
+            await Until(() => host.LastStop != null);
+            Assert.Equal(new PeerProgress(false, 35, 30), host.LastStop!.Progress);
+            Volatile.Write(ref sampling, true);
+            await Until(() => host.LastStop == null && host.Status.Observation?.Progress?.Sampling == true);
         }
         finally { await Stop(); }
 

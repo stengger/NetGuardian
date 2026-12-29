@@ -5,6 +5,14 @@ public sealed record PeerProgress(bool Sampling, int Sequence, int? Saved)
     internal bool Valid => Sequence >= 0 && (Saved == null || Saved >= 0 && Saved <= Sequence);
 }
 
+// 仅作历史提示。连接中断本身不产生停止报告，新直连心跳到达后以最新报告为准。
+public sealed record PeerStopReport(DateTimeOffset ReceivedUtc, PeerProgress Progress)
+{
+    internal static PeerStopReport? From(PeerObservation? observation) =>
+        observation?.Progress is { Sampling: false, Valid: true } progress
+            ? new(DateTimeOffset.UtcNow, progress) : null;
+}
+
 public sealed record PeerTiming(double OffsetMs, double RadiusMs, int Samples)
 {
     internal bool Valid => double.IsFinite(OffsetMs) && Math.Abs(OffsetMs) <= 86_400_000 &&

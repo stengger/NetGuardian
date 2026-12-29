@@ -43,6 +43,8 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     internal sealed record Pulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time,
         int TimingVersion = 0, long Request = 0, PeerClockEcho? Echo = null, PeerProgress? Progress = null);
     public Func<PeerProgress?>? Progress { get; init; }
+    private volatile PeerStopReport? _lastStop;
+    public PeerStopReport? LastStop => _lastStop;
     internal bool EnableTiming { get; init; } = true;
     private readonly Action<string>? _diagnosticLog = diagnosticLog;
     private volatile PeerStatus _status = new(PeerPhase.Idle);
@@ -254,6 +256,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
         RunDirectExchangeAsync(tls, tcp, host, port, latest, (link, observation) =>
         {
             var now = Environment.TickCount64;
+            _lastStop = PeerStopReport.From(observation);
             Interlocked.Exchange(ref _lastPulse, now);
             var started = Interlocked.Read(ref _exchangeStartedTick);
             var udpSilent = link.Rtt == null && started > 0 && now - started >= 4000;
