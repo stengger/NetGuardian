@@ -9,7 +9,7 @@ namespace NetGuardian.App.Mcp;
 internal static class ExperimentQueries
 {
     public static McpReply Read(McpCall call, DiagnosticJournal journal, ExperimentStore store, CancellationToken token,
-        TrafficJournal? traffic = null)
+        TrafficJournal? traffic = null, bool english = false)
     {
         if (!call.ReadOnly || call.Name is not ("analyze_history" or "list_experiments" or "compare_experiments"))
             return McpReply.Fail("unknown_tool");
@@ -86,10 +86,27 @@ internal static class ExperimentQueries
             labels = Describe(s), s.Count, s.Gaps, s.Analysis, s.Wireless, s.MeanUpMbps, s.MeanDownMbps,
             s.ProbeP50Ms, s.ProbeP95Ms, s.Replies, s.MeanCpu, s.CpuSamples, s.MeanGpu, s.GpuSamples
         };
-        var guide = TrialGuide.Next(second,first,all);
+        var advice = PeerTrialAdvice.Describe(first,second,all,english);
+        var evidence = advice.Evidence;
+        token.ThrowIfCancellationRequested();
         return new(new { first = Metrics(first), second = Metrics(second), comparison = ExperimentComparison.Compare(first, second),
-            next = new { step = guide.Step.ToString(), guide.BitrateMbps, text = PeerInsights.Next(guide,false) },
-            report = PeerInsights.Comparison(first,second,all,false),
-            limits = "标签来自用户。缺端、对时不可信、覆盖不一致或多变量变化只能描述差异。单变量对照也不能确定原因。" });
+            recommendation = new
+            {
+                decision = evidence.Decision.ToString(), evidence.CanSuggest, evidence.Variable,
+                evidence.Pairs, evidence.PreferFirst, evidence.PreferSecond, evidence.Ties, evidence.ComparedSeconds,
+                evidence.Repeated, evidence.Different, evidence.Unusable, evidence.Unpaired, summary=advice.Summary
+            },
+            next = new
+            {
+                step = advice.Step, advice.BitrateMbps, text = advice.Action,
+                preferred = evidence.Decision switch
+                {
+                    TrialDecision.TryBaseline => "first", TrialDecision.KeepCurrent => "second", _ => null
+                }
+            },
+            report = PeerInsights.Comparison(first,second,advice,english),
+            limits = english
+                ? "User labels. Missing peers, uncertain timing, unequal coverage or multiple changes allow descriptive comparison only. A single change does not establish cause."
+                : "标签来自用户。缺端、对时不可信、覆盖不一致或多变量变化只能描述差异。单变量对照也不能确定原因。" });
     }
 }

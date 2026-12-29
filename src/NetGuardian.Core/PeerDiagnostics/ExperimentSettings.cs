@@ -46,6 +46,17 @@ public enum NextTrial
 
 public sealed record TrialGuide(NextTrial Step, int? BitrateMbps = null)
 {
+    internal static NextTrial? CheckConditions(ExperimentSummary sample)
+    {
+        var settings = sample.Labels.Settings;
+        if (settings?.Background == BackgroundLoad.Uploading && sample.Analysis.HighWithIssue > 0)
+            return NextTrial.CheckBackground;
+        if (sample.Wireless is { GatewayIssues: > 0 } &&
+            (sample.Labels.Network == LinkCategory.Wireless || settings?.HostNetwork == LinkCategory.Wireless))
+            return NextTrial.WiredControl;
+        return null;
+    }
+
     // 只选一个可执行的下一步。候选值来自实际保存的同条件实验，绝不来自控件预设。
     public static TrialGuide Next(ExperimentSummary current, ExperimentSummary? baseline,
         IEnumerable<ExperimentSummary> saved)
@@ -59,12 +70,7 @@ public sealed record TrialGuide(NextTrial Step, int? BitrateMbps = null)
             evidence.CalibratedSamples != current.Count || current.Gaps != 0 || current.Routes != 1 ||
             evidence.ActiveTests != 0 || evidence.Matched == 0 || evidence.Unmatched > 1)
             return new(NextTrial.MatchCoverage);
-        var settings = current.Labels.Settings;
-        if (settings?.Background == BackgroundLoad.Uploading && evidence.HighWithIssue > 0)
-            return new(NextTrial.CheckBackground);
-        if (current.Wireless is { GatewayIssues: > 0 } &&
-            (current.Labels.Network == LinkCategory.Wireless || settings?.HostNetwork == LinkCategory.Wireless))
-            return new(NextTrial.WiredControl);
+        if (CheckConditions(current) is { } step) return new(step);
         if (!current.Labels.Specified || baseline is { Labels.Specified:false })
             return new(NextTrial.CompleteLabels);
         if (current.Labels.Feeling is Experience.Stutter or Experience.Mixed &&

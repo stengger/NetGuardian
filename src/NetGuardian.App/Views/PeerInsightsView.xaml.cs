@@ -168,11 +168,21 @@ public partial class PeerInsightsView : UserControl
 
     private bool CustomSelected => Bitrate.Items.Count > 0 && Bitrate.SelectedIndex == Bitrate.Items.Count - 1;
 
+    private void ClearComparison()
+    {
+        if (_comparison.Length > 0 && Chart.Line is { } line)
+        {
+            Report.Text = PeerInsights.Overview(line,_english);
+            AutomationProperties.SetName(Chart,PeerInsights.Report(line,_english));
+        }
+        Message.Text = _comparison = "";
+    }
+
     private void InputChanged()
     {
         if (_binding) return;
         CustomPanel.Visibility = CustomSelected ? Visibility.Visible : Visibility.Collapsed;
-        Message.Text = _comparison = "";
+        ClearComparison();
         DismissChange();
         ShowBaseline();
     }
@@ -397,6 +407,7 @@ public partial class PeerInsightsView : UserControl
     private void CompareClick(object sender, RoutedEventArgs e)
     {
         if (Baselines.SelectedItem is not Option selected || Chart.Line is not { } line) return;
+        ClearComparison();
         var a = selected.Summary;
         if (!a.Visible(DateTimeOffset.UtcNow)) { Message.Text = T("基准已过期或时间有误", "Baseline expired or clock changed"); return; }
         if (line.Summary.First <= DateTimeOffset.UtcNow.AddHours(-1))
@@ -407,6 +418,8 @@ public partial class PeerInsightsView : UserControl
         if (CurrentExperiment(line) is not { } b) return;
         var saved = Baselines.Items.Cast<Option>().Select(o => o.Summary).Where(s => s.Visible(DateTimeOffset.UtcNow)).ToArray();
         Message.Text = _comparison = PeerInsights.Comparison(a,b,saved,_english);
+        Report.Text = PeerInsights.Overview(line,_english,includeNext:false);
+        AutomationProperties.SetName(Chart,Report.Text+"\n\n"+Bands.Text);
     }
 
     internal string? ExportReport()

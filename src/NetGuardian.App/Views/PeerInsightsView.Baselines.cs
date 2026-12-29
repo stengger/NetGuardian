@@ -137,7 +137,7 @@ public partial class PeerInsightsView
     {
         DismissChange();
         if (_saving || !_storeReady || Baselines.SelectedItem is not Option choice) return;
-        Message.Text = _comparison = "";
+        ClearComparison();
         var item = choice.Summary;
         var now = DateTimeOffset.UtcNow;
         if (!item.Visible(now))

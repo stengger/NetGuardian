@@ -31,7 +31,9 @@ public sealed class ExperimentComparisonTests
     public void 体感是结果且单改屏数不能被解释成因果()
     {
         var baseline = Create(Labels);
-        var other = Create(Labels with { Screens = ScreenCount.Dual, Feeling = Experience.Stutter });
+        var overlapping = Create(Labels with { Screens = ScreenCount.Dual, Feeling = Experience.Stutter });
+        Assert.False(ExperimentComparison.Compare(baseline,overlapping).Controlled);
+        var other = overlapping with { First=overlapping.First.AddMinutes(1),Last=overlapping.Last.AddMinutes(1) };
         var compare = ExperimentComparison.Compare(baseline, other);
         Assert.True(compare.Controlled);
         Assert.Equal(["Screens"], compare.Changed);

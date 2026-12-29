@@ -32,7 +32,7 @@ internal static class PeerInsights
     public static string Report(DiagnosticTimeline line, bool english) =>
         Overview(line,english) + "\n\n" + Bands(line,english);
 
-    public static string Overview(DiagnosticTimeline line, bool english)
+    public static string Overview(DiagnosticTimeline line, bool english, bool includeNext = true)
     {
         string T(string chinese, string en) => english ? en : chinese;
         string Rate(double? value) => value.HasValue ? $"{value.Value:F1} Mbps" : "—";
@@ -50,7 +50,7 @@ internal static class PeerInsights
                 "Keep devices and video settings fixed. Sample both ends and mark smooth and stuttering intervals.")
             : T("保持同一画面和两端设置，分别标记流畅与卡顿，再核对同档反例。",
                 "Keep the same scene and settings. Mark smooth and stuttering intervals and check the same upload band.");
-        return string.Join("\n",
+        var overview = string.Join("\n",
             T($"本机记录   {time}   ·   {summary.Count} 条   ·   {summary.Gaps} 处缺口",
                 $"Local history   {time}   ·   Samples {summary.Count}   ·   Gaps {summary.Gaps}"),
             T($"观察   网卡平均上传 {Rate(summary.MeanUpMbps)}，下载 {Rate(summary.MeanDownMbps)}。公网 Ping 回复 P95 {summary.ProbeP95Ms?.ToString() ?? "—"} ms。",
@@ -65,8 +65,8 @@ internal static class PeerInsights
                 $"Coverage   {a.Unmatched} unmatched, {a.ActiveTests} test samples excluded. {a.UniquePeerSamples} unique peer readings, {a.CalibratedSamples} calibrated. Network probes do not measure dropped stream frames."),
             traffic,
             T($"判断   10 Mbps 是筛选门槛。两次探测均与同一网卡区间重叠才配准。超时、不可达或响应至少 100 ms 计为异常。仅邻近 1 秒的高上传 {a.HighNearIssue} 组。时间重叠不能确认卡顿原因。",
-                $"Limits   10 Mbps is a filter. Both probes must overlap the same adapter interval. Anomalies include timeout, unreachable or at least 100 ms. Nearby-only high upload within 1 s appeared in {a.HighNearIssue} groups. Timing alone cannot identify a cause."),
-            T("下一次   ", "Next test   ") + next);
+                $"Limits   10 Mbps is a filter. Both probes must overlap the same adapter interval. Anomalies include timeout, unreachable or at least 100 ms. Nearby-only high upload within 1 s appeared in {a.HighNearIssue} groups. Timing alone cannot identify a cause."));
+        return includeNext ? overview+"\n"+T("下一次   ", "Next test   ")+next : overview;
     }
 
     public static string Next(TrialGuide guide, bool english)
@@ -120,7 +120,10 @@ internal static class PeerInsights
             Pick((int)labels.Feeling,"体感未知|流畅|卡顿|时好时坏","Experience unknown|Smooth|Stutter|Mixed"));
     }
 
-    public static string Comparison(ExperimentSummary a, ExperimentSummary b, ExperimentSummary[] saved, bool english)
+    public static string Comparison(ExperimentSummary a, ExperimentSummary b, ExperimentSummary[] saved, bool english) =>
+        Comparison(a,b,PeerTrialAdvice.Describe(a,b,saved,english),english);
+
+    public static string Comparison(ExperimentSummary a, ExperimentSummary b, PeerTrialAdvice advice, bool english)
     {
         string T(string zh,string en) => english ? en : zh;
         var result = ExperimentComparison.Compare(a, b);
@@ -138,7 +141,7 @@ internal static class PeerInsights
             "\n" + PeerStream.Describe(a,english) +
             "\n" + T("当前   ", "Current   ") + Conditions(b.Labels,english) + "\n" + Show(b) +
             "\n" + PeerStream.Describe(b,english) +
-            "\n" + T("下一次   ", "Next test   ") + Next(TrialGuide.Next(b,a,saved),english);
+            "\n" + advice.Summary + "\n" + T("下一次   ", "Next test   ") + advice.Action;
     }
 
     public static string Bands(DiagnosticTimeline line,bool english)

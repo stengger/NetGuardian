@@ -89,7 +89,7 @@ internal static class McpProtocol
             new("seconds", "integer", true, 1, 3600)),
         new("list_experiments", "列出匿名基准、目标、手动串流观察和明细状态。时间相对首条样本，区间不定位到单秒。Expires 是普通期限，置顶仅延长摘要。同一连接按 nextOffset 续页。", true,
             new Parameter("offset","integer",false,0,63)),
-        new("compare_experiments", "只读对比两个已保存的匿名基准。覆盖或对时不足时仅描述差异。", true,
+        new("compare_experiments", "对照两个已保存的匿名基准并在本机同条件记录中复核重复结果。查看独立对照数、方向、反例与排除项。next.preferred 为空时不建议具体设置。不会更改参数。", true,
             new("first", "string", true), new("second", "string", true)),
         new("start_sampling", "开始本机独立诊断，默认 600 秒，连接结束自动停止。存在上一轮内存样本时仅经用户同意再设 replacePrevious=true，已存片段保留。不会连接对端。", false,
             new("seconds", "integer", false, 15, 1800), new("replacePrevious", "boolean")),

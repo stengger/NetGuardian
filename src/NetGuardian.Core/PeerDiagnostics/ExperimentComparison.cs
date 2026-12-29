@@ -102,6 +102,27 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
 
 public sealed record ExperimentComparison(bool Controlled, string[] Changed, bool SameCoverage, bool BothCalibrated)
 {
+    internal static bool Continuous(ExperimentSummary s) => s.Valid && s.Last > s.First &&
+        s.LastSequence-s.FirstSequence+1 == s.Count && s.Gaps == 0 &&
+        (s.Last-s.First).TotalSeconds <= 2.5*(s.Count-1);
+
+    internal static bool Intersects(ExperimentSummary a,ExperimentSummary b) =>
+        a.First <= b.Last && b.First <= a.Last ||
+        a.Session == b.Session && a.FirstSequence <= b.LastSequence && b.FirstSequence <= a.LastSequence;
+
+    internal static StreamMode? ObservedMode(ExperimentSummary s)
+    {
+        var mode = StreamMode.Unknown;
+        if (s.Stream == null) return mode;
+        foreach (var m in s.Stream.Marks)
+        {
+            if (m.Mode == StreamMode.Unknown) continue;
+            if (mode != StreamMode.Unknown && mode != m.Mode) return null;
+            mode = m.Mode;
+        }
+        return mode;
+    }
+
     public static ExperimentComparison Compare(ExperimentSummary a, ExperimentSummary b)
     {
         var changed = new List<string>();
@@ -122,15 +143,16 @@ public sealed record ExperimentComparison(bool Controlled, string[] Changed, boo
             if (left.HostNetwork != right.HostNetwork) changed.Add(nameof(left.HostNetwork));
             if (left.Background != right.Background) changed.Add(nameof(left.Background));
         }
-        bool equal = a.Count == b.Count && a.Count >= 2 && a.Gaps == 0 && b.Gaps == 0 &&
+        bool equal = Continuous(a) && Continuous(b) && a.Count == b.Count && a.Count >= 2 &&
             Math.Abs(((a.Last - a.First) - (b.Last - b.First)).TotalSeconds) <= 0.25 &&
             a.Analysis.Matched > 0 && a.Analysis.Matched == b.Analysis.Matched &&
             a.Analysis.Unmatched <= 1 && b.Analysis.Unmatched <= 1 &&
             a.Analysis.ActiveTests == 0 && b.Analysis.ActiveTests == 0 && a.Routes == 1 && b.Routes == 1 &&
             a.CpuSamples == b.CpuSamples && a.GpuSamples == b.GpuSamples;
         bool paired = a.Analysis.CalibratedSamples == a.Count && b.Analysis.CalibratedSamples == b.Count;
-        bool distinct = a.Session != b.Session || a.Last < b.First || b.Last < a.First;
-        return new(equal && paired && distinct && x.Specified && y.Specified && changed.Count == 1,
+        bool distinct = a.Id != b.Id && !Intersects(a,b);
+        bool sameLink = ObservedMode(a) is { } mode && mode == ObservedMode(b);
+        return new(equal && paired && distinct && sameLink && x.Specified && y.Specified && changed.Count == 1,
             changed.ToArray(), equal, paired);
     }
 }
