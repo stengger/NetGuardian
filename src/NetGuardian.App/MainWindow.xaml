@@ -1001,12 +1001,6 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TabControl x:Name="ToolsTabControl" SelectedIndex="0" Grid.RowSpan="2" Grid.ColumnSpan="2" SelectionChanged="WorkspaceTab_Changed">
-                            <TabControl.Resources>
-                                <presentation:DiagnosticTabPaddingConverter x:Key="DiagnosticTabPadding" />
-                                <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
-                                    <Setter Property="Padding" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=TabPanel}, Converter={StaticResource DiagnosticTabPadding}}" />
-                                </Style>
-                            </TabControl.Resources>
                             <TabControl.Template>
                                 <ControlTemplate TargetType="TabControl">
                                     <Grid KeyboardNavigation.TabNavigation="Local">
@@ -1019,7 +1013,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" SharedSizeGroup="ToolsActionColumn" />
                                             </Grid.ColumnDefinitions>
-                                            <TabPanel IsItemsHost="True" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}"
+                                            <presentation:DiagnosticTabPanel IsItemsHost="True" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}"
                                                       KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle" />
                                         </Grid>
                                         <Border x:Name="ToolsContentSurface" Grid.Row="1" Background="Transparent" Padding="0">

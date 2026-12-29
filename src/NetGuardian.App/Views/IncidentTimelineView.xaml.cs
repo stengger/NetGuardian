@@ -101,16 +101,41 @@ public partial class IncidentTimelineView : UserControl
         Render(previous != SelectedIncidentId);
     }
 
+    private void ShowAvailability(NetworkSlaSummary summary, TextBlock value, TextBlock coverage)
+    {
+        var seconds = summary.ObservedSeconds;
+        var label = _localizer.T("ObsCoverage");
+        if (seconds <= 0 || summary.AvailabilityPercent is not { } available)
+        {
+            value.Text = _localizer.T("ObsInsufficient");
+            coverage.Text = $"{label} {0:F2}%";
+            coverage.ToolTip = null;
+            return;
+        }
+
+        value.Text = $"{available:F2}%";
+        var duration = seconds switch
+        {
+            >= 86400 => _english ? $"{seconds / 86400:0.##} d" : $"{seconds / 86400:0.##} 天",
+            >= 3600 => _english ? $"{seconds / 3600:0.##} h" : $"{seconds / 3600:0.##} 小时",
+            >= 60 => _english ? $"{seconds / 60:0.#} min" : $"{seconds / 60:0.#} 分钟",
+            >= 1 => _english ? $"{seconds:0.#} s" : $"{seconds:0.#} 秒",
+            _ => _english ? "<1 s" : "<1 秒"
+        };
+        var percent = summary.CoveragePercent < .01 ? "<0.01%" : $"{summary.CoveragePercent:F2}%";
+        // 低覆盖标记只用于说明样本规模，不参与故障或恢复决策。
+        var limited = summary.CoveragePercent < 5;
+        var observed = _english ? $"Observed {duration}" : $"有效观测 {duration}";
+        coverage.Text = observed + (limited ? (_english ? " · Limited" : " · 样本有限") : "") + $"\n{label} {percent}";
+        coverage.ToolTip = limited ? (_english ? "Observed less than 5% of this period." : "有效观测时间不足本周期的 5%。") : null;
+    }
+
     private void RenderObservability()
     {
         var sla7 = _sla7 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 7);
         var sla30 = _sla30 ?? NetworkObservabilityAnalyzer.ComputeSla(_history ?? [], 30);
-        var insufficient = _localizer.T("ObsInsufficient");
-        Obs7dValue.Text = sla7.AvailabilityPercent is { } a7 ? $"{a7:F2}%" : insufficient;
-        Obs30dValue.Text = sla30.AvailabilityPercent is { } a30 ? $"{a30:F2}%" : insufficient;
-        var coverageLabel = _localizer.T("ObsCoverage");
-        Obs7dCoverageText.Text = $"{coverageLabel} {sla7.CoveragePercent:F2}%";
-        Obs30dCoverageText.Text = $"{coverageLabel} {sla30.CoveragePercent:F2}%";
+        ShowAvailability(sla7, Obs7dValue, Obs7dCoverageText);
+        ShowAvailability(sla30, Obs30dValue, Obs30dCoverageText);
         ObsRecoveryOutcomesText.Text = string.Format(_localizer.T("ObsRecoveryOutcomes"), sla7.RecoveredCount, sla7.UnrecoveredCount, sla7.UnknownRecoveryCount);
         ObsMttrValue.Text = sla7.MttrMinutes is { } mttr ? $"{mttr:F1} min" : "—";
         var longest = sla7.LongestOutageMinutes is { } lo ? $"{lo:F1} min" : "—";

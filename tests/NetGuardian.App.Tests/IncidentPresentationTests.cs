@@ -179,8 +179,8 @@ public sealed class IncidentPresentationTests
             view.SetLanguage(english);
             view.ShowIncidents(LongHistory());
             var now = DateTimeOffset.Now;
-            view.ShowObservability(new(7, 2, 2, 99.55, 8.5, 12, 100, [new("Lab-5G", 2, 2, 8.5)]),
-                new(30, 3, 3, 99.82, 9, 12, 100, []), new(3, 38, 95, 88,
+            view.ShowObservability(new(7, 2, 2, 99.55, 8.5, 12, 100, [new("Lab-5G", 2, 2, 8.5)], ObservedSeconds: 36, CoveragePercent: 36d / 6048),
+                new(30, 3, 3, 99.82, 9, 12, 100, [], ObservedSeconds: 2160000, CoveragePercent: 83.333), new(3, 38, 95, 88,
                 [new(now.AddMinutes(-10), 32, 8, 2, 86, "Lab-5G", true), new(now.AddMinutes(-5), 98, 10, 3, 88, "Lab-5G", true), new(now, 38, 14, 4, 90, "Lab-5G", true)]));
             var history = (ListBox)view.FindName("HistoryList");
             var timeline = (ScrollViewer)view.FindName("TimelineScroll");

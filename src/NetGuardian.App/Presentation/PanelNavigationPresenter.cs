@@ -44,7 +44,8 @@ internal static class PanelNavigationPresenter
                 reportTab = "DiagnosticReportTab";
                 tag = "ReportsWorkspace";
                 break;
-            case "QualityPanel": case "MultiTargetToolsTab": case "UnattendedHealthToolsTab": case "PeerToolsTab":
+            case "QualityPanel": case "QualityToolsTab": case "SpeedToolsTab": case "WebsiteToolsTab": case "IpInfoToolsTab":
+            case "MultiTargetToolsTab": case "UnattendedHealthToolsTab": case "PeerToolsTab":
                 tools.SelectedItem = window.FindName(tag == "QualityPanel" ? "QualityToolsTab" : tag);
                 tag = "ToolsPanel";
                 break;
@@ -92,8 +93,18 @@ internal static class PanelNavigationPresenter
         ((UIElement)window.FindName("HomeMonitorActions")).Visibility = target.Name == "StatusPanel" ? Visibility.Visible : Visibility.Collapsed;
         ((TextBlock)window.FindName("PageTitleText")).Text = localizer.T(target.Title);
         var subtitle = (TextBlock)window.FindName("PageSubtitleText");
-        subtitle.Text = target.Subtitle is null ? "" : localizer.T(target.Subtitle);
-        subtitle.Visibility = target.Subtitle is null ? Visibility.Collapsed : Visibility.Visible;
+        var hint = context switch
+        {
+            "SpeedToolsTab" => "SpeedToolsHint",
+            "WebsiteToolsTab" => "WebsiteToolsHint",
+            "IpInfoToolsTab" => "IpInfoToolsHint",
+            "MultiTargetToolsTab" => "MultiTargetToolsHint",
+            "UnattendedHealthToolsTab" => "UnattendedHealthToolsHint",
+            "PeerToolsTab" => "PeerToolsHint",
+            _ => target.Subtitle
+        };
+        subtitle.Text = hint is null ? "" : localizer.T(hint);
+        subtitle.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
         ResponsiveLayout.ApplyWifi(window);
     }
 }

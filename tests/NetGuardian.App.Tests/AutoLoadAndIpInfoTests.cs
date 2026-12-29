@@ -239,6 +239,12 @@ public sealed class AutoLoadAndIpInfoTests
             Assert.False(autoBounds.IntersectsWith(runBounds), $"自动检测开关与运行按钮重叠：{autoBounds} vs {runBounds}");
             Assert.InRange(autoBounds.Right, 1, window.ActualWidth);
             DesktopFixture.Save(window, $"multitarget-autoload-{theme}-{language}.png");
+            foreach (var header in tabs.Items.Cast<TabItem>())
+            {
+                var item = (ContentPresenter)header.Template.FindName("HeaderLabel", header);
+                Assert.True(header.ActualWidth - item.ActualWidth >= 10,
+                    $"{header.Name}：可用间距 {header.ActualWidth - item.ActualWidth}，内边距 {header.Padding}");
+            }
 
             var gateway = sampleReport.Outcomes[0];
             var dns = sampleReport.Outcomes[1];

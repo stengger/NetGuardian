@@ -17,7 +17,11 @@ public partial class SpeedTestView : UserControl
     public string ResultSummary { get; private set; } = "";
     private int _displayedRunId = -1;
 
-    public SpeedTestView() => InitializeComponent();
+    public SpeedTestView()
+    {
+        InitializeComponent();
+        SizeChanged += (_, _) => LayoutMetrics();
+    }
 
     // 主窗口承载同一组按钮，保留测速视图的状态更新、事件及独立预览能力。
     public static readonly DependencyProperty ActionsHostProperty = DependencyProperty.Register(
@@ -134,13 +138,19 @@ public partial class SpeedTestView : UserControl
         metric.State == SpeedMetricState.Complete && metric.Value.HasValue
             ? $"{metric.Value.Value.ToString(format, CultureInfo.CurrentCulture)} {unit}" : t("SpeedMetric" + metric.State);
 
-    private void ContentPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void ContentPanel_SizeChanged(object sender, SizeChangedEventArgs e) => LayoutMetrics();
+
+    private void LayoutMetrics()
     {
-        var stacked = e.NewSize.Width < (double)FindResource("SpeedStackBreakpoint");
-        var compact = e.NewSize.Width < (double)FindResource("SpeedCompactBreakpoint");
+        var stacked = MetricsGrid.ActualWidth < (double)FindResource("SpeedStackBreakpoint");
+        var shortView = ActualHeight < 370;
+        var compact = shortView || MetricsGrid.ActualWidth < (double)FindResource("SpeedCompactBreakpoint");
+        IntroText.Visibility = shortView ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var hint in new[] { DownloadHint, UploadHint, ResponseHint })
+            hint.SetResourceReference(MarginProperty, shortView ? "SpacingNone" : "SpacingGroupStart");
+        MetricsGrid.SetResourceReference(MarginProperty, shortView ? "SpacingItemGap" : "SpacingMetricsArea");
         var cards = new[] { DownloadCard, UploadCard, ResponseCard };
         foreach (var value in new[] { DownloadValue, UploadValue, ResponseValue }) value.SetResourceReference(System.Windows.Controls.TextBlock.FontSizeProperty, compact ? "FontMetric" : "FontSpeedMetric");
-        foreach (var hint in new[] { DownloadHint, UploadHint, ResponseHint }) hint.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         for (var index = 0; index < cards.Length; index++)
         {
             cards[index].SetResourceReference(Border.PaddingProperty, compact ? "SpacingSpeedCompactPadding" : "SpacingSpeedPadding");

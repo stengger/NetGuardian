@@ -157,8 +157,8 @@ public sealed class OperationsAndObservabilityUiTests
 
             var now = DateTimeOffset.Now;
             var sla7 = new NetworkSlaSummary(7, 2, 2, 99.55, 8.5, 12.0, 100.0,
-                [new SsidStabilityStat("Dorm-5G", 2, 2, 8.5)]);
-            var sla30 = new NetworkSlaSummary(30, 3, 3, 99.82, 9.0, 12.0, 100.0, []);
+                [new SsidStabilityStat("Dorm-5G", 2, 2, 8.5)], ObservedSeconds: 302400, CoveragePercent: 50);
+            var sla30 = new NetworkSlaSummary(30, 3, 3, 99.82, 9.0, 12.0, 100.0, [], ObservedSeconds: 259200, CoveragePercent: 10);
             var trend = new QualityTrendSummary(3, 38.0, 95.0, 88.0,
             [
                 new QualityTrendPoint(now.AddMinutes(-10), 32, 8, 2, 86, "Dorm-5G", true),
@@ -200,6 +200,25 @@ public sealed class OperationsAndObservabilityUiTests
             Assert.Equal(english ? "Insufficient data" : "暂无足够数据", ((TextBlock)view.FindName("Obs7dValue")).Text);
             var coverage = Assert.IsType<TextBlock>(view.FindName("Obs7dCoverageText"));
             Assert.Contains("0.00%", coverage.Text);
+            var thirty = Assert.IsType<TextBlock>(view.FindName("Obs30dCoverageText"));
+            void Update(double seconds, double fraction)
+            {
+                var sample = sla with { AvailabilityPercent = 100, ObservedSeconds = seconds, CoveragePercent = fraction };
+                view.ShowObservability(sample, sample, new QualityTrendSummary(0, null, null, null, []));
+            }
+            Update(0, 0);
+            Assert.Equal(english ? "Insufficient data" : "暂无足够数据", view.Obs7dValue.Text);
+            Update(36, 0.0014);
+            Assert.Contains(english ? "36 s" : "36 秒", coverage.Text);
+            Assert.Contains("<0.01%", thirty.Text);
+            Assert.Contains(english ? "Limited" : "样本有限", thirty.Text);
+            Update(7200, 1.19);
+            Assert.Contains(english ? "2 h" : "2 小时", coverage.Text);
+            Assert.Contains(english ? "Limited" : "样本有限", coverage.Text);
+            Update(604800, 100);
+            Assert.Contains(english ? "7 d" : "7 天", coverage.Text);
+            Assert.DoesNotContain(english ? "Limited" : "样本有限", coverage.Text);
+            view.ShowObservability(sla, sla, new QualityTrendSummary(0, null, null, null, []));
             Assert.Contains(english ? "unknown" : "结果未知", ((TextBlock)view.FindName("ObsRecoveryOutcomesText")).Text);
             Assert.Contains(english ? "observed" : "已观测", ((TextBlock)view.FindName("Obs7dLabel")).Text);
             DesktopFixture.ShowPage(window, "IncidentPanel");
