@@ -24,10 +24,13 @@ public partial class PeerDiagnosticsView
         McpRead.Content = T("允许读取双端数据、片段和匿名排行", "Read both endpoints, clips and anonymous rankings");
         McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
         McpHint.Text = T(
-            "仅本次运行有效。当前 Windows 用户的本机程序可读取近一小时的逐秒记录和系统事件、片段、匿名基准及最多 7 天的匿名流量排行。AI 客户端可能将其发给模型。AI 不能开启进程采集、配对或切网，只能停止自己发起的独立采样。",
-            "For this session only. Local apps under your Windows account can read the last hour of samples and system events, saved clips, anonymous baselines and up to 7 days of anonymous traffic rankings. AI clients may share these with a model. AI can stop only its own sampling. It cannot enable process capture, pair or switch networks.");
+            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录和系统事件、片段、匿名基准及最多 7 天的匿名流量排行。AI 客户端可能将其发给模型。AI 不能开启进程采集、配对或切网，只能停止自己发起的独立采样。",
+            "For this session only. Local apps under your Windows account can read the past hour of samples and system events, saved clips, anonymous baselines and up to 7 days of anonymous traffic rankings. AI clients may share these with a model. AI can stop only its own sampling. It cannot enable process capture, pair or switch networks.");
         ReviewHistory.Content = T("回看并补标", "Review history");
         ReplayMark.Content = T("补标这一刻", "Mark here");
+        ReplayTraffic.Content = T("本秒排行", "Rank here");
+        ReplayTraffic.ToolTip = T("暂停回放，查看选中这一秒的本机进程收发排行。",
+            "Pause replay and show local process traffic for this second.");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
         OtherEvent.SelectedIndex = 0;
         Mark.Content = T("标记", "Mark");
@@ -306,7 +309,8 @@ public partial class PeerDiagnosticsView
         ReviewHistory.Visibility = Show(!active);
         Stutter.Content = _clip == null ? T("刚才卡了", "Stutter") : T("标记现在", "Mark now");
         Mark.ToolTip = T("按当前时间标记所选事件", "Mark the chosen event at the current time");
-        ReplayMark.Visibility = Show(_replayRows != null);
+        ReplayTraffic.Visibility = ReplayMark.Visibility = Show(_replayRows != null);
+        Traffic.SetReplay(_replayRows?.ElementAtOrDefault((int)Seek.Value));
         UpdateMarkButtons();
         Mini.IsEnabled = active;
         RetryClips.Visibility = Show(_unsaved.Failed);

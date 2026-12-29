@@ -21,6 +21,8 @@ public partial class PeerTrafficView : UserControl
     private TrafficMinuteStore? _history;
     private TrafficRun? _run;
     private Guid? _session;
+    private (Guid Session, DateTimeOffset At)? _replay;
+    private const int ReplaySecond = 4;
     private CancellationTokenSource? _stop;
     private Task _drain = Task.CompletedTask;
     private int _generation;
@@ -68,7 +70,8 @@ public partial class PeerTrafficView : UserControl
         Choices(Duration,T("进程采集时限","Capture duration"),
             Minutes.Select(n => T($"{n} 分钟",$"{n} min")).ToArray(),1);
         Choices(Range,T("排行时段","Ranking period"),
-            [T("实时","Live"),T("最近一小时","Last hour"),T("今天","Today"),T("自选时段","Custom range")],0);
+            [T("实时","Live"),T("最近一小时","Last hour"),T("今天","Today"),T("自选时段","Custom range"),
+                T("回放所在秒","Replay second")],0);
         Choices(Order,T("排行顺序","Sort by"),[T("发送量优先","Most sent"),T("接收量优先","Most received")],0);
         _binding = false;
         Privacy.Text = T("手动开启后统计本机所有进程。实时名称只在本机显示，历史和 AI 查询只用匿名编号。",
@@ -84,6 +87,32 @@ public partial class PeerTrafficView : UserControl
         Received.Text = T("接收","Received");
         SelectRange();
         Refresh(_session);
+    }
+
+    internal void SetReplay(JournalEntry? row)
+    {
+        (Guid Session, DateTimeOffset At)? point = row == null ? null :
+            (row.Session, DateTimeOffset.FromUnixTimeSeconds(row.Frame.Local.At.ToUnixTimeSeconds()));
+        if (point == _replay) return;
+        _replay = point;
+        if (Range.SelectedIndex != ReplaySecond || _closed) return;
+        InvalidateRows();
+        Coverage.Text = ReplayHint();
+    }
+
+    private string ReplayHint() => _replay is { } point
+        ? T($"回放位置已变。点查询查看 {point.At.ToLocalTime():HH:mm:ss} 的排行。",
+            $"Replay moved. Refresh to see traffic at {point.At.ToLocalTime():HH:mm:ss}.")
+        : T("请先回放最近一小时的本机记录。","Start a local history replay from the last hour first.");
+
+    internal void ShowReplay(JournalEntry row)
+    {
+        if (_closed) return;
+        SetReplay(row);
+        bool expanded = Section.IsExpanded;
+        if (!expanded) Section.IsExpanded = true;
+        if (Range.SelectedIndex != ReplaySecond) Range.SelectedIndex = ReplaySecond;
+        else if (expanded) SelectRange();
     }
 
     internal void CheckSession(Guid? session)
@@ -214,6 +243,14 @@ public partial class PeerTrafficView : UserControl
         var history = _history;
         var until = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var from = until.AddHours(-1);
+        Guid? replaySession = null;
+        if (Range.SelectedIndex == ReplaySecond)
+        {
+            if (_replay is not { } point) { Coverage.Text = ReplayHint(); return; }
+            replaySession = point.Session;
+            from = point.At;
+            until = from.AddSeconds(1);
+        }
         if (Range.SelectedIndex == 2) from = new DateTimeOffset(until.LocalDateTime.Date).ToUniversalTime();
         if (Range.SelectedIndex == 3 && (!PeerDiagnosticsView.ParseLocal(From.Text,out from) ||
             !PeerDiagnosticsView.ParseLocal(Until.Text,out until) || from < DateTimeOffset.UtcNow.AddDays(-7) ||
@@ -237,8 +274,9 @@ public partial class PeerTrafficView : UserControl
             if (generation != _generation) return;
             var result = await Task.Run(() =>
             {
-                var seconds = details.Read();
-                var minutes = history.Read();
+                // 分钟汇总跨会话，不能用来填补回放选中秒的空白。
+                var seconds = details.Read(replaySession);
+                var minutes = replaySession == null ? history.Read() : new TrafficHistory([],false);
                 var first = minutes.Minutes.Select(m => (DateTimeOffset?)m.First)
                     .Concat(seconds.Rows.Select(s => (DateTimeOffset?)s.At)).Min();
                 return (Rank: seconds.Rank(minutes.Minutes,from,until), First:first,
@@ -251,6 +289,8 @@ public partial class PeerTrafficView : UserControl
                 ? T(" · 无记录，不能按零流量计算"," · No readings. Traffic unknown.")
                 : T($" · {from.ToLocalTime():MM-dd HH:mm:ss} 至 {until.ToLocalTime():MM-dd HH:mm:ss}",
                     $" · {from.ToLocalTime():MM-dd HH:mm:ss} to {until.ToLocalTime():MM-dd HH:mm:ss}"));
+            if (replaySession.HasValue && rank.CoveredSeconds == 0)
+                Coverage.Text += T($" · 回放 {from.ToLocalTime():HH:mm:ss}",$" · Replay {from.ToLocalTime():HH:mm:ss}");
             if (result.First is { } first)
                 Limits.Text = T($"最早可查 {first.ToLocalTime():MM-dd HH:mm:ss}。每行按采集编号和应用编号区分。",
                     $"Available from {first.ToLocalTime():MM-dd HH:mm:ss}. Rows use capture and app IDs.");

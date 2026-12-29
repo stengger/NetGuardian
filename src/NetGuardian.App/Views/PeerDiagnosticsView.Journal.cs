@@ -194,6 +194,28 @@ public partial class PeerDiagnosticsView
         ShowClip(new(rows[^1].Frame.Local.At, Marker.Rolling, rows.Select(r => r.Frame).ToArray()), journalRows: rows);
     }
 
+    private void ReplayTrafficClick(object sender, RoutedEventArgs e)
+    {
+        if (_replayRows?.ElementAtOrDefault((int)Seek.Value) is not { } row || _closed) return;
+        Pause();
+        Traffic.ShowReplay(row);
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed || !IsVisible || !Traffic.Range.IsVisible || !Traffic.Section.IsExpanded ||
+                _replayRows?.ElementAtOrDefault((int)Seek.Value) != row) return;
+            // 展开动画会在布局完成后继续平移内容。按布局偏移定位，避免跟随动画中途的坐标。
+            var top = Traffic.TranslatePoint(new Point(),Scroll).Y;
+            for (System.Windows.Media.Visual? child = Traffic.Range; child != Traffic;
+                 child = System.Windows.Media.VisualTreeHelper.GetParent(child) as System.Windows.Media.Visual)
+            {
+                if (child == null) return;
+                top += System.Windows.Media.VisualTreeHelper.GetOffset(child).Y;
+            }
+            Traffic.Range.Focus();
+            Scroll.ScrollToVerticalOffset(Scroll.VerticalOffset + top - 8);
+        },System.Windows.Threading.DispatcherPriority.Background);
+    }
+
     internal static bool ParseLocal(string text, out DateTimeOffset at)
     {
         at = default;
