@@ -121,9 +121,12 @@ public sealed class PeerJournalViewTests
                     Click(view.ReplaySession);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Seek.Maximum == 30, 3000));
                     Assert.False(view.IsSamplingActive);
+                    Assert.Contains(english ? "past hour" : "最近一小时", view.McpHint.Text);
                     view.JournalPanel.BringIntoView();
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"journal-{theme}-{english}.png");
+                    if (Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } path)
+                        UiAuditCaptureTests.Save(window, path, $"journal-150-{theme}-{english}.png", 1.5);
                     view.MarkTime.Text = "25:60:00";
                     Click(view.SavePast);
                     Assert.Empty(view.History.Items);

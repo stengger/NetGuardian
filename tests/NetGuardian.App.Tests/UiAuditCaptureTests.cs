@@ -307,7 +307,7 @@ public sealed class UiAuditCaptureTests
             ((UIElement)window.FindName(name)).Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static void Save(Window window, string directory, string name, double scale)
+    internal static void Save(Window window, string directory, string name, double scale)
     {
         Directory.CreateDirectory(directory);
         // 输出像素密度模拟，不宣称改变系统 DPI 或验证跨屏 WM_DPICHANGED。

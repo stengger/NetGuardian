@@ -19,8 +19,8 @@ public partial class PeerDiagnosticsView
         McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
         McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
         McpHint.Text = T(
-            "仅本次运行有效。当前 Windows 用户的本机程序可访问脱敏数据，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
-            "For this session only. Local apps under your Windows account can read anonymized data. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
+            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录和历史片段，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
+            "For this session only. Local apps under your Windows account can read samples from the past hour and saved clips. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
         Stutter.Content = T("刚才卡了", "Stutter");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
         OtherEvent.SelectedIndex = 0;
