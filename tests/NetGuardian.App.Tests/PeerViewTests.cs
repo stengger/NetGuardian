@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Windows;
@@ -23,6 +24,65 @@ namespace NetGuardian.App.Tests;
 public sealed class PeerViewTests
 {
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    [Fact]
+    public async Task 实际循环区分跨秒突发与探测并在断档后重建基线()
+    {
+        long ms = 0;
+        int index = 0;
+        var samples = new List<TimedSample>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sampler = new PeerSampler(null, null)
+        {
+            Milliseconds = () => ms,
+            Wait = (delay, _) => { ms += delay; return Task.CompletedTask; },
+            Counter = () => ++index switch
+            {
+                4 => null,
+                6 => new("a", 0, 1, null, ExitKind.Ethernet, null),
+                7 => new("b", 0, 100, null, ExitKind.Ethernet, null),
+                _ => new("a", 0, index == 1 ? 0 : index == 2 ? 10 : 13_500_010, null, ExitKind.Ethernet, null)
+            },
+            Probe = (target, _) =>
+            {
+                if (index == 2 && target.Equals(IPAddress.Loopback))
+                {
+                    ms += 750;
+                    return Task.FromResult((IPStatus.TimedOut, 0));
+                }
+                if (index == 3) throw new PingException("测试");
+                return Task.FromResult((index == 4 ? IPStatus.DestinationHostUnreachable :
+                    index == 5 ? IPStatus.TtlExpired : IPStatus.Success, 0));
+            },
+            FirstTarget = IPAddress.Loopback, SecondTarget = IPAddress.Parse("127.0.0.2")
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sampler.RunTimedAsync(sample =>
+        {
+            samples.Add(sample);
+            if (samples.Count == 7) stop.Cancel();
+            return Task.CompletedTask;
+        }, stop.Token));
+        var slow = samples[1];
+        Assert.Equal(10L, slow.Reading.Up);
+        Assert.Equal(ProbeOutcome.TimedOut, slow.PublicA.Outcome);
+        Assert.Equal(-1, slow.Reading.PublicA);
+        Assert.Equal(new SampleWindow(1000, 1750), slow.PublicA.Window);
+        Assert.False(slow.Traffic!.Value.Overlaps(slow.PublicA.Window!.Value));
+        Assert.True(samples[2].Traffic!.Value.Overlaps(slow.PublicA.Window.Value));
+        Assert.Equal(13_500_000L, samples[2].Reading.Up);
+        Assert.Equal(ProbeOutcome.Failed, samples[2].PublicA.Outcome);
+        Assert.Null(samples[2].Reading.PublicA);
+        Assert.Equal(ProbeOutcome.Unreachable, samples[3].PublicA.Outcome);
+        Assert.Equal(ProbeOutcome.OtherStatus, samples[4].PublicA.Outcome);
+        Assert.Equal(0, slow.PublicB.RttMs);
+        Assert.Equal(new SampleWindow(1750, 1750), slow.PublicB.Window);
+        Assert.All(samples, s => Assert.Equal(ProbeOutcome.NotSent, s.Gateway.Outcome));
+        foreach (int i in new[] { 0, 3, 4, 5, 6 })
+        {
+            Assert.Null(samples[i].Reading.Up);
+            Assert.Null(samples[i].Traffic);
+        }
+    }
 
     [Fact]
     public async Task 本机采样使用回环目标验证计时流量和取消()
@@ -647,7 +707,7 @@ public sealed class PeerViewTests
                     Assert.True(UiTransitionWait.UntilFrame(() =>
                         view.Transport.Text.Contains(english ? "Summary only" : "仅摘要") &&
                         view.PeerText.Text.Contains("79%") &&
-                        view.Summary.Text.Contains(english ? "Both public probes unanswered" : "两个公网探针均未响应"), 7000), view.Notice.Text);
+                        view.Summary.Text.Contains(english ? "Both public probes unanswered or failed" : "两个公网探针均未应答或失败"), 7000), view.Notice.Text);
 
                     // 1. 对端停止发新摘要，节点仍在线 -> 显示「等待对端更新」+ 限时过期参考标注，
                     //    同时实时故障判定立即清除旧对端故障，且新录制的滚动帧不再写入旧摘要。

@@ -29,7 +29,7 @@ public partial class PeerDiagnosticsView
         CaptureAnomalies.ToolTip = T("仅在采样时保存本机和对端异常前后的数据。不会启动诊断或调整网络。",
             "Save samples around local or peer anomalies during monitoring. Does not start monitoring or change networks.");
         Live.Content = T("返回实时", "Back to live");
-        Legend.Text = T("公网 A / B 分别探测阿里和腾讯 DNS。× 表示 Ping 未响应，— 表示未知。探针路径可能与远控不同。", "A / B ping Alibaba and Tencent DNS. × means no reply, — unknown. Remote control may use a different path.");
+        Legend.Text = T("公网 A / B 分别探测阿里和腾讯 DNS。× 表示 Ping 未应答或失败，— 表示未知。探针路径可能与远控不同。", "A / B ping Alibaba and Tencent DNS. × means no reply or failure, — unknown. Remote control may use a different path.");
         ConnectionTip.Text = T(
             "零节点直连：选本机 IPv4 生成邀请 (NG1)，或粘贴对方邀请加入。自建协调节点：两端粘贴管理员生成的短效邀请 (NG2) 加入，换网后自动重新发现并重试直连。双方均须核对 6 位数字确认，仅交换诊断摘要。",
             "Zero-node: invite with a reachable IPv4 (NG1), or paste an NG1/NG2 invite. Self-hosted coordinator invites (NG2) rediscover after network changes. Compare 6 digits on both devices; summaries only.");
@@ -208,7 +208,7 @@ public partial class PeerDiagnosticsView
             {
                 Anomaly.Gateway => T("网关", "Gateway"),
                 Anomaly.Public => T("公网探测", "Public ping"),
-                Anomaly.HighUpload => T("同时高上传", "Concurrent high upload"),
+                Anomaly.HighUpload => T("同条记录高上传", "High upload in same sample"),
                 Anomaly.Cpu => "CPU",
                 Anomaly.SamplingDelay => T("采样延迟", "Sampling delay"),
                 Anomaly.Application => T("应用状态", "Application"),
@@ -385,7 +385,7 @@ public partial class PeerDiagnosticsView
                 { App: AppState.AbnormalExit } => T("应用异常退出，崩溃原因待核", "Nonzero exit · Cause unknown"),
                 { App: AppState.Exited } => T("应用已退出", "App exited"),
                 { Delay: >= 500 } => T("采样调度延迟较高", "Sampling delayed"),
-                { PublicA: -1, PublicB: -1 } => T("两个公网探针均未响应", "Both public probes unanswered"),
+                { PublicA: -1, PublicB: -1 } => T("两个公网探针均未应答或失败", "Both public probes unanswered or failed"),
                 _ => null
             };
             if (issue != null) return side + " · " + issue;
