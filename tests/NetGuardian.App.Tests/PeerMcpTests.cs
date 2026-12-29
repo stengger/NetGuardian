@@ -352,6 +352,7 @@ public sealed class PeerMcpTests
                     using var frames = new UiTransitionWait.FrameRequests(window);
                     var read = Assert.IsType<CheckBox>(view.FindName("McpRead"));
                     var control = Assert.IsType<CheckBox>(view.FindName("McpControl"));
+                    Assert.Contains(english ? "7 days" : "7 天",view.McpHint.Text);
                     Assert.False(read.IsChecked);
                     Assert.False(control.IsEnabled);
                     read.IsChecked = true;

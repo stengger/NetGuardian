@@ -194,7 +194,7 @@ public partial class PeerDiagnosticsView
         ShowClip(new(rows[^1].Frame.Local.At, Marker.Rolling, rows.Select(r => r.Frame).ToArray()), journalRows: rows);
     }
 
-    private static bool ParseLocal(string text, out DateTimeOffset at)
+    internal static bool ParseLocal(string text, out DateTimeOffset at)
     {
         at = default;
         if (!DateTime.TryParseExact(text.Trim(), [TimeFormat, "yyyy-MM-dd HH:mm:ss"], CultureInfo.InvariantCulture,

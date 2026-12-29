@@ -14,17 +14,18 @@ public partial class PeerDiagnosticsView
     internal void SetLanguage(bool english)
     {
         _english = english;
+        Traffic.SetLanguage(english);
         JournalLabels();
         ShortcutLabels();
         FollowLabels();
         BindInsights();
         McpTitle.Text = T("AI 诊断 · 本机 MCP", "AI diagnostics · Local MCP");
         McpCopy.Content = T("复制 MCP 配置", "Copy MCP config");
-        McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
+        McpRead.Content = T("允许读取双端数据、片段和匿名排行", "Read both endpoints, clips and anonymous rankings");
         McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
         McpHint.Text = T(
-            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录、系统事件类别与时间、历史片段和匿名对照摘要，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
-            "For this session only. Local apps under your Windows account can read samples and system event types and times from the past hour, plus saved clips and anonymous comparisons. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
+            "仅本次运行有效。当前 Windows 用户的本机程序可读取近一小时的逐秒记录和系统事件、片段、匿名基准及最多 7 天的匿名流量排行。AI 客户端可能将其发给模型。AI 不能开启进程采集、配对或切网，只能停止自己发起的独立采样。",
+            "For this session only. Local apps under your Windows account can read the last hour of samples and system events, saved clips, anonymous baselines and up to 7 days of anonymous traffic rankings. AI clients may share these with a model. AI can stop only its own sampling. It cannot enable process capture, pair or switch networks.");
         ReviewHistory.Content = T("回看并补标", "Review history");
         ReplayMark.Content = T("补标这一刻", "Mark here");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
@@ -295,6 +296,7 @@ public partial class PeerDiagnosticsView
         var connected = _connection != null;
         var status = ActiveStatus;
         RenderShortcut();
+        Traffic.Refresh(active && !_closed ? _writer?.Session : null);
         var latest = _recorder.Latest;
         var ready = active && latest != null;
         Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");

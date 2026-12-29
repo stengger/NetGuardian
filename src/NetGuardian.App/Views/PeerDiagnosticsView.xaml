@@ -115,6 +115,7 @@
                         <TextBlock x:Name="HistoryTip" Style="{StaticResource Hint}"/>
                     </StackPanel>
                 </Border>
+                <views:PeerTrafficView x:Name="Traffic"/>
                 <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
                     <StackPanel>
                         <DockPanel>

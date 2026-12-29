@@ -1,0 +1,67 @@
+<UserControl x:Class="NetGuardian.App.Views.PeerTrafficView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="0,10,0,0">
+    <UserControl.Resources>
+        <Style TargetType="TextBlock" x:Key="Note">
+            <Setter Property="FontSize" Value="{DynamicResource FontCaption}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Resources>
+    <Expander x:Name="Section">
+        <StackPanel Margin="6,4,6,8">
+            <TextBlock x:Name="Privacy" TextWrapping="Wrap" LineHeight="21"/>
+            <WrapPanel Margin="0,10,0,0">
+                <ComboBox x:Name="Duration" MinWidth="122" Margin="0,0,10,8"/>
+                <Button x:Name="Toggle" Click="ToggleClick" Margin="0,0,14,8"/>
+                <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </WrapPanel>
+            <Border Background="{DynamicResource DashboardHeroBrush}" Padding="12,10" CornerRadius="6" Margin="0,4,0,8">
+                <StackPanel>
+                    <WrapPanel>
+                        <ComboBox x:Name="Range" MinWidth="153" Margin="0,0,10,8"/>
+                        <ComboBox x:Name="Order" MinWidth="146" Margin="0,0,10,8"/>
+                        <Button x:Name="RefreshButton" Click="Reload" Margin="0,0,10,8"/>
+                    </WrapPanel>
+                    <WrapPanel x:Name="Custom" Visibility="Collapsed">
+                        <StackPanel Margin="0,0,12,8">
+                            <TextBlock x:Name="FromLabel" Style="{StaticResource Note}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="From" Width="206" VerticalContentAlignment="Center" MaxLength="25"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock x:Name="UntilLabel" Style="{StaticResource Note}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="Until" Width="206" VerticalContentAlignment="Center" MaxLength="25"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <TextBlock x:Name="Coverage" TextWrapping="Wrap" LineHeight="21"/>
+                    <TextBlock x:Name="Limits" Style="{StaticResource Note}" Margin="0,4,0,0"/>
+                    <Grid x:Name="Head" Margin="0,12,0,4" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/><ColumnDefinition Width="118"/><ColumnDefinition Width="118"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="Application" Style="{StaticResource Note}"/>
+                        <TextBlock x:Name="Sent" Grid.Column="1" TextAlignment="Right" Style="{StaticResource Note}"/>
+                        <TextBlock x:Name="Received" Grid.Column="2" TextAlignment="Right" Style="{StaticResource Note}"/>
+                    </Grid>
+                    <ItemsControl x:Name="Rows">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition/><ColumnDefinition Width="118"/><ColumnDefinition Width="118"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" Margin="0,0,8,0"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Up}" TextAlignment="Right" ToolTip="{Binding ExactUp}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Down}" TextAlignment="Right" ToolTip="{Binding ExactDown}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="Scope" Style="{StaticResource Note}" LineHeight="19"/>
+        </StackPanel>
+    </Expander>
+</UserControl>

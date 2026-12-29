@@ -192,6 +192,7 @@ public partial class PeerDiagnosticsView : UserControl
         _journal = new(Path.Combine(path, "journal"));
         _traffic = new(Path.Combine(path, "traffic"));
         _trafficMinutes = new(Path.Combine(path, "traffic"));
+        Traffic.Bind(_traffic,_trafficMinutes);
         _experiments = new(Path.Combine(path, "experiments"));
     }
 
@@ -211,7 +212,8 @@ public partial class PeerDiagnosticsView : UserControl
         _play.Stop();
         _mini?.Close();
         // 关窗后调度器即将退出。仅限时等待独立写入线程，超时按未正常结束的会话恢复。
-        Task.WhenAll(_drained, _clipDrain).Wait(TimeSpan.FromSeconds(2));
+        var trafficDone = Traffic.CloseAsync();
+        Task.WhenAll(_drained, _clipDrain, trafficDone).Wait(TimeSpan.FromSeconds(trafficDone.IsCompleted ? 2 : 4));
     }
 
     private void Try(Action action)
@@ -264,6 +266,7 @@ public partial class PeerDiagnosticsView : UserControl
                     ? status.Link : null;
                 ObservePeer(link?.Peer);
                 _liveRow = _writer?.Add(timed, link, status.Observation);
+                Traffic.CheckSession(_writer?.Session);
                 PublishProgress();
                 var frame = _liveRow?.Frame ?? new Frame(timed.Reading, link);
                 _latest = frame.Local;
@@ -287,6 +290,7 @@ public partial class PeerDiagnosticsView : UserControl
 
     private void StopMonitoring(bool announce = false, StopReason reason = StopReason.Manual)
     {
+        Traffic.Refresh(null);
         StopFollowing(reason);
         _applicationOwned = false;
         ShareMark.IsChecked = false;
