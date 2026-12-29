@@ -86,6 +86,146 @@ public sealed class PeerInsightsViewTests
         });
     }
 
+    [Theory]
+    [InlineData(ApplicationTheme.Dark,false,960,500)]
+    [InlineData(ApplicationTheme.Light,false,1180,740)]
+    [InlineData(ApplicationTheme.Dark,true,960,500)]
+    [InlineData(ApplicationTheme.HighContrast,true,1000,620)]
+    public void 置顶删除必须确认且新保存项按编号选中(ApplicationTheme theme,bool english,int width,int height)
+    {
+        ExperimentViewFixture.Run(theme,english,width,height,(window,view,store,rows) =>
+        {
+            var panel = view.Insights;
+            void Press(Button b) => ExperimentViewFixture.Press(b);
+            ExperimentViewFixture.Fill(panel);
+            ExperimentViewFixture.Save(panel,1);
+            var first = Assert.Single(store.Read());
+            Press(panel.TogglePin);
+            Assert.False(Assert.Single(store.Read()).Pinned);
+            Assert.Contains(english?"1 hour":"1 小时",panel.ConfirmText.Text);
+            ExperimentViewFixture.FocusPanel(window,view,panel.SelectedBaseline);
+            DesktopFixture.Save(window,$"trial-pin-{theme}-{english}.png");
+            Press(panel.CancelChange);
+            Assert.False(Assert.Single(store.Read()).Pinned);
+            Press(panel.TogglePin);
+            panel.TagSection.IsExpanded=false;
+            Assert.Equal(Visibility.Collapsed,panel.ConfirmPanel.Visibility);
+            panel.TagSection.IsExpanded=true;
+            Press(panel.TogglePin);
+            Press(panel.ConfirmChange);
+            Assert.True(UiTransitionWait.UntilFrame(() => panel.Save.IsEnabled &&
+                panel.SelectedBaseline.Text.Contains(english?"Pinned":"已置顶"),5000),panel.Message.Text);
+            Assert.True(Assert.Single(store.Read()).Pinned);
+            panel.Bitrate.SelectedItem="14";
+            ExperimentViewFixture.Save(panel,2);
+            Assert.Equal(1,panel.Baselines.SelectedIndex);
+            Assert.Contains("14 Mbps",panel.SelectedBaseline.Text);
+            Assert.Contains(english?"verified":"已保存",panel.Message.Text);
+            Press(panel.RemoveBaseline);
+            panel.Baselines.SelectedIndex=0;
+            Assert.Equal(Visibility.Collapsed,panel.ConfirmPanel.Visibility);
+            Assert.Equal(2,store.Read().Length);
+            Press(panel.TogglePin);
+            Press(panel.ConfirmChange);
+            Assert.True(UiTransitionWait.UntilFrame(() => panel.Save.IsEnabled &&
+                panel.Message.Text.Contains(english?"unpinned":"已取消"),5000),panel.Message.Text);
+            Assert.All(store.Read(),r => Assert.False(r.Pinned));
+            Press(panel.RemoveBaseline);
+            Assert.Contains(english?"Delete":"删除",panel.ConfirmText.Text);
+            Press(panel.ConfirmChange);
+            Assert.True(UiTransitionWait.UntilFrame(() => panel.Save.IsEnabled && panel.Baselines.Items.Count==1,5000));
+            Assert.NotEqual(first.Id,Assert.Single(store.Read()).Id);
+            Assert.Contains("14 Mbps",panel.SelectedBaseline.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light,false)]
+    [InlineData(ApplicationTheme.Dark,true)]
+    public void 超期的置顶摘要先提示移除并支持放弃(ApplicationTheme theme,bool english)
+    {
+        var at = DateTimeOffset.UtcNow.AddDays(-8);
+        ExperimentViewFixture.Run(theme,english,1000,620,(window,view,store,rows) =>
+        {
+            var panel = view.Insights;
+            Assert.Contains(english?"Details expired":"明细已过期",panel.SelectedBaseline.Text);
+            ExperimentViewFixture.Press(panel.Compare);
+            Assert.Contains(english?"Descriptive":"仅描述",panel.Message.Text);
+            ExperimentViewFixture.Press(panel.TogglePin);
+            Assert.Contains(english?"immediately":"立即移除",panel.ConfirmText.Text);
+            ExperimentViewFixture.FocusPanel(window,view,panel.SelectedBaseline);
+            DesktopFixture.Save(window,$"expire-pin-{theme}-{english}.png");
+            ExperimentViewFixture.Press(panel.CancelChange);
+            Assert.True(Assert.Single(store.Read()).Pinned);
+            ExperimentViewFixture.Press(panel.TogglePin);
+            ExperimentViewFixture.Press(panel.ConfirmChange);
+            Assert.True(UiTransitionWait.UntilFrame(() => panel.Save.IsEnabled && panel.Baselines.Items.Count==0,5000));
+            Assert.Empty(store.Read());
+            Assert.False(panel.TogglePin.IsEnabled);
+            Assert.Empty(panel.SelectedBaseline.Text);
+        },path =>
+        {
+            var previous = new ExperimentStore(path,()=>at.AddMinutes(1));
+            var item = ExperimentSummary.From(ExperimentViewFixture.Rows(at),ExperimentLabels.Empty);
+            previous.Save(item);
+            previous.SetPinned(item.Id,true);
+        });
+    }
+
+    [Fact]
+    public void 没有逐秒记录仍可管理置顶摘要()
+    {
+        foreach (var (theme,english) in new[] { (ApplicationTheme.Light,false), (ApplicationTheme.Dark,true) })
+        {
+            var at = DateTimeOffset.UtcNow.AddDays(-9);
+            ExperimentViewFixture.Run(theme,english,960,560,(window,view,store,_) =>
+            {
+                var panel = view.Insights;
+                Assert.False(panel.IsVisible);
+                ExperimentViewFixture.Press(view.ReviewHistory);
+                UiTransitionWait.Settle(window);
+                var manage = Assert.IsType<Button>(view.FindName("ManageBaselines"));
+                Assert.True(manage.IsVisible);
+                ExperimentViewFixture.Press(manage);
+                Assert.Equal(Visibility.Visible,panel.TagSection.Visibility);
+                Assert.True(UiTransitionWait.UntilFrame(() => panel.IsVisible && panel.TagSection.IsVisible &&
+                    panel.TagSection.ActualHeight > 0,4000));
+                Assert.True(panel.IsVisible);
+                Assert.True(panel.TagSection.IsVisible);
+                Assert.False(panel.Section.IsVisible);
+                Assert.True(panel.TagSection.IsExpanded);
+                Assert.True(UiTransitionWait.UntilFrame(() => panel.RemoveBaseline.IsEnabled,4000),panel.Message.Text);
+                Assert.False(panel.Compare.IsEnabled);
+                Assert.False(panel.Reuse.IsEnabled);
+                Assert.False(panel.Save.IsVisible);
+                Assert.False(panel.Save.IsEnabled);
+                Assert.Contains(english?"Details expired":"明细已过期",panel.SelectedBaseline.Text);
+                UiTransitionWait.Settle(window);
+                Assert.InRange(panel.TagSection.TranslatePoint(new Point(),view.Scroll).Y,-1,view.Scroll.ViewportHeight-30);
+                ExperimentViewFixture.Press(panel.TogglePin);
+                Assert.Contains(english?"immediately":"立即移除",panel.ConfirmText.Text);
+                panel.TagSection.IsExpanded = false;
+                Assert.False(panel.ConfirmPanel.IsVisible);
+                panel.TagSection.IsExpanded = true;
+                Assert.True(UiTransitionWait.UntilFrame(() => panel.RemoveBaseline.IsEnabled,4000));
+                ExperimentViewFixture.FocusPanel(window,view,panel.TagSection);
+                DesktopFixture.Save(window,$"manage-empty-{theme}-{english}.png");
+                ExperimentViewFixture.Press(panel.RemoveBaseline);
+                ExperimentViewFixture.Press(panel.ConfirmChange);
+                Assert.True(UiTransitionWait.UntilFrame(() => panel.Baselines.Items.Count==0 &&
+                    panel.Message.Text.Contains(english?"removed":"已移除"),4000),panel.Message.Text);
+                Assert.Empty(store.Read());
+                Assert.False(panel.TogglePin.IsEnabled);
+            },path =>
+            {
+                var old = new ExperimentStore(path,()=>at.AddMinutes(1));
+                var item = ExperimentSummary.From(ExperimentViewFixture.Rows(at),ExperimentLabels.Empty);
+                old.Save(item);
+                old.SetPinned(item.Id,true);
+            },replay:false);
+        }
+    }
+
     [Fact]
     public void 画质档按实际值选择并支持精确输入()
     {

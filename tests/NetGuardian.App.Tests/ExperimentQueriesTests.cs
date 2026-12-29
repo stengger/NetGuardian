@@ -10,6 +10,33 @@ namespace NetGuardian.App.Tests;
 public sealed class ExperimentQueriesTests
 {
     [Fact]
+    public void 置顶仅延长匿名摘要并保持本机写操作不可通过查询执行()
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-pinned-queries-");
+        try
+        {
+            var journal = new DiagnosticJournal(Path.Combine(dir.FullName,"history"));
+            var at = DateTimeOffset.UtcNow.AddDays(-8);
+            var store = new ExperimentStore(Path.Combine(dir.FullName,"experiments"),()=>at.AddMinutes(5));
+            var baseline = ExperimentSummary.From(ExperimentViewFixture.Rows(at),ExperimentLabels.Empty);
+            store.Save(baseline);
+            store.SetPinned(baseline.Id,true);
+            var active = new ExperimentStore(Path.Combine(dir.FullName,"experiments"));
+            McpReply Call(string name) => ExperimentQueries.Read(new(name,JsonSerializer.SerializeToElement(new {}),true),
+                journal,active,CancellationToken.None);
+            var item = JsonSerializer.SerializeToElement(Call("list_experiments").Data).GetProperty("items")[0];
+            Assert.True(item.GetProperty("pinned").GetBoolean());
+            Assert.True(item.GetProperty("ordinaryExpired").GetBoolean());
+            Assert.False(item.GetProperty("detailsAvailable").GetBoolean());
+            Assert.Equal("Expired",item.GetProperty("detailStatus").GetString());
+            Assert.True(Call("pin_experiment").IsError);
+            Assert.True(Call("delete_experiment").IsError);
+            Assert.True(Assert.Single(active.Read()).Pinned);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void 满额实验列表按连接续读适配长请求且保留两个端的网络()
     {
         var dir = Directory.CreateTempSubdirectory("ng-exp-pages-");
@@ -53,6 +80,7 @@ public sealed class ExperimentQueriesTests
             cancel.Cancel();
             Assert.Throws<OperationCanceledException>(() => Read(0,pages,cancel.Token));
             var pending = JsonSerializer.SerializeToElement(Read(0,pages).Data).GetProperty("nextOffset");
+            Assert.Equal(JsonValueKind.Number,pending.ValueKind);
             if (pending.ValueKind == JsonValueKind.Number)
             {
                 store.Save(ExperimentSummary.From([row],labels));

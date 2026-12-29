@@ -129,6 +129,7 @@
                             <ComboBox x:Name="Sessions" DisplayMemberPath="Label" Width="264" Margin="0,0,8,6" SelectionChanged="SessionChanged"/>
                             <Button x:Name="RefreshSessions" Click="RefreshJournal" Margin="0,0,8,6"/>
                             <Button x:Name="ReplaySession" Click="ReplayJournal" Margin="0,0,8,6"/>
+                            <Button x:Name="ManageBaselines" Click="ManageBaselinesClick" Margin="0,0,8,6"/>
                         </WrapPanel>
                         <TextBlock x:Name="JournalInfo" Style="{StaticResource Hint}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
                         <WrapPanel>

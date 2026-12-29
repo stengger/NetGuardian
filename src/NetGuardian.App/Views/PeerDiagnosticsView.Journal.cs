@@ -33,6 +33,7 @@ public partial class PeerDiagnosticsView
         JournalPanel.Header = T("最近 1 小时 · 本机记录与补标", "Past hour · Saved history and marks");
         RefreshSessions.Content = T("刷新记录", "Refresh");
         ReplaySession.Content = T("回放本轮", "Replay session");
+        ManageBaselines.Content = T("管理基准","Manage baselines");
         PastTen.Content = T("距今 10 秒", "10 s ago");
         PastThirty.Content = T("距今 30 秒", "30 s ago");
         SavePast.Content = T("补标卡顿", "Mark stutter");
@@ -50,6 +51,11 @@ public partial class PeerDiagnosticsView
         else _ = LoadSessionsAsync();
         JournalPanel.BringIntoView();
         Sessions.Focus();
+    }
+
+    private void ManageBaselinesClick(object sender,RoutedEventArgs e)
+    {
+        if (!_closed && _experiments != null && _journal != null) Insights.OpenBaselines();
     }
 
     private void UpdateMarkButtons()

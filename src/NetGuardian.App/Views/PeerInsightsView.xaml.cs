@@ -13,7 +13,7 @@ namespace NetGuardian.App.Views;
 
 public partial class PeerInsightsView : UserControl
 {
-    private sealed record Option(string Label, ExperimentSummary Summary);
+    private sealed record Option(string Label, ExperimentSummary Summary, DetailStatus Details);
     private JournalEntry[]? _rows;
     private ExperimentStore? _store;
     private DiagnosticJournal? _journal;
@@ -21,7 +21,7 @@ public partial class PeerInsightsView : UserControl
     private TrafficJournal? _traffic;
     private DateTimeOffset[] _events = [];
     private int _generation;
-    private bool _english, _binding, _saving, _canSave;
+    private bool _english, _binding, _saving, _storeReady;
     private string _comparison = "";
     private string T(string zh, string en) => _english ? en : zh;
 
@@ -33,6 +33,23 @@ public partial class PeerInsightsView : UserControl
             choice.SelectionChanged += (_, _) => InputChanged();
         foreach (var box in new[] { TargetFps, TargetWidth, TargetHeight, CustomBitrate })
             box.TextChanged += (_, _) => InputChanged();
+        Section.Collapsed += (_, e) =>
+        {
+            if (e.OriginalSource != Section || _binding) return;
+            _generation++;
+            TagSection.Visibility = Visibility.Collapsed;
+            ClearResult();
+        };
+        TagSection.Expanded += async (_,e) =>
+        {
+            if (e.OriginalSource == TagSection && !_binding && !HasReplay) await RefreshAsync();
+        };
+        TagSection.Collapsed += (_,e) =>
+        {
+            if (e.OriginalSource != TagSection) return;
+            DismissChange();
+            if (!HasReplay) { _generation++; ClearResult(); }
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
@@ -40,16 +57,31 @@ public partial class PeerInsightsView : UserControl
                 _generation++;
                 ClearResult();
             }
-            else if (Section.IsExpanded) _ = RefreshAsync();
+            else if (Section.IsExpanded || !HasReplay && TagSection.IsExpanded) _ = RefreshAsync();
         };
+    }
+
+    private bool HasReplay => _rows is { Length: > 0 };
+
+    private void ShowSections()
+    {
+        Section.Visibility = Inputs.Visibility = Reuse.Visibility = Compare.Visibility =
+            HasReplay ? Visibility.Visible : Visibility.Collapsed;
+        TagSection.Visibility = !HasReplay || Section.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        TagSection.Header = HasReplay ? T("保存基准与对照实验", "Save and compare baselines")
+            : T("管理匿名基准", "Manage baselines");
+        ManageHelp.Visibility = HasReplay ? Visibility.Collapsed : Visibility.Visible;
+        ManageHelp.Text = T("回放本机记录时可保存基准。匿名摘要默认保留 7 天，可置顶 8 份。删除摘要不影响原始记录。",
+            "Save baselines during local replay. Summaries last 7 days unless pinned (up to 8). Deleting a summary leaves original samples intact.");
     }
 
     private void ClearResult()
     {
-        _canSave = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
+        _storeReady = Save.IsEnabled = Compare.IsEnabled = Copy.IsEnabled = false;
         Legend.Text = Report.Text = Bands.Text = Message.Text = Status.Text = _comparison = "";
         SelectedBaseline.Text = "";
-        Reuse.IsEnabled = false;
+        Reuse.IsEnabled = TogglePin.IsEnabled = RemoveBaseline.IsEnabled = false;
+        DismissChange();
         Chart.Display(null, _english);
         AutomationProperties.SetName(Chart, "");
         Baselines.ItemsSource = null;
@@ -71,11 +103,14 @@ public partial class PeerInsightsView : UserControl
         ClearResult();
         if (!same) Section.IsExpanded = TagSection.IsExpanded = BandSection.IsExpanded = false;
         BandSection.Header = T("上行分档、探测等待期与协议活动","Upload bands, probe windows and protocol activity");
-        Visibility = rows is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        ShowSections();
+        Visibility = HasReplay ? Visibility.Visible : Visibility.Collapsed;
         Section.Header = T("趋势、反例与诊断报告", "Trends, counterexamples and report");
-        TagSection.Header = T("保存基准与对照实验", "Save and compare baselines");
-        Help.Text = T("填写实际设置，一次只改一项。未知可留空。预设仅供输入，代理开关不能证明远控流量路径。后台上传按已核实的同时段填写。最多保存 64 份匿名摘要，默认保留 7 天。",
-            "Record actual settings and vary one at a time. Leave unknowns blank. Presets are examples. Proxy settings do not confirm routing. Only label concurrent uploads you verified. Up to 64 anonymous summaries for 7 days by default.");
+        Help.Text = T("填写实际设置，一次只改一项。未知可留空。预设仅供输入，代理开关不能证明远控流量路径。后台上传按已核实的同时段填写。匿名摘要最多 64 份，默认 7 天，可置顶 8 份。明细只保留 1 小时。",
+            "Record actual settings and vary one at a time. Leave unknowns blank. Presets are examples. Proxy settings do not confirm routing. Only label verified concurrent uploads. Up to 64 summaries for 7 days, including 8 optional pins. Details last 1 hour.");
+        RemoveBaseline.Content = T("删除","Delete");
+        CancelChange.Content = T("取消","Cancel");
+        ConfirmChange.Content = T("确认","Confirm");
         ClearLabels.Content = T("清空条件", "Clear labels");
         Reuse.Content = T("沿用条件", "Reuse settings");
         Reuse.ToolTip = T("仅复制条件，重新填写本次体感。", "Copy settings only. Record your current experience.");
@@ -132,9 +167,8 @@ public partial class PeerInsightsView : UserControl
         if (_binding) return;
         CustomPanel.Visibility = CustomSelected ? Visibility.Visible : Visibility.Collapsed;
         Message.Text = _comparison = "";
-        Reuse.IsEnabled = Baselines.SelectedItem is Option;
-        SelectedBaseline.Text = Baselines.SelectedItem is Option item
-            ? T("已选基准   ","Selected baseline   ") + PeerInsights.Conditions(item.Summary.Labels,_english) : "";
+        DismissChange();
+        ShowBaseline();
     }
 
     private static bool Number(string? text, int maximum, out int value) =>
@@ -201,7 +235,9 @@ public partial class PeerInsightsView : UserControl
     }
     private async void ExpandedSection(object sender, RoutedEventArgs e)
     {
-        if (e.OriginalSource == Section) await RefreshAsync();
+        if (e.OriginalSource != Section || _binding) return;
+        TagSection.Visibility = Visibility.Visible;
+        await RefreshAsync();
     }
 
     private async void ChangeRange(object sender, SelectionChangedEventArgs e)
@@ -214,7 +250,19 @@ public partial class PeerInsightsView : UserControl
 
     private async Task RefreshAsync()
     {
-        if (_binding || _rows is not { Length: > 0 } rows || _store is not { } store || _journal is not { } journal) return;
+        if (_binding || _store is not { } store || _journal is not { } journal) return;
+        if (_rows is not { Length: > 0 } rows || rows[^1].Frame.Local.At <= DateTimeOffset.UtcNow.AddHours(-1))
+        {
+            if (HasReplay)
+            {
+                _rows = null;
+                Section.IsExpanded = false;
+                ShowSections();
+                ManageHelp.Text = T("本轮明细已过期。仍可管理已保存的摘要。","This replay expired. You can still manage saved summaries.");
+            }
+            await RefreshBaselinesAsync(store,journal);
+            return;
+        }
         var gen = ++_generation;
         var items = Range.SelectedIndex switch { 1 => 30, 2 => 60, 3 => 300, _ => 3600 };
         var columns = (int)Math.Clamp(ActualWidth - 240, 80, 1024);
@@ -237,12 +285,10 @@ public partial class PeerInsightsView : UserControl
                 var line = PeerInsights.Timeline(selected, columns, marks, events, traffic);
                 try
                 {
-                    var stored = store.Read();
-                    var latest = stored.Length == 0 ? [] : journal.Snapshot().Rows;
-                    return (Line: line, Items: stored.Select(s => (Item: s, Full: s.DetailsAvailable(latest, now))).ToArray(), Failed: false);
+                    return (Line: line, Items: ReadBaselines(store,journal,now), Failed: false);
                 }
                 catch (Exception e) when (Unavailable(e))
-                { return (Line: line, Items: Array.Empty<(ExperimentSummary Item, bool Full)>(), Failed: true); }
+                { return (Line: line, Items: Array.Empty<(ExperimentSummary Item, DetailStatus Details)>(), Failed: true); }
             });
             if (gen != _generation) return;
             Chart.Display(result.Line, _english);
@@ -252,14 +298,10 @@ public partial class PeerInsightsView : UserControl
             Bands.Text = PeerInsights.Bands(result.Line,_english);
             AutomationProperties.SetName(Chart, PeerInsights.Report(result.Line,_english));
             Copy.IsEnabled = true;
-            _canSave = !result.Failed;
-            Save.IsEnabled = _canSave && !_saving;
+            _storeReady = !result.Failed;
+            Save.IsEnabled = _storeReady && !_saving;
             Status.Text = result.Failed ? T("无法读取已存基准", "Baselines unavailable") : "";
-            Baselines.ItemsSource = result.Items.Select(pair => new Option(
-                $"{pair.Item.First.ToLocalTime():MM-dd HH:mm:ss} · {pair.Item.Count} · " +
-                (pair.Full ? T("可回看", "Details") : T("仅摘要", "Summary only")), pair.Item)).ToArray();
-            Compare.IsEnabled = result.Items.Length > 0;
-            Baselines.SelectedIndex = result.Items.Length > 0 ? 0 : -1;
+            DisplayOptions(result.Items);
         }
         catch (Exception ex) when (Unavailable(ex))
         {
@@ -269,19 +311,23 @@ public partial class PeerInsightsView : UserControl
 
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
-        if (!_canSave || _saving || _store is not { } store || Chart.Line is not { } line) return;
+        if (!_storeReady || _saving || _store is not { } store || Chart.Line is not { } line) return;
         if (Labels() is not { } labels) return;
         var summary = line.Summary with { Id = Guid.NewGuid(), Labels = labels };
         var gen = _generation;
-        _saving = true;
-        Save.IsEnabled = false;
+        DismissChange();
+        SetBusy(true);
         try
         {
             await Task.Run(() => store.Save(summary));
             if (gen != _generation) return;
             await RefreshAsync();
-            if (gen + 1 == _generation && Baselines.SelectedItem is Option selected && selected.Summary == summary)
-                Message.Text = T("已保存并核对匿名摘要。", "Anonymous summary saved and verified.");
+            if (gen + 1 == _generation)
+            {
+                var saved = Select(summary.Id);
+                Message.Text = saved == summary ? T("已保存并核对匿名摘要。", "Anonymous summary saved and verified.") :
+                    T("无法核对已保存的摘要。请刷新。","Could not verify the saved summary. Refresh history.");
+            }
         }
         catch (Exception ex) when (Unavailable(ex))
         {
@@ -289,8 +335,7 @@ public partial class PeerInsightsView : UserControl
         }
         finally
         {
-            _saving = false;
-            Save.IsEnabled = _canSave && IsVisible;
+            SetBusy(false);
         }
     }
 
@@ -298,7 +343,7 @@ public partial class PeerInsightsView : UserControl
     {
         if (Baselines.SelectedItem is not Option selected || Chart.Line is not { } line) return;
         var a = selected.Summary;
-        if (a.Expires <= DateTimeOffset.UtcNow) { Message.Text = T("基准已过期", "Baseline expired"); return; }
+        if (!a.Visible(DateTimeOffset.UtcNow)) { Message.Text = T("基准已过期或时间有误", "Baseline expired or clock changed"); return; }
         if (line.Summary.First <= DateTimeOffset.UtcNow.AddHours(-1))
         {
             Message.Text = T("回放明细已过期，请刷新记录。", "Replay expired. Refresh history.");
@@ -306,7 +351,7 @@ public partial class PeerInsightsView : UserControl
         }
         if (Labels() is not { } labels) return;
         var b = line.Summary with { Labels = labels };
-        var saved = Baselines.Items.Cast<Option>().Select(o => o.Summary).Where(s => s.Expires > DateTimeOffset.UtcNow).ToArray();
+        var saved = Baselines.Items.Cast<Option>().Select(o => o.Summary).Where(s => s.Visible(DateTimeOffset.UtcNow)).ToArray();
         Message.Text = _comparison = PeerInsights.Comparison(a,b,saved,_english);
     }
 

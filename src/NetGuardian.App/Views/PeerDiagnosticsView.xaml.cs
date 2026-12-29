@@ -195,6 +195,7 @@ public partial class PeerDiagnosticsView : UserControl
         _trafficMinutes = new(Path.Combine(path, "traffic"));
         Traffic.Bind(_traffic,_trafficMinutes);
         _experiments = new(Path.Combine(path, "experiments"));
+        BindInsights();
     }
 
     public void Shutdown()

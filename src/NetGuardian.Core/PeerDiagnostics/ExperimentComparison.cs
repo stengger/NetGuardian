@@ -1,5 +1,6 @@
 namespace NetGuardian.Core.PeerDiagnostics;
 
+public enum DetailStatus { SummaryOnly, Available, Expired }
 public enum Endpoint { Unknown, Desktop, Laptop, PhoneA, PhoneB, Tablet }
 public enum ScreenCount { Unknown, Single, Dual }
 public enum RemoteCategory { Unknown, Uu, Wujie, Other }
@@ -28,6 +29,11 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WirelessCoverage? Wireless { get; init; }
+    public bool Pinned { get; init; }
+    public bool Visible(DateTimeOffset now) => BaselinePolicy.Visible(Last,now,Pinned);
+    public DetailStatus DetailState(IEnumerable<JournalEntry> rows, DateTimeOffset now) =>
+        First <= now.AddHours(-1) ? DetailStatus.Expired :
+        DetailsAvailable(rows,now) ? DetailStatus.Available : DetailStatus.SummaryOnly;
     public DateTimeOffset Expires => Last.AddDays(7);
     internal bool Valid => Id != Guid.Empty && Session != Guid.Empty && First.Year is >= 2000 and <= 9900 &&
         Last.Year <= 9900 && Last >= First && Last - First <= TimeSpan.FromHours(1) &&
@@ -36,10 +42,21 @@ public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset Fir
         (Wireless == null || Wireless.Valid(Count)) &&
         Analysis is { HighWithIssue: >= 0, HighWithReplies: >= 0, OtherWithIssue: >= 0, OtherWithReplies: >= 0,
             Unmatched: >= 0, ActiveTests: >= 0 } &&
-        Analysis.Matched + Analysis.Unmatched + Analysis.ActiveTests == Count && Gaps >= 0 && Routes >= 0 &&
+        (long)Analysis.HighWithIssue + Analysis.HighWithReplies + Analysis.OtherWithIssue + Analysis.OtherWithReplies +
+            Analysis.Unmatched + Analysis.ActiveTests == Count &&
+        Analysis.CalibratedSamples >= 0 && Analysis.CalibratedSamples <= Analysis.UniquePeerSamples &&
+        Analysis.UniquePeerSamples <= Count - Analysis.ActiveTests &&
+        Analysis.HighNearIssue >= 0 && Analysis.HighNearIssue <= Count - Analysis.ActiveTests &&
+        Analysis.WorstOutgoing is not { Valid:false } && Analysis.WorstIncoming is not { Valid:false } &&
+        Rate(Analysis.IssuePeakMbps) && Rate(Analysis.CounterexamplePeakMbps) &&
+        Gaps >= 0 && Gaps < Count && Routes >= 0 && Routes <= Count &&
         CpuSamples >= 0 && CpuSamples <= Count && GpuSamples >= 0 && GpuSamples <= Count &&
-        Replies >= 0 && Replies <= Count * 2 && MeanUpMbps is not < 0 && MeanDownMbps is not < 0 &&
+        Replies >= 0 && Replies <= Count * 2 && (Replies == 0 ? ProbeP50Ms == null && ProbeP95Ms == null :
+            ProbeP50Ms >= 0 && ProbeP95Ms >= ProbeP50Ms) &&
+        Rate(MeanUpMbps) && Rate(MeanDownMbps) &&
         MeanCpu is null or >= 0 and <= 100 && MeanGpu is null or >= 0 and <= 100;
+
+    private static bool Rate(double? value) => value == null || value >= 0 && double.IsFinite(value.Value);
 
     public static ExperimentSummary From(JournalEntry[] rows, ExperimentLabels labels)
     {

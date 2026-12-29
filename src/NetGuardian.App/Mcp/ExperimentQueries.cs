@@ -46,6 +46,7 @@ internal static class ExperimentQueries
         object Describe(ExperimentSummary s) => new
         {
             id = s.Id.ToString("N"), s.First, s.Last, s.Expires, detailsAvailable = s.DetailsAvailable(snapshot.Rows, now),
+            pinned = s.Pinned, ordinaryExpired = s.Expires <= now, detailStatus = s.DetailState(snapshot.Rows,now).ToString(),
             trial = s.Labels.Settings is not { } settings ? null : new
             {
                 targetFps = settings.TargetFps, targetWidth = settings.Resolution?.Width, targetHeight = settings.Resolution?.Height,

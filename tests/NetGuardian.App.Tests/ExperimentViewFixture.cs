@@ -44,14 +44,17 @@ internal static class ExperimentViewFixture
     }
 
     internal static void Run(ApplicationTheme theme, bool english, int width, int height,
-        Action<Window,PeerDiagnosticsView,ExperimentStore,JournalEntry[]> test)
+        Action<Window,PeerDiagnosticsView,ExperimentStore,JournalEntry[]> test, Action<string>? prepare = null,
+        bool replay = true)
     {
         var dir = Directory.CreateTempSubdirectory("ng-experiment-view-");
         try
         {
             var rows = Rows(DateTimeOffset.UtcNow.AddMinutes(-3));
-            new DiagnosticJournal(Path.Combine(dir.FullName,"journal")).AppendBatch(rows,rows[0].Session);
-            var store = new ExperimentStore(Path.Combine(dir.FullName,"experiments"));
+            if (replay) new DiagnosticJournal(Path.Combine(dir.FullName,"journal")).AppendBatch(rows,rows[0].Session);
+            var path = Path.Combine(dir.FullName,"experiments");
+            prepare?.Invoke(path);
+            var store = new ExperimentStore(path);
             DesktopFixture.Run(window =>
             {
                 if (theme==ApplicationTheme.HighContrast)
@@ -70,6 +73,11 @@ internal static class ExperimentViewFixture
                     window.MinHeight=500;
                     DesktopFixture.Layout(window,width,height);
                     using var frames = new UiTransitionWait.FrameRequests(window);
+                    if (!replay)
+                    {
+                        test(window,view,store,[]);
+                        return;
+                    }
                     view.JournalPanel.IsExpanded=true;
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count==1,4000));
                     Press(view.ReplaySession);
