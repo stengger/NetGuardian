@@ -186,6 +186,15 @@ public sealed class PeerDiagnosticsTests : IDisposable
             Assert.InRange(host.Status.Observation.Timing!.RadiusMs, 1, 100);
             Assert.Null(client.Status.Observation?.Progress);
             Assert.Null(host.LastStop);
+            await Until(() => host.Marks.Available && client.Marks.Available);
+            host.Marks.Consent = client.Marks.Consent = true;
+            await Until(() => host.Marks.Ready && client.Marks.Ready);
+            Assert.True(host.Marks.TrySend(DateTimeOffset.UtcNow));
+            PeerMark? delivered = null;
+            await Until(() => (delivered = client.Marks.Take(DateTimeOffset.UtcNow)) != null);
+            await Until(() => host.Marks.Progress == MarkProgress.Received);
+            client.Marks.Confirm(delivered!.Id, true);
+            await Until(() => host.Marks.Progress == MarkProgress.Saved);
             Volatile.Write(ref sampling, false);
             await Until(() => host.LastStop != null);
             Assert.Equal(new PeerProgress(false, 35, 30), host.LastStop!.Progress);
@@ -209,6 +218,8 @@ public sealed class PeerDiagnosticsTests : IDisposable
                 await Task.Delay(50, again.Token);
             Assert.Null(client.Status.Observation);
             Assert.Null(host.Status.Observation);
+            Assert.False(host.Marks.Available);
+            Assert.False(client.Marks.Available);
         }
         finally
         {

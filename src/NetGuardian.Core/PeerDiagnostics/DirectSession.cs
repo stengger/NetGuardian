@@ -41,7 +41,8 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
     private sealed record ChannelKeys(byte[] Keys, int Port);
     internal sealed record LegacyPulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time);
     internal sealed record Pulse(long Sent, Delivery? Received, Reading? Reading, DateTimeOffset Time,
-        int TimingVersion = 0, long Request = 0, PeerClockEcho? Echo = null, PeerProgress? Progress = null);
+        int TimingVersion = 0, long Request = 0, PeerClockEcho? Echo = null, PeerProgress? Progress = null, PeerMarkPacket? Marks = null);
+    public PeerMarkChannel Marks { get; } = new();
     public Func<PeerProgress?>? Progress { get; init; }
     private volatile PeerStopReport? _lastStop;
     public PeerStopReport? LastStop => _lastStop;
@@ -262,7 +263,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
             var udpSilent = link.Rtt == null && started > 0 && now - started >= 4000;
             _lastDetail = new(udpSilent ? DirectStage.UdpSilent : DirectStage.Exchanging, UdpEchoReceived: link.Rtt != null);
             _status = new(PeerPhase.Connected, Link: link, DirectDetail: _lastDetail, Observation: observation);
-        }, token, Progress, EnableTiming);
+        }, token, Progress, EnableTiming, Marks);
 
     internal static string ClassifyDirectFailure(DirectStage stage, Exception ex, bool inviteExpired)
     {
@@ -332,7 +333,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
         int hostUdpPort,
         Func<Reading?> latest,
         Action<Link, PeerObservation?> onLink,
-        CancellationToken token, Func<PeerProgress?>? progress = null, bool enableTiming = true)
+        CancellationToken token, Func<PeerProgress?>? progress = null, bool enableTiming = true, PeerMarkChannel? marks = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(7000);
@@ -352,6 +353,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
             udp.SetPort(peerPort);
         }
         else await Write(tls, udp.Port, ct);
+        using var channel = enableTiming ? marks?.Open() : null;
         var receiver = udp.ReceiveAsync(ct);
         try
         {
@@ -375,7 +377,9 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                 {
                     var echo = remoteRequest > 0 ?
                         new PeerClockEcho(remoteRequest, received, now.ToUnixTimeMilliseconds(), start - receivedTick) : null;
-                    await Write(tls, new Pulse(info.Sent, info.Received, localReading, now, 1, ++request, echo, state), ct);
+                    var packet = channel?.Send(now);
+                    await Write(tls, new Pulse(info.Sent, info.Received, localReading, now, 1, ++request, echo, state, packet), ct);
+                    channel?.Written(packet);
                 }
                 else await Write(tls, new LegacyPulse(info.Sent, info.Received, localReading, now), ct);
                 var peer = await Read<Pulse>(tls, ct);
@@ -396,6 +400,7 @@ public sealed class DirectSession(DeviceStore store, Func<Reading?> latest, int 
                     aligned = timing != null && Math.Abs(timing.OffsetMs) + timing.RadiusMs < 500;
                 }
                 else if (negotiated) aligned = false;
+                channel?.Receive(negotiated ? peer.Marks : null, DateTimeOffset.UtcNow, observation?.Timing);
                 remoteRequest = negotiated ? peer.Request : 0;
                 previousSend = now.ToUnixTimeMilliseconds();
                 previousTick = start;

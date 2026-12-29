@@ -126,4 +126,15 @@ public sealed class AutoCaptureTests
         Assert.Equal(12, recorder.Add(new(Sample(-5) with { Gateway = 90 }), true).Length);
         Assert.Equal(Anomaly.Gateway, Assert.Single(recorder.Finish()).Trigger!.Local);
     }
+
+    [Fact]
+    public void 同一帧移交十二条待写片段时不能再追加自动保存()
+    {
+        var recorder = new Recorder();
+        recorder.Add(new(Sample(0)));
+        for (int i = 0; i < 12; i++) recorder.Mark(Start, Marker.Stutter);
+        var writing = recorder.Add(new(Sample(10) with { Cpu = 99 }), true, queuedWrites: true);
+        Assert.Equal(12, writing.Length);
+        Assert.Equal(0, recorder.Pending);
+    }
 }

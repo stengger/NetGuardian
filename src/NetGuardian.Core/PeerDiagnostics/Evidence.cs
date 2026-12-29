@@ -6,7 +6,7 @@ namespace NetGuardian.Core.PeerDiagnostics;
 // 导出和线上摘要只允许固定字段，不接收名称、地址、进程参数等自由文本。
 public enum ExitKind { Unknown, Ethernet, Wireless, Tunnel, Other }
 public enum AppState { Unknown, Responsive, Hung, Exited, AbnormalExit }
-public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling, AiStutter, Automatic }
+public enum Marker { Stutter, SessionLost, Hang, Crash, Rolling, AiStutter, Automatic, PeerStutter }
 public sealed record Reading(DateTimeOffset At, ExitKind Exit = ExitKind.Unknown, int Route = 0,
     int? Gateway = null, int? PublicA = null, int? PublicB = null, int? Signal = null,
     long? Down = null, long? Up = null, int? Cpu = null, int? Delay = null, AppState App = AppState.Unknown)
@@ -80,7 +80,7 @@ public sealed class Recorder
 
     public Clip Snapshot() => new(Latest?.Local.At ?? default, Marker.Rolling, _rolling.ToArray());
 
-    public Clip[] Add(Frame sample, bool autoCapture = false, bool speedTest = false)
+    public Clip[] Add(Frame sample, bool autoCapture = false, bool speedTest = false, bool queuedWrites = false)
     {
         var now = sample.Local.At;
         var clips = new List<Clip>();
@@ -97,7 +97,8 @@ public sealed class Recorder
             _speedSamples.Remove(_rolling.Dequeue().Local.At);
         while (Pending > 0 && now >= _pending[0].At.AddSeconds(10)) clips.Add(Take(false));
         if (!autoCapture || speedTest) _auto = null;
-        else if (Pending < 11 && (_auto ??= new()).Observe(sample) is { } trigger)
+        // 异步写入在本次返回后仍占用队列，给手动标记预留一格。同步调用者立即取走完成的片段。
+        else if (Pending + (queuedWrites ? clips.Count : 0) < 11 && (_auto ??= new()).Observe(sample) is { } trigger)
             Enqueue(now, Marker.Automatic, trigger);
         return clips.ToArray();
     }
@@ -120,6 +121,9 @@ public sealed class Recorder
 public sealed class ClipStore(string directory)
 {
     private const int MaxClip = 256 * 1024;
+    private readonly object _writer = new();
+    private volatile bool _cleanupPending;
+    public bool CleanupPending => _cleanupPending;
     private static readonly JsonSerializerOptions Options = new()
     {
         MaxDepth = 8, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -166,16 +170,32 @@ public sealed class ClipStore(string directory)
 
     public string SaveFile(Clip clip)
     {
-        Directory.CreateDirectory(directory);
-        var suffix = clip.Kind == Marker.Automatic ? "-auto" : "";
-        var path = Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}{suffix}.ngclip");
-        Export(path, clip);
-        History();
-        return path;
+        lock (_writer)
+        {
+            Directory.CreateDirectory(directory);
+            // 清理一直失败时限制增长。不能把原子替换后的维护错误当成写入失败而重复创建片段。
+            if (_cleanupPending) History();
+            var suffix = clip.Kind == Marker.Automatic ? "-auto" : "";
+            var path = Path.Combine(directory, $"mark-{clip.At.UtcTicks}-{Guid.NewGuid():N}{suffix}.ngclip");
+            Export(path, clip);
+            try { History(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                _cleanupPending = true;
+            }
+            return path;
+        }
     }
 
     public FileInfo[] History()
-        => EnumerateHistory(prune: true);
+    {
+        lock (_writer)
+        {
+            var files = EnumerateHistory(prune: true);
+            _cleanupPending = false;
+            return files;
+        }
+    }
 
     public FileInfo[] ReadOnlyHistory() => EnumerateHistory(prune: false);
 
