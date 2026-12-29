@@ -21,6 +21,9 @@ public sealed record TimedProbe(SampleWindow? Window, ProbeOutcome Outcome, int?
 public sealed record TimedSample(Reading Reading, SampleWindow? Traffic,
     TimedProbe Gateway, TimedProbe PublicA, TimedProbe PublicB, long? AnchorMs = null)
 {
+    public SpeedExposure? SpeedTest { get; init; }
+    public ProtocolInterval? Protocol { get; init; }
+    public AppPerformance? Performance { get; init; }
     public static TimedSample Untimed(Reading reading) =>
         new(reading, null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
 }

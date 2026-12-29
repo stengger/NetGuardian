@@ -11,6 +11,32 @@ public sealed class DiagnosticJournalTests : IDisposable
     private DiagnosticJournal Open() => new(_dir.FullName, () => _now);
     private JournalEntry Row(int seq, DateTimeOffset at) =>
         new(_id, seq, new(new(at)), null, TimedProbe.Unknown, TimedProbe.Unknown, TimedProbe.Unknown);
+    [Fact]
+    public async Task 主动测速按单调时段标注且跨秒计数不算自然卡顿()
+    {
+        var trace = new SpeedTimeline();
+        trace.Begin(1, 1500, _now);
+        Assert.Null(trace.Match(1000, 1300));
+        var pending = trace.Match(1000, 1600);
+        Assert.NotNull(pending);
+        Assert.Null(pending.EndUtc);
+        trace.End(1, 1800, _now.AddMilliseconds(300));
+        trace.End(1, 1900, _now.AddMilliseconds(400));
+        Assert.Null(trace.Match(1801, 3000));
+        var exposure = trace.Match(1000, 2000);
+        Assert.Equal(_now.AddMilliseconds(300), exposure!.EndUtc);
+        var sample = TimedSample.Untimed(new(_now)) with { SpeedTest = exposure };
+        var writer = new JournalWriter(Open());
+        writer.Add(sample, null);
+        await writer.StopAsync();
+        var row = Assert.Single(Open().Snapshot().Rows);
+        Assert.Equal(exposure, row.SpeedTest);
+        Assert.DoesNotContain("SpeedTest", System.Text.Json.JsonSerializer.Serialize(row.Frame));
+        trace.Begin(2, 2000, _now.AddSeconds(1));
+        trace.End(1, 2001, _now.AddSeconds(2));
+        Assert.Null(trace.Match(2001, 3000)!.EndUtc);
+    }
+
     public void Dispose() => _dir.Delete(true);
 
     [Fact]

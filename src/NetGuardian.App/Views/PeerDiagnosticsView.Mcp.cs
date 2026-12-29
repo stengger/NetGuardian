@@ -137,6 +137,12 @@ public partial class PeerDiagnosticsView
                     peerObservation = status.Observation, lastPeerStopReport = LastPeerStop,
                     limits = PeerReport.Limits
                 }));
+            case "list_experiments":
+            case "compare_experiments":
+            case "analyze_history":
+                if (_journal is not { } local || _experiments is not { } stored)
+                    return Done(McpReply.Fail("diagnostics_unavailable"));
+                return () => ExperimentQueries.Read(call, local, stored, token);
             case "read_system_events":
             case "list_sessions":
             case "read_samples":
@@ -151,7 +157,8 @@ public partial class PeerDiagnosticsView
             case "analyze_window":
             case "compare_windows":
                 var snapshot = _recorder.Snapshot();
-                return () => PeerReport.Analyze(call, snapshot.Frames);
+                var speedSamples = _recorder.SpeedSamples();
+                return () => PeerReport.Analyze(call, snapshot.Frames, speedSamples);
             case "start_sampling":
                 if (_monitor != null || _connection != null || _revoking) return Done(McpReply.Fail("already_active"));
                 if (_recorder.Latest != null && (!call.Arguments.TryGetProperty("replacePrevious", out var replace) || !replace.GetBoolean()))

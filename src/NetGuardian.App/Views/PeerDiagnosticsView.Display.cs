@@ -14,14 +14,16 @@ public partial class PeerDiagnosticsView
     {
         _english = english;
         JournalLabels();
+        BindInsights();
         McpTitle.Text = T("AI 诊断 · 本机 MCP", "AI diagnostics · Local MCP");
         McpCopy.Content = T("复制 MCP 配置", "Copy MCP config");
         McpRead.Content = T("允许读取双端数据和历史片段", "Allow reading both endpoints and saved clips");
         McpControl.Content = T("允许启停独立采样和标记卡顿", "Allow local sampling controls and stutter marks");
         McpHint.Text = T(
-            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录、系统事件类别与时间、历史片段，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
-            "For this session only. Local apps under your Windows account can read samples and system event types and times from the past hour, plus saved clips. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
-        Stutter.Content = T("刚才卡了", "Stutter");
+            "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录、系统事件类别与时间、历史片段和匿名对照摘要，AI 客户端可能将其发给模型。AI 只能停止自己启动的独立采样，不能配对或切网。",
+            "For this session only. Local apps under your Windows account can read samples and system event types and times from the past hour, plus saved clips and anonymous comparisons. AI clients may send it to a model. AI can stop only its own local sampling, never pair or switch networks.");
+        ReviewHistory.Content = T("回看并补标", "Review history");
+        ReplayMark.Content = T("补标这一刻", "Mark here");
         OtherEvent.ItemsSource = new[] { EventLabel(Marker.SessionLost), EventLabel(Marker.Hang), EventLabel(Marker.Crash) };
         OtherEvent.SelectedIndex = 0;
         Mark.Content = T("标记", "Mark");
@@ -57,10 +59,10 @@ public partial class PeerDiagnosticsView
         Import.Content = T("导入对照", "Compare file");
         HistoryTip.Text = T("保存前 20 秒和后 10 秒，最多 7 天 / 100 MB。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
             "Clips cover 20 s before and 10 s after, up to 7 days / 100 MB. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
-        ProcessLabel.Text = T("可选 · 观察应用窗口", "Optional · app window");
+        ProcessLabel.Text = T("可选 · 观察窗口、CPU、内存和 GPU", "Optional · Window, CPU, memory and GPU");
         Refresh.Content = T("刷新应用", "Refresh apps");
         var selection = Math.Max(0, Apps.SelectedIndex);
-        Apps.ItemsSource = Apps.Items.Cast<Choice<int?>>().Where(c => c.Value != null)
+        Apps.ItemsSource = Apps.Items.Cast<Choice<AppInstance?>>().Where(c => c.Value != null)
             .Prepend(new(T("不跟踪应用", "No app"), null)).ToArray();
         Apps.SelectedIndex = selection;
         foreach (var (control, label) in new (FrameworkElement, string)[]
@@ -293,6 +295,12 @@ public partial class PeerDiagnosticsView
         Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");
         Monitor.IsEnabled = active || !connected;
         Stutter.IsEnabled = OtherEvent.IsEnabled = Mark.IsEnabled = ready;
+        Stutter.Visibility = Show(active);
+        ReviewHistory.Visibility = Show(!active);
+        Stutter.Content = _clip == null ? T("刚才卡了", "Stutter") : T("标记现在", "Mark now");
+        Mark.ToolTip = T("按当前时间标记所选事件", "Mark the chosen event at the current time");
+        ReplayMark.Visibility = Show(_replayRows != null);
+        UpdateMarkButtons();
         Mini.IsEnabled = active;
         Progress.Text = _unsaved.Count > 0 ? T("写入失败 · 待保存 ", "Write failed · Pending ") + _unsaved.Count :
             _recorder.Pending > 0 ? T("采集中 · 待保存 ", "Capturing · Pending ") + _recorder.Pending :
@@ -362,16 +370,19 @@ public partial class PeerDiagnosticsView
         Coverage.Text = _clip == null ? CoverageText(liveLink, status.Observation) :
             T("回放 · ", "Replay · ") + ObservationText(entry?.Observation);
         LocalText.Text = Metrics(frame?.Local) + ProbeText(entry);
+        ShowPerformance(entry?.Performance);
+        ShowProtocol(entry?.Protocol);
         PeerText.Text = Metrics(peer ?? stalePeer);
         if (_clip != null && frame != null)
         {
             var offset = (frame.Local.At - _clip.At).TotalSeconds;
-            Position.Text = $"{offset:+0;-0;0} s   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}";
+            Position.Text = _replayRows == null ? $"{offset:+0;-0;0} s   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}" :
+                $"{frame.Local.At.ToLocalTime():HH:mm:ss}   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}";
         }
         if (_mini != null)
         {
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");
-            _mini.Mark.Content = Stutter.Content;
+            _mini.Mark.Content = T("刚才卡了", "Stutter");
             _mini.Mark.IsEnabled = ready;
             _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct, liveStatus: connected ? status : null) + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +

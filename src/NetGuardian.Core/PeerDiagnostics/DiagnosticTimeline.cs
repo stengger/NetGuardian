@@ -1,0 +1,56 @@
+namespace NetGuardian.Core.PeerDiagnostics;
+
+public sealed record MetricRange(double Min, double Max);
+public sealed record TimelineCell(int Column, MetricRange? Upload, MetricRange? Download, MetricRange? ProcessUpload,
+    MetricRange? Response, MetricRange? Cpu, MetricRange? AppCpu, MetricRange? Gpu, int Timeouts, bool Load,
+    bool Marked, bool SystemEvent);
+
+public sealed record DiagnosticTimeline(ExperimentSummary Summary, int Columns, TimelineCell[][] Segments,
+    int[] Markers, int[] Events)
+{
+    public static DiagnosticTimeline Build(JournalEntry[] rows, int columns, DateTimeOffset[] marks,
+        DateTimeOffset[] events, IReadOnlyDictionary<DateTimeOffset, long>? measuredProcessBytes = null)
+    {
+        var summary = ExperimentSummary.From(rows, ExperimentLabels.Empty);
+        columns = Math.Clamp(columns, 1, 2048);
+        long duration = Math.Max(1, (summary.Last - summary.First).Ticks);
+        int Column(DateTimeOffset at) => (int)Math.Clamp((at - summary.First).Ticks * (double)(columns - 1) / duration,
+            0, columns - 1);
+        int[] Positions(DateTimeOffset[] points) => points.Where(t => t >= summary.First && t <= summary.Last)
+            .Select(Column).Distinct().Order().ToArray();
+        var markers = Positions(marks);
+        var system = Positions(events);
+        static MetricRange? Span(IEnumerable<double?> source)
+        {
+            var values = source.OfType<double>().ToArray();
+            return values.Length == 0 ? null : new(values.Min(), values.Max());
+        }
+        TimelineCell Cell(IGrouping<int, JournalEntry> group)
+        {
+            var probes = group.SelectMany(row => new[] { row.PublicA, row.PublicB }).ToArray();
+            return new(group.Key,
+                Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Up * 8d / 1_000_000 : null)),
+                Span(group.Select(r => r.Traffic.HasValue ? r.Frame.Local.Down * 8d / 1_000_000 : null)),
+                Span(group.Select(r => measuredProcessBytes != null &&
+                    measuredProcessBytes.TryGetValue(r.Frame.Local.At, out var bytes) && bytes >= 0
+                    ? bytes * 8d / 1_000_000 : (double?)null)),
+                Span(probes.Where(p => p.Outcome == ProbeOutcome.Reply).Select(p => (double?)p.RttMs)),
+                Span(group.Select(r => (double?)r.Frame.Local.Cpu)),
+                Span(group.Select(r => r.Performance?.Cpu)), Span(group.Select(r => r.Performance?.Peak)),
+                probes.Count(p => p.Outcome == ProbeOutcome.TimedOut), group.First().SpeedTest != null,
+                markers.Contains(group.Key), system.Contains(group.Key));
+        }
+        var segments = new List<TimelineCell[]>();
+        int first = 0;
+        for (int i = 1; i <= rows.Length; i++)
+        {
+            if (i < rows.Length && rows[i].Sequence - rows[i - 1].Sequence == 1 &&
+                (rows[i].Frame.Local.At - rows[i - 1].Frame.Local.At).TotalSeconds <= 2.5 &&
+                rows[i].Frame.Local.Route == rows[i - 1].Frame.Local.Route &&
+                (rows[i].SpeedTest == null) == (rows[i - 1].SpeedTest == null)) continue;
+            segments.Add(rows[first..i].GroupBy(row => Column(row.Frame.Local.At)).Select(Cell).ToArray());
+            first = i;
+        }
+        return new(summary, columns, segments.ToArray(), markers, system);
+    }
+}

@@ -57,6 +57,10 @@ public sealed record Clip(DateTimeOffset At, Marker Kind, Frame[] Frames, bool I
 public sealed class Recorder
 {
     private readonly Queue<Frame> _rolling = new();
+    private readonly HashSet<DateTimeOffset> _speedSamples = new();
+
+    // 只供本机统计使用，快照离开 UI 线程后独立读取，不修改旧片段和跨端消息。
+    public IReadOnlySet<DateTimeOffset> SpeedSamples() => new HashSet<DateTimeOffset>(_speedSamples);
     private readonly List<(DateTimeOffset At, Marker Kind, CaptureTrigger? Trigger)> _pending = [];
     private AutoCapture? _auto;
     public int Pending => _pending.Count;
@@ -76,7 +80,7 @@ public sealed class Recorder
 
     public Clip Snapshot() => new(Latest?.Local.At ?? default, Marker.Rolling, _rolling.ToArray());
 
-    public Clip[] Add(Frame sample, bool autoCapture = false)
+    public Clip[] Add(Frame sample, bool autoCapture = false, bool speedTest = false)
     {
         var now = sample.Local.At;
         var clips = new List<Clip>();
@@ -84,12 +88,15 @@ public sealed class Recorder
         {
             clips.AddRange(Finish());
             _rolling.Clear();
+            _speedSamples.Clear();
         }
         Latest = sample;
         _rolling.Enqueue(sample);
-        while (_rolling.Count > 1801 || (now - _rolling.Peek().Local.At).TotalMinutes > 30) _rolling.Dequeue();
+        if (speedTest) _speedSamples.Add(now);
+        while (_rolling.Count > 1801 || (now - _rolling.Peek().Local.At).TotalMinutes > 30)
+            _speedSamples.Remove(_rolling.Dequeue().Local.At);
         while (Pending > 0 && now >= _pending[0].At.AddSeconds(10)) clips.Add(Take(false));
-        if (!autoCapture) _auto = null;
+        if (!autoCapture || speedTest) _auto = null;
         else if (Pending < 11 && (_auto ??= new()).Observe(sample) is { } trigger)
             Enqueue(now, Marker.Automatic, trigger);
         return clips.ToArray();

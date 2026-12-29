@@ -1,0 +1,102 @@
+namespace NetGuardian.Core.PeerDiagnostics;
+
+public enum Endpoint { Unknown, Desktop, Laptop, PhoneA, PhoneB, Tablet }
+public enum ScreenCount { Unknown, Single, Dual }
+public enum RemoteCategory { Unknown, Uu, Wujie, Other }
+public enum LinkCategory { Unknown, Wired, Wireless, Cellular }
+public enum Workload { Unknown, Game, Video, Desktop }
+public enum Experience { Unknown, Smooth, Stutter, Mixed }
+
+public sealed record ExperimentLabels(Endpoint Controller, Endpoint Host, ScreenCount Screens, int BitrateMbps,
+    RemoteCategory Remote, LinkCategory Network, Workload Load, Experience Feeling)
+{
+    public static ExperimentLabels Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
+    internal bool Valid => Enum.IsDefined(Controller) && Enum.IsDefined(Host) && Enum.IsDefined(Screens) &&
+        BitrateMbps is >= 0 and <= 1000 && Enum.IsDefined(Remote) && Enum.IsDefined(Network) &&
+        Enum.IsDefined(Load) && Enum.IsDefined(Feeling);
+    public bool Specified => Valid && Controller != 0 && Host != 0 && Screens != 0 && BitrateMbps > 0 &&
+        Remote != 0 && Network != 0 && Load != 0 && Feeling != 0;
+}
+
+public sealed record ExperimentSummary(Guid Id, Guid Session, DateTimeOffset First, DateTimeOffset Last,
+    int FirstSequence, int LastSequence, int Count, int Gaps, int Routes, ExperimentLabels Labels,
+    EvidenceAnalysis Analysis, int Replies, int? ProbeP50Ms, int? ProbeP95Ms, double? MeanUpMbps,
+    double? MeanDownMbps, double? MeanCpu, double? MeanGpu, int CpuSamples, int GpuSamples)
+{
+    public DateTimeOffset Expires => Last.AddDays(7);
+    internal bool Valid => Id != Guid.Empty && Session != Guid.Empty && First.Year is >= 2000 and <= 9900 &&
+        Last.Year <= 9900 && Last >= First && Last - First <= TimeSpan.FromHours(1) &&
+        FirstSequence > 0 && LastSequence >= FirstSequence && Count is > 0 and <= 7200 &&
+        LastSequence - FirstSequence + 1 >= Count && Labels is { Valid: true } &&
+        Analysis is { HighWithIssue: >= 0, HighWithReplies: >= 0, OtherWithIssue: >= 0, OtherWithReplies: >= 0,
+            Unmatched: >= 0, ActiveTests: >= 0 } &&
+        Analysis.Matched + Analysis.Unmatched + Analysis.ActiveTests == Count && Gaps >= 0 && Routes >= 0 &&
+        CpuSamples >= 0 && CpuSamples <= Count && GpuSamples >= 0 && GpuSamples <= Count &&
+        Replies >= 0 && Replies <= Count * 2 && MeanUpMbps is not < 0 && MeanDownMbps is not < 0 &&
+        MeanCpu is null or >= 0 and <= 100 && MeanGpu is null or >= 0 and <= 100;
+
+    public static ExperimentSummary From(JournalEntry[] rows, ExperimentLabels labels)
+    {
+        if (rows.Length is 0 or > 7200 || !labels.Valid || rows.Any(row => row.Session != rows[0].Session) ||
+            rows.Zip(rows.Skip(1)).Any(pair => pair.Second.Sequence <= pair.First.Sequence ||
+                pair.Second.Frame.Local.At <= pair.First.Frame.Local.At)) throw new InvalidDataException();
+        var active = rows.Where(r => r.SpeedTest == null).ToArray();
+        var replies = active.SelectMany(row => new[] { row.PublicA, row.PublicB })
+            .Where(p => p.Outcome == ProbeOutcome.Reply && p.RttMs >= 0)
+            .Select(p => p.RttMs!.Value).Order().ToArray();
+        int? Percentile(double fraction) => replies.Length > 0 ? replies[(int)Math.Ceiling(replies.Length * fraction) - 1] : null;
+        var gpu = active.Where(r => r.Performance is { State: PerformanceState.Running, Peak: not null }).ToArray();
+        var rates = active.Where(row => row.Traffic != null).ToArray();
+        double? AverageRate(Func<Reading, long?> metric)
+        {
+            double bytes = 0, duration = 0;
+            foreach (var row in rates)
+            {
+                if (metric(row.Frame.Local) is not { } rate || row.Traffic is not { } window) continue;
+                var ms = window.EndMs - window.StartMs;
+                if (ms <= 0) continue;
+                duration += ms;
+                bytes += rate * (double)ms;
+            }
+            return duration > 0 ? bytes / duration * 8 / 1_000_000 : null;
+        }
+        var session = new JournalSession(rows[0].Session, rows[0].Frame.Local.At, rows, false);
+        return new(Guid.NewGuid(), session.Id, session.First.Frame.Local.At.ToUniversalTime(),
+            session.Last.Frame.Local.At.ToUniversalTime(), session.First.Sequence, session.Last.Sequence, rows.Length,
+            session.Gaps, active.Select(row => row.Frame.Local.Route).Distinct().Count(), labels,
+            EvidenceAnalysis.Analyze(rows), replies.Length, Percentile(.5), Percentile(.95),
+            AverageRate(r => r.Up), AverageRate(r => r.Down), active.Average(row => (double?)row.Frame.Local.Cpu),
+            gpu.Average(row => row.Performance!.Peak), active.Count(r => r.Frame.Local.Cpu != null), gpu.Length);
+    }
+
+    public bool DetailsAvailable(IEnumerable<JournalEntry> rows, DateTimeOffset now) =>
+        First > now.AddHours(-1) && rows.Count(row => row.Session == Session && row.Sequence >= FirstSequence &&
+            row.Sequence <= LastSequence && row.Frame.Local.At >= First && row.Frame.Local.At <= Last) == Count;
+}
+
+public sealed record ExperimentComparison(bool Controlled, string[] Changed, bool SameCoverage, bool BothCalibrated)
+{
+    public static ExperimentComparison Compare(ExperimentSummary a, ExperimentSummary b)
+    {
+        var changed = new List<string>();
+        var x = a.Labels;
+        var y = b.Labels;
+        if (x.Controller != y.Controller) changed.Add(nameof(x.Controller));
+        if (x.Host != y.Host) changed.Add(nameof(x.Host));
+        if (x.Screens != y.Screens) changed.Add(nameof(x.Screens));
+        if (x.BitrateMbps != y.BitrateMbps) changed.Add(nameof(x.BitrateMbps));
+        if (x.Remote != y.Remote) changed.Add(nameof(x.Remote));
+        if (x.Network != y.Network) changed.Add(nameof(x.Network));
+        if (x.Load != y.Load) changed.Add(nameof(x.Load));
+        bool equal = a.Count == b.Count && a.Count >= 2 && a.Gaps == 0 && b.Gaps == 0 &&
+            Math.Abs(((a.Last - a.First) - (b.Last - b.First)).TotalSeconds) <= 0.25 &&
+            a.Analysis.Matched > 0 && a.Analysis.Matched == b.Analysis.Matched &&
+            a.Analysis.Unmatched <= 1 && b.Analysis.Unmatched <= 1 &&
+            a.Analysis.ActiveTests == 0 && b.Analysis.ActiveTests == 0 && a.Routes == 1 && b.Routes == 1 &&
+            a.CpuSamples == b.CpuSamples && a.GpuSamples == b.GpuSamples;
+        bool paired = a.Analysis.CalibratedSamples == a.Count && b.Analysis.CalibratedSamples == b.Count;
+        bool distinct = a.Session != b.Session || a.Last < b.First || b.Last < a.First;
+        return new(equal && paired && distinct && x.Specified && y.Specified && changed.Count == 1,
+            changed.ToArray(), equal, paired);
+    }
+}

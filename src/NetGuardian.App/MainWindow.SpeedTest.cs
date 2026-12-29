@@ -52,6 +52,7 @@ public partial class MainWindow
                 _speedSession.Apply(id, value);
                 RefreshSpeedView();
             });
+            PeerView.SpeedTests.Begin(id, PeerSampler.TimestampMs(), DateTimeOffset.UtcNow);
             var result = await _speedTester.RunAsync(progress, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             _speedSession.Complete(id, result);
@@ -72,6 +73,7 @@ public partial class MainWindow
         }
         finally
         {
+            PeerView.SpeedTests.End(id, PeerSampler.TimestampMs(), DateTimeOffset.UtcNow);
             _speedElapsed.Stop();
             _speedUiTimer.Stop();
             _speedCancellation = null;

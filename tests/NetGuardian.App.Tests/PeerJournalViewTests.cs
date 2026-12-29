@@ -89,12 +89,18 @@ public sealed class PeerJournalViewTests
         try
         {
             var journal = new DiagnosticJournal(Path.Combine(dir.FullName, "journal"));
-            var at = DateTimeOffset.UtcNow.AddMinutes(-2);
+            var at = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddMinutes(-2).ToUnixTimeMilliseconds()).AddTicks(700);
             var p = TimedProbe.Unknown;
             var id = Guid.NewGuid();
             var data = Enumerable.Range(-20, 31).Select(i => new JournalEntry(id, i + 21,
                 new(new(at.AddSeconds(i), ExitKind.Ethernet, 1, 2, i == 0 ? -1 : 10, i == 0 ? -1 : 12,
                     Up: i == 0 ? 13_500_000 : 18_625_000)), null, p, p, p)).ToArray();
+            data[^1] = data[^1] with
+            {
+                Performance = new(PerformanceState.Running, AppState.Responsive, 7.5, 512 * 1024 * 1024, 61.2, 28.6, null, 1240),
+                Protocol = new(new(29000, 30250), new(250, 5, 1200, 0), new(null, null, 10, null)),
+                SpeedTest = new(at.AddSeconds(8), at.AddSeconds(10))
+            };
             journal.AppendBatch(data);
             var later = Guid.NewGuid();
             journal.AppendBatch([data[0] with { Session = later, Frame = new(new(at.AddMinutes(1))) }], later);
@@ -118,14 +124,39 @@ public sealed class PeerJournalViewTests
                     DesktopFixture.ShowPage(window, "PeerToolsTab");
                     DesktopFixture.Layout(window, width, 760);
                     using var frames = new UiTransitionWait.FrameRequests(window);
-                    view.JournalPanel.IsExpanded = true;
+                    var review = Assert.IsType<Button>(view.FindName("ReviewHistory"));
+                    Assert.True(review.IsVisible);
+                    Click(review);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count == 2, 5000), view.JournalInfo.Text);
                     view.Sessions.SelectedIndex = 1;
                     Assert.Contains(english ? "Interrupted" : "未正常结束", view.JournalInfo.Text);
+                    Assert.False(view.PastTen.IsEnabled);
+                    Assert.False(view.PastThirty.IsEnabled);
                     Click(view.ReplaySession);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Seek.Maximum == 30, 3000));
                     Assert.False(view.IsSamplingActive);
                     Assert.Contains(english ? "past hour" : "最近一小时", view.McpHint.Text);
+                    Assert.True(view.PerformancePanel.IsVisible);
+                    Assert.Contains("512", view.PerformanceText.Text);
+                    Assert.Contains("GPU", view.PerformanceText.Text);
+                    Assert.Contains("1.24", Assert.IsType<string>(view.PerformancePanel.Header));
+                    view.PerformancePanel.IsExpanded = true;
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"performance-{theme}-{english}.png");
+                    view.PerformancePanel.IsExpanded = false;
+                    Assert.True(view.ProtocolPanel.IsVisible);
+                    Assert.Contains("IPv4", view.ProtocolText.Text);
+                    Assert.Contains("IPv6", view.ProtocolText.Text);
+                    Assert.Contains("200.0", view.ProtocolText.Text);
+                    Assert.Contains(english ? "Speed test" : "主动测速", view.LocalText.Text);
+                    view.ProtocolPanel.IsExpanded = true;
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"protocol-{theme}-{english}.png");
+                    view.Seek.Value = 0;
+                    Assert.False(view.ProtocolPanel.IsVisible);
+                    Assert.False(view.PerformancePanel.IsVisible);
+                    view.Seek.Value = 30;
+                    view.ProtocolPanel.IsExpanded = false;
                     view.JournalPanel.BringIntoView();
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"journal-{theme}-{english}.png");
@@ -144,10 +175,30 @@ public sealed class PeerJournalViewTests
                     view.MarkTime.Text = "25:60:00";
                     Click(view.SavePast);
                     Assert.Empty(view.History.Items);
+                    view.Seek.Value = 20;
+                    Assert.Contains(at.ToLocalTime().ToString("HH:mm:ss"), view.Position.Text);
+                    view.Sessions.SelectedIndex = 0;
+                    view.JournalPanel.IsExpanded = false;
+                    var replayMark = Assert.IsType<Button>(view.FindName("ReplayMark"));
+                    Assert.True(replayMark.IsVisible && replayMark.IsEnabled);
+                    view.Playback.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"replay-mark-{theme}-{english}.png");
+                    Click(replayMark);
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 5000));
+                    var savedPosition = ClipStore.Read(Assert.Single(Directory.GetFiles(Path.Combine(dir.FullName, "clips"))));
+                    Assert.Equal(at, savedPosition.At);
+                    Assert.True(savedPosition.Complete);
+                    Assert.Equal(20, view.Seek.Value);
+                    view.JournalPanel.IsExpanded = true;
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count == 2, 5000));
+                    view.Sessions.SelectedIndex = 1;
                     view.MarkTime.Text = at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
                     Click(view.SavePast);
-                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 4000), view.JournalInfo.Text);
-                    var saved = ClipStore.Read(Assert.Single(Directory.GetFiles(Path.Combine(dir.FullName, "clips"))));
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 2, 4000), view.JournalInfo.Text);
+                    Assert.False(replayMark.IsVisible);
+                    var saved = Assert.Single(Directory.GetFiles(Path.Combine(dir.FullName, "clips"))
+                        .Select(ClipStore.Read), item => item.At == at.AddTicks(-700));
                     Assert.True(saved.Complete);
                     Assert.Equal(Marker.Stutter, saved.Kind);
                     Assert.False(view.IsSamplingActive);

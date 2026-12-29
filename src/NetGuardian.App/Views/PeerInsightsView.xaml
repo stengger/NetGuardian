@@ -1,0 +1,62 @@
+<UserControl x:Class="NetGuardian.App.Views.PeerInsightsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:NetGuardian.App.Presentation"
+             Visibility="Collapsed" Margin="0,10,0,0">
+    <Expander x:Name="Section" Expanded="ExpandedSection">
+        <StackPanel Margin="6,5,6,8">
+            <WrapPanel>
+                <ComboBox x:Name="Range" Width="170" Margin="0,0,10,6" SelectionChanged="ChangeRange"/>
+                <Button x:Name="Copy" Click="CopyClick" Margin="0,0,10,6"/>
+                <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            </WrapPanel>
+            <local:PeerTrendChart x:Name="Chart" Height="254" Margin="0,4,0,8"/>
+            <TextBlock x:Name="Report" LineHeight="23" TextWrapping="Wrap" />
+            <Expander x:Name="TagSection" Margin="0,12,0,0">
+                <StackPanel Margin="6,4">
+                    <TextBlock x:Name="Help" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                    <WrapPanel>
+                        <StackPanel Width="145" Margin="0,0,10,10">
+                            <TextBlock x:Name="ControllerLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Controller" AutomationProperties.Name="{Binding Text, ElementName=ControllerLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="145" Margin="0,0,10,10">
+                            <TextBlock x:Name="HostLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Host" AutomationProperties.Name="{Binding Text, ElementName=HostLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="120" Margin="0,0,10,10">
+                            <TextBlock x:Name="ScreensLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Screens" AutomationProperties.Name="{Binding Text, ElementName=ScreensLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="110" Margin="0,0,10,10">
+                            <TextBlock x:Name="BitrateLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Bitrate" AutomationProperties.Name="{Binding Text, ElementName=BitrateLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="145" Margin="0,0,10,10">
+                            <TextBlock x:Name="RemoteLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Remote" AutomationProperties.Name="{Binding Text, ElementName=RemoteLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="145" Margin="0,0,10,10">
+                            <TextBlock x:Name="NetworkLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Network" AutomationProperties.Name="{Binding Text, ElementName=NetworkLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="120" Margin="0,0,10,10">
+                            <TextBlock x:Name="LoadLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Load" AutomationProperties.Name="{Binding Text, ElementName=LoadLabel}"/>
+                        </StackPanel>
+                        <StackPanel Width="110" Margin="0,0,10,10">
+                            <TextBlock x:Name="FeelingLabel" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Feeling" AutomationProperties.Name="{Binding Text, ElementName=FeelingLabel}"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <WrapPanel>
+                        <Button x:Name="Save" Click="SaveClick" Margin="0,0,10,6"/>
+                        <ComboBox x:Name="Baselines" Width="265" DisplayMemberPath="Label" Margin="0,0,10,6"/>
+                        <Button x:Name="Compare" Click="CompareClick" Margin="0,0,10,6"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="Message" TextWrapping="Wrap" LineHeight="22" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Expander>
+        </StackPanel>
+    </Expander>
+</UserControl>

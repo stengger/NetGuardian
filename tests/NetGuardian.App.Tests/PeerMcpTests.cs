@@ -89,6 +89,11 @@ public sealed class PeerMcpTests
                     Assert.Contains(id, listing.ToString());
                     var events = client.Call("read_system_events", new { id, startSeconds = 0, seconds = 120 });
                     Assert.Contains("AdapterReset", events);
+                    Assert.Contains("Unmatched", client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120 }));
+                    Assert.Contains("items", client.Call("list_experiments"));
+                    client.Call("analyze_history", new { id, startSeconds = 0, seconds = 120, path = "bad" }, true);
+                    client.Call("compare_experiments", new { first = id, second = "../private" }, true);
+                    client.Call("save_experiment", new { id }, true);
                     Assert.DoesNotContain("NDIS", events);
                     client.Call("read_system_events", new { id, startSeconds = 0, seconds = 120, path = "bad" }, true);
                     client.Call("read_samples", new { id = "../private", startSeconds = 0, seconds = 3600 }, true);
@@ -505,7 +510,8 @@ public sealed class PeerMcpTests
                 var tools = Exchange(new { jsonrpc="2.0", id="list", method="tools/list" })
                     .GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
                 var expected = new[] { "get_status", "analyze_window", "compare_windows", "list_clips", "read_clip",
-                    "list_sessions", "read_samples", "read_system_events", "start_sampling", "stop_sampling", "mark_stutter" };
+                    "list_sessions", "read_samples", "read_system_events", "analyze_history", "list_experiments", "compare_experiments",
+                    "start_sampling", "stop_sampling", "mark_stutter" };
                 Assert.Equal(expected.Order(), tools.Select(t => t.GetProperty("name").GetString()).Order());
                 foreach (var tool in tools)
                 {

@@ -81,6 +81,12 @@ internal static class McpProtocol
         new("read_samples", "读取指定会话内已写入的样本。startSeconds 从会话原始起点起算，含起点、不含终点。同连接按 nextAfterSequence 续页。网卡总量和独立探测不能证明应用归属或串流丢包。", true,
             new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
             new("seconds", "integer", true, 1, 3600), new("afterSequence", "integer", false, 0, int.MaxValue)),
+        new("analyze_history", "按会话起点的相对秒数分析本机证据、反例和缺口。仅在同一出口和实际重叠的计数区间内作比较。", true,
+            new("id", "string", true), new("startSeconds", "integer", true, 0, int.MaxValue),
+            new("seconds", "integer", true, 1, 3600)),
+        new("list_experiments", "列出用户主动保存的匿名基准、有效期与原始明细可用性。", true),
+        new("compare_experiments", "只读对比两个已保存的匿名基准。覆盖或对时不足时仅描述差异。", true,
+            new("first", "string", true), new("second", "string", true)),
         new("start_sampling", "开始本机独立诊断，默认 600 秒，连接结束自动停止。存在上一轮内存样本时仅经用户同意再设 replacePrevious=true，已存片段保留。不会连接对端。", false,
             new("seconds", "integer", false, 15, 1800), new("replacePrevious", "boolean")),
         new("stop_sampling", "仅停止本 MCP 会话启动的独立采样。未收齐的标记会提前保存为不完整片段。", false),
@@ -171,7 +177,7 @@ internal static class McpProtocol
                 token.ThrowIfCancellationRequested();
                 var reply = await invoke(new(tool.Name, args, tool.ReadOnly) { Pages = pages }).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (tool.Name is "list_sessions" or "read_samples" or "read_system_events" &&
+                if (tool.Name is "list_sessions" or "read_samples" or "read_system_events" or "analyze_history" or "list_experiments" or "compare_experiments" &&
                     JsonSerializer.SerializeToUtf8Bytes(id).Length > 1024) return Error(-32602, "Request id too long");
                 return Result(new { isError = reply.IsError, content = new[] { new { type = "text", text = JsonSerializer.Serialize(reply.Data) } } });
             }

@@ -32,13 +32,38 @@ public partial class PeerDiagnosticsView
         JournalPanel.Header = T("最近一小时 · 回放与补标", "Past hour · Replay and mark");
         RefreshSessions.Content = T("刷新记录", "Refresh");
         ReplaySession.Content = T("回放本轮", "Replay session");
-        PastTen.Content = T("10 秒前", "10 s ago");
-        PastThirty.Content = T("30 秒前", "30 s ago");
+        PastTen.Content = T("距今 10 秒", "10 s ago");
+        PastThirty.Content = T("距今 30 秒", "30 s ago");
         SavePast.Content = T("补标卡顿", "Mark stutter");
         AutomationProperties.SetName(MarkTime, T("本地卡顿时间", "Local stutter time"));
         AutomationProperties.SetName(Sessions, T("选择采样记录", "Select sampling session"));
-        JournalHelp.Text = T("选择一轮记录，输入本地时间（年-月-日 时:分:秒）或点秒数直接补标。仅保留前 20 秒、后 10 秒内已有的数据。",
-            "Choose a session and enter local time (yyyy-MM-dd HH:mm:ss), or mark seconds ago directly. Only available samples from 20 s before to 10 s after are saved.");
+        JournalHelp.Text = T("选择一轮记录，输入本地时间（年-月-日 时:分:秒）或在回放进度条旁补标。仅保留前 20 秒、后 10 秒内已有的数据。",
+            "Choose a session and enter local time (yyyy-MM-dd HH:mm:ss), or mark the playback position. Only available samples from 20 s before to 10 s after are saved.");
+    }
+
+    private readonly System.Windows.Threading.DispatcherTimer _markClock = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private void ReviewHistoryClick(object sender, RoutedEventArgs e)
+    {
+        if (!JournalPanel.IsExpanded) JournalPanel.IsExpanded = true;
+        else _ = LoadSessionsAsync();
+        JournalPanel.BringIntoView();
+        Sessions.Focus();
+    }
+
+    private void UpdateMarkButtons()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var session = SelectedSession;
+        var active = IsSamplingActive && _writer != null && (session == null || session.Id == _writer.Session);
+        var first = session?.First.Frame.Local.At ?? (active ? _liveRow?.Started : null);
+        var last = active ? _liveRow?.Frame.Local.At ?? session?.Last.Frame.Local.At : session?.Last.Frame.Local.At;
+        bool CanMark(DateTimeOffset at) => !_savingPast && at >= first && at <= last;
+        PastTen.IsEnabled = CanMark(now.AddSeconds(-10));
+        PastThirty.IsEnabled = CanMark(now.AddSeconds(-30));
+        ReplayMark.IsEnabled = !_savingPast && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } row &&
+            row.Frame.Local.At > now.AddHours(-1) && row.Frame.Local.At <= now;
+        _markClock.IsEnabled = IsVisible && !_closed && !IsSamplingActive && (JournalPanel.IsExpanded || _replayRows != null);
     }
 
     private async void JournalExpanded(object sender, RoutedEventArgs e) => await LoadSessionsAsync();
@@ -47,6 +72,7 @@ public partial class PeerDiagnosticsView
     {
         _queryGeneration++;
         Sessions.ItemsSource = null;
+        UpdateMarkButtons();
     }
 
     private bool CurrentQuery(int generation) =>
@@ -105,7 +131,7 @@ public partial class PeerDiagnosticsView
         EventPanel.Visibility = Show(session != null);
         if (session != null) DisplaySystemEvents(session);
         ReplaySession.IsEnabled = SavePast.IsEnabled = MarkTime.IsEnabled = session != null && !_savingPast;
-        PastTen.IsEnabled = PastThirty.IsEnabled = !_savingPast && (session != null || IsSamplingActive);
+        UpdateMarkButtons();
         var warning = (_damagedHistory ? T("有损坏批次 · ", "Damaged batch · ") : "") +
             (_limitedHistory ? T("容量受限 · ", "Storage limit · ") : "");
         if (session == null)
@@ -123,7 +149,7 @@ public partial class PeerDiagnosticsView
             T("未正常结束或缺少结束记录", "Interrupted or missing end record");
         var peers = session.Rows.Select(r => r.Frame.Direct?.Peer?.At).OfType<DateTimeOffset>().Distinct().Count();
         JournalInfo.Text = warning + status + T($" · 本机 {session.Rows.Length} 条 · 缺口 {session.Gaps} 处 · 对端独立读数 {peers} 条",
-            $" · {session.Rows.Length} local · {session.Gaps} gaps · {peers} distinct peer readings") +
+            $" · Local samples {session.Rows.Length} · Gaps {session.Gaps} · Unique peer samples {peers}") +
             (session.First.Sequence > 1 ? T(" · 开头缺失", " · Start missing") : "");
     }
 
@@ -181,47 +207,62 @@ public partial class PeerDiagnosticsView
     {
         if (_closed || _savingPast || _history is not { } history || _journal is not { } journal) return;
         var now = DateTimeOffset.UtcNow;
-        var session = SelectedSession;
+        var replay = sender == ReplayMark;
+        var rows = replay ? _replayRows : null;
+        var point = rows?.ElementAtOrDefault((int)Seek.Value);
+        if (replay && point == null) return;
+        var feedback = replay ? ReplayFeedback : JournalInfo;
+        var session = replay ? null : SelectedSession;
+        var target = point?.Session ?? session?.Id;
+        var generation = _queryGeneration;
+        bool Current() => replay
+            ? !_closed && IsVisible && rows == _replayRows && point == rows?.ElementAtOrDefault((int)Seek.Value)
+            : CurrentQuery(generation);
         DateTimeOffset at;
-        if (sender == PastTen || sender == PastThirty) at = now.AddSeconds(sender == PastTen ? -10 : -30);
+        if (point != null)
+        {
+            Pause();
+            at = point.Frame.Local.At;
+        }
+        else if (sender == PastTen || sender == PastThirty) at = now.AddSeconds(sender == PastTen ? -10 : -30);
         else if (!ParseLocal(MarkTime.Text, out at))
         {
-            JournalInfo.Text = T("本地时间无效或有歧义，请核对日期和时间。", "Check the local date and time. It is invalid or ambiguous.");
+            feedback.Text = T("本地时间无效或有歧义，请核对日期和时间。", "Check the local date and time. It is invalid or ambiguous.");
             return;
         }
         if (at > now || at <= now.AddHours(-1))
         {
-            JournalInfo.Text = T("请选择最近一小时内已发生的时刻。", "Choose a past time within the last hour.");
+            feedback.Text = T("请选择最近一小时内已发生的时刻。", "Choose a past time within the last hour.");
             return;
         }
 
-        var active = IsSamplingActive && _writer != null && (session == null || session.Id == _writer.Session);
+        var active = IsSamplingActive && _writer != null && (target == null || target == _writer.Session);
         var live = active ? _recorder.Snapshot().Frames : [];
-        var first = session?.First.Frame.Local.At ?? live.FirstOrDefault()?.Local.At;
-        var last = live.LastOrDefault()?.Local.At ?? session?.Last.Frame.Local.At;
+        var first = rows?[0].Frame.Local.At ?? session?.First.Frame.Local.At ?? live.FirstOrDefault()?.Local.At;
+        var last = live.LastOrDefault()?.Local.At ?? rows?[^1].Frame.Local.At ?? session?.Last.Frame.Local.At;
         if (first == null || last == null || at < first || at > last)
         {
-            JournalInfo.Text = T("该时刻不在所选记录内，请刷新或另选一轮。", "Time outside this session. Refresh or select another session.");
+            feedback.Text = T("该时刻不在所选记录内，请刷新或另选一轮。", "Time outside this session. Refresh or select another session.");
             return;
         }
         if (active && at.AddSeconds(10) > last)
         {
             if (_recorder.Pending + _unsaved.Count >= 12)
             {
-                JournalInfo.Text = T("待保存记录已满。", "Pending queue full.");
+                feedback.Text = T("待保存记录已满。", "Pending queue full.");
                 return;
             }
             _recorder.Mark(at, Marker.Stutter);
-            JournalInfo.Text = T("已标记，等待后 10 秒的样本。", "Marked. Waiting for the following 10 seconds.");
+            feedback.Text = T("已标记，等待后 10 秒的样本。", "Marked. Waiting for the following 10 seconds.");
             Render();
             return;
         }
 
-        var generation = _queryGeneration;
-        var id = session?.Id ?? _writer!.Session;
+        var id = target ?? _writer!.Session;
         _savingPast = true;
+        UpdateMarkButtons();
         Sessions.IsEnabled = RefreshSessions.IsEnabled = SavePast.IsEnabled = PastTen.IsEnabled = PastThirty.IsEnabled = false;
-        JournalInfo.Text = T("正在保存并核对片段…", "Saving and checking the clip…");
+        feedback.Text = T("正在保存并核对片段…", "Saving and checking the clip…");
         try
         {
             var clip = await Task.Run(() =>
@@ -234,10 +275,10 @@ public partial class PeerDiagnosticsView
                 }
                 return JournalClip.Stutter(id, at, journal.Read(id, at.AddSeconds(-20).AddTicks(-1), at.AddSeconds(10)));
             });
-            if (!CurrentQuery(generation)) return;
+            if (!Current()) return;
             if (clip == null)
             {
-                JournalInfo.Text = T("该窗口没有可用数据。", "No samples in this window.");
+                feedback.Text = T("该窗口没有可用数据。", "No samples in this window.");
                 return;
             }
             var confirmed = await Task.Run(() =>
@@ -248,15 +289,16 @@ public partial class PeerDiagnosticsView
                     throw new InvalidDataException();
                 return saved;
             });
-            if (!CurrentQuery(generation)) return;
+            if (!Current()) return;
             LoadHistory(false);
-            JournalInfo.Text = confirmed.Complete ? T("已保存并核对卡顿片段。", "Stutter clip saved and checked.") :
+            feedback.Text = confirmed.Complete ? T("已保存并核对卡顿片段。", "Stutter clip saved and checked.") :
                 T("已保存并核对，片段不完整。", "Saved and checked. Partial clip.");
-            ShowClip(confirmed);
+            if (replay) BindInsights();
+            else ShowClip(confirmed);
         }
         catch (Exception ex) when (HistoryError(ex))
         {
-            if (CurrentQuery(generation)) JournalInfo.Text = T("未能确认保存，请检查本机记录和写入权限。", "Save unconfirmed. Check history and write access.");
+            if (Current()) feedback.Text = T("未能确认保存，请检查本机记录和写入权限。", "Save unconfirmed. Check history and write access.");
         }
         finally
         {
@@ -265,7 +307,7 @@ public partial class PeerDiagnosticsView
             {
                 Sessions.IsEnabled = RefreshSessions.IsEnabled = true;
                 SavePast.IsEnabled = SelectedSession != null;
-                PastTen.IsEnabled = PastThirty.IsEnabled = SelectedSession != null || IsSamplingActive;
+                UpdateMarkButtons();
                 if (generation != _queryGeneration && JournalPanel.IsExpanded && IsVisible) await LoadSessionsAsync();
             }
         }
@@ -320,9 +362,57 @@ public partial class PeerDiagnosticsView
             " · " + ObservationText(liveLink?.EffectiveMode == LinkMode.Direct ? observation : null) + history;
     }
 
+    private void ShowPerformance(AppPerformance? value)
+    {
+        PerformancePanel.Visibility = Show(value != null);
+        if (value == null)
+        {
+            PerformanceText.Text = "";
+            return;
+        }
+        var age = value.AgeMs / 1000d;
+        PerformancePanel.Header = T($"所选应用 · 采样时读数已过去 {age:F2} 秒",
+            $"Selected app · Reading age at sampling {age:F2} s");
+        string Percent(double? number) => number is { } n ? $"{n:F1}%" : "—";
+        var memory = value.WorkingSetBytes is { } bytes ? $"{bytes / 1048576d:F1} MiB" : "—";
+        PerformanceText.Text = value.State switch
+        {
+            PerformanceState.Denied => T("读取权限不足", "Access denied"),
+            PerformanceState.Stale => T("读数已过期", "Reading expired"),
+            PerformanceState.Exited => T("所选应用实例已退出", "Selected instance exited"),
+            PerformanceState.Running =>
+                T($"进程 CPU（占整机） {Percent(value.Cpu)}    工作集 {memory}",
+                  $"Process CPU (machine share) {Percent(value.Cpu)}    Working set {memory}") + "\n" +
+                T($"GPU 最忙引擎 {Percent(value.Peak)}    编码 {Percent(value.Encode)}    解码 {Percent(value.Decode)}",
+                  $"GPU busiest engine {Percent(value.Peak)}    Encode {Percent(value.Encode)}    Decode {Percent(value.Decode)}") + "\n" +
+                T("来自 Windows 进程和 GPU 引擎计数器。— 表示未取得读数。",
+                  "Windows process and GPU engine counters. — means unavailable."),
+            _ => T("无法读取所选应用", "Selected app unavailable")
+        };
+    }
+
+    private void ShowProtocol(ProtocolInterval? interval)
+    {
+        ProtocolPanel.Visibility = Show(interval != null);
+        if (interval == null)
+        {
+            ProtocolText.Text = "";
+            return;
+        }
+        var seconds = (interval.Window.EndMs - interval.Window.StartMs) / 1000d;
+        ProtocolPanel.Header = T($"整机 TCP / UDP · {seconds:F2} 秒", $"System TCP / UDP · {seconds:F2} s");
+        string Rate(long? n) => interval.PerSecond(n)?.ToString("F1") ?? "—";
+        string Format(ProtocolCounters counters) =>
+            T($"TCP 发送 / 重传 {Rate(counters.TcpSent)} / {Rate(counters.TcpResent)} 段/秒    UDP 发送 / 接收错误 {Rate(counters.UdpSent)} / {Rate(counters.UdpReceiveErrors)} 数据报/秒",
+              $"TCP sent / retransmitted {Rate(counters.TcpSent)} / {Rate(counters.TcpResent)} segments/s    UDP sent / receive errors {Rate(counters.UdpSent)} / {Rate(counters.UdpReceiveErrors)} datagrams/s");
+        ProtocolText.Text = $"IPv4    {Format(interval.IPv4)}\nIPv6    {Format(interval.IPv6)}\n" +
+            T("涵盖本机全部接口，无法据此判断某个应用的丢包。", "All local interfaces. Application packet loss cannot be inferred.");
+    }
+
     private string ProbeText(JournalEntry? row)
     {
-        if (row?.AnchorMs == null) return "";
+        var load = row?.SpeedTest == null ? "" : T("\n含主动测速 · 不计入自然异常", "\nSpeed test · Excluded from passive results");
+        if (row?.AnchorMs == null) return load;
         string Result(TimedProbe p) => p.Outcome switch
         {
             ProbeOutcome.Reply => $"{p.RttMs} ms",
@@ -334,6 +424,6 @@ public partial class PeerDiagnosticsView
             _ => T("未知", "Unknown")
         };
         return "\n" + T("网关 / 公网 A / B  ", "Gateway / A / B  ") +
-            $"{Result(row.Gateway)} / {Result(row.PublicA)} / {Result(row.PublicB)}";
+            $"{Result(row.Gateway)} / {Result(row.PublicA)} / {Result(row.PublicB)}" + load;
     }
 }

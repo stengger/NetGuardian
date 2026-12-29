@@ -1,0 +1,120 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using NetGuardian.App.Views;
+using NetGuardian.Core.PeerDiagnostics;
+using NetGuardian.Core.Localization;
+using NetGuardian.App.Presentation;
+using Wpf.Ui.Appearance;
+using Xunit;
+
+namespace NetGuardian.App.Tests;
+
+[Collection("WPF 桌面")]
+public sealed class PeerInsightsViewTests
+{
+    [Theory]
+    [InlineData(ApplicationTheme.Light, false, 1180)]
+    [InlineData(ApplicationTheme.Dark, false, 1040)]
+    [InlineData(ApplicationTheme.Light, true, 960)]
+    [InlineData(ApplicationTheme.HighContrast, true, 960)]
+    public void 从双端历史切入报告再保存匿名实验(ApplicationTheme theme, bool english, int width)
+    {
+        var dir = Directory.CreateTempSubdirectory("ng-insights-");
+        try
+        {
+            var id = Guid.NewGuid();
+            var start = DateTimeOffset.UtcNow.AddMinutes(-4);
+            var rows = Enumerable.Range(0, 60).Where(i => i is not (25 or 26 or 27)).Select(i =>
+            {
+                var slow = i is 6 or 45;
+                long tick = i * 1000;
+                TimedProbe Probe(int ms) => slow ? new(new(tick, tick + 750), ProbeOutcome.TimedOut, null)
+                    : new(new(tick, tick + ms), ProbeOutcome.Reply, ms);
+                var a = Probe(10 + i % 6);
+                var b = Probe(12);
+                return new JournalEntry(id, i+1, new(new(start.AddSeconds(i), ExitKind.Ethernet, 1, 2, a.Legacy, b.Legacy,
+                    Down: 100000+i*5000, Up: i == 7 ? 13_500_000 : i == 12 ? 18_625_000 : 300000, Cpu: 30 + i%8)),
+                    i == 0 ? null : new(tick-1000, tick), TimedProbe.Unknown, a, b, tick, start)
+                {
+                    SpeedTest = i is >= 32 and <= 38 ? new(start.AddSeconds(32), start.AddSeconds(38)) : null,
+                    Performance = new(PerformanceState.Running, AppState.Responsive, 15, 50000000, i%24+24, null, null, 1500)
+                };
+            }).ToArray();
+            new DiagnosticJournal(Path.Combine(dir.FullName, "journal")).AppendBatch(rows, id);
+            DesktopFixture.Run(window =>
+            {
+                if (theme == ApplicationTheme.HighContrast)
+                    window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(theme));
+                var text = new Localizer();
+                text.SetLanguage(english ? "en-US" : "zh-CN");
+                UiAuditCaptureTests.PopulateLabels(window, text);
+                var view = (PeerDiagnosticsView)window.FindName("PeerView");
+                view.LocalAddresses = () => ["127.0.0.1"];
+                view.Initialize(dir.FullName, null);
+                view.SetLanguage(english);
+                try
+                {
+                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    DesktopFixture.Layout(window, width, 760);
+                    using var frames = new UiTransitionWait.FrameRequests(window);
+                    view.JournalPanel.IsExpanded = true;
+                    Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count == 1, 4000));
+                    view.ReplaySession.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var panel = view.Insights;
+                    panel.Section.IsExpanded = true;
+                    Assert.True(UiTransitionWait.UntilFrame(() => panel.Report.Text.Contains("149.0"), 5000), panel.Report.Text);
+                    Assert.Contains("108.0", panel.Report.Text);
+                    Assert.DoesNotContain(dir.FullName, panel.Report.Text);
+                    Assert.NotNull(panel.Chart.Line);
+                    UiTransitionWait.Settle(window);
+                    view.Scroll.ScrollToVerticalOffset(view.Scroll.VerticalOffset +
+                        panel.Section.TranslatePoint(new Point(), view.Scroll).Y);
+                    UiTransitionWait.Settle(window);
+                    Assert.InRange(panel.Chart.TranslatePoint(new Point(), view.Scroll).Y, 0, view.Scroll.ViewportHeight - panel.Chart.ActualHeight);
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"trends-{theme}-{english}.png");
+                    panel.TagSection.IsExpanded = true;
+                    panel.Feeling.SelectedIndex = 1;
+                    panel.Screens.SelectedIndex = 1;
+                    panel.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.True(UiTransitionWait.UntilFrame(() => panel.Baselines.Items.Count == 1, 5000), panel.Message.Text);
+                    panel.Baselines.SelectedIndex = 0;
+                    panel.Screens.SelectedIndex = 2;
+                    panel.Compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Contains(english ? "Descriptive" : "仅描述", panel.Message.Text);
+                    panel.TagSection.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"comparison-{theme}-{english}.png");
+                    Assert.DoesNotContain("1 gaps", panel.Report.Text);
+                    Assert.Equal(7, panel.Chart.Line.Summary.Analysis.ActiveTests);
+                    panel.Feeling.SelectedIndex = 2;
+                    Assert.Empty(panel.Message.Text);
+                    panel.Range.SelectedIndex = 1;
+                    Assert.False(panel.Copy.IsEnabled);
+                    Assert.Empty(AutomationProperties.GetName(panel.Chart));
+                    Assert.True(UiTransitionWait.UntilFrame(() => panel.Chart.Line?.Summary.Count == 30, 4000));
+                    DesktopFixture.ShowPage(window, "WifiPanel");
+                    DesktopFixture.ShowPage(window, "PeerToolsTab");
+                    Assert.True(UiTransitionWait.UntilFrame(() => panel.Chart.Line?.Summary.Count == 30 && panel.Save.IsEnabled, 4000));
+                    panel.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    view.ShowClip(null);
+                    Assert.False(panel.IsVisible);
+                    Assert.Empty(panel.Report.Text);
+                    Assert.Null(panel.Chart.Line);
+                    Assert.Empty(AutomationProperties.GetName(panel.Chart));
+                    Assert.False(panel.Save.IsEnabled);
+                    Assert.False(panel.Copy.IsEnabled);
+                    Assert.False(panel.Compare.IsEnabled);
+                    Assert.True(UiTransitionWait.UntilFrame(() => new ExperimentStore(Path.Combine(dir.FullName, "experiments")).Read().Length == 2, 4000));
+                    UiTransitionWait.Settle(window);
+                    Assert.False(panel.Save.IsEnabled);
+                    Assert.Empty(panel.Message.Text);
+                }
+                finally { view.Shutdown(); }
+            }, theme == ApplicationTheme.HighContrast ? ApplicationTheme.Dark : theme);
+        }
+        finally { dir.Delete(true); }
+    }
+}

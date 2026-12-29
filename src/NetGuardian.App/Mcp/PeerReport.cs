@@ -33,7 +33,7 @@ internal static class PeerReport
         };
     }
 
-    public const string Limits = "速率为网卡总量。Ping -1 表示未应答或失败，null 表示未知。直连探针与远控路径可能不同。收发缺包为滚动窗口，不能逐秒累加。仅摘要或时钟不可靠时不能精确对时。";
+    public const string Limits = "速率为网卡总量。自然窗口统计排除已知本机测速时段，对端测速情况未知。Ping -1 表示未应答或失败，null 表示未知。直连探针与远控路径可能不同。收发缺包为滚动窗口，不能逐秒累加。仅摘要或时钟不可靠时不能精确对时。";
 
     private static object PingStats(IEnumerable<int?> source)
     {
@@ -64,11 +64,12 @@ internal static class PeerReport
     };
 
     // 同一对端样本可能连续出现在多条本机记录，统计按对端采样时刻去重。
-    private static object Window(Frame[] all, int seconds, int offset)
+    private static object Window(Frame[] all, int seconds, int offset, IReadOnlySet<DateTimeOffset>? speedSamples)
     {
         var end = all[^1].Local.At.AddSeconds(-offset);
         var start = end.AddSeconds(-seconds);
-        var frames = all.Where(f => f.Local.At > start && f.Local.At <= end).ToArray();
+        var observed = all.Where(f => f.Local.At > start && f.Local.At <= end).ToArray();
+        var frames = observed.Where(f => speedSamples?.Contains(f.Local.At) != true).ToArray();
         var direct = frames.Select(f => f.Direct).OfType<Link>().Where(l => l.EffectiveMode == LinkMode.Direct).ToArray();
         var peer = frames.Select(f => f.Direct?.Peer).OfType<Reading>().DistinctBy(r => r.At).OrderBy(r => r.At).ToArray();
         var seen = new HashSet<DateTimeOffset>();
@@ -79,7 +80,7 @@ internal static class PeerReport
         }).ToArray();
         return new
         {
-            startExclusive = start, endInclusive = end,
+            startExclusive = start, endInclusive = end, excludedSpeedSamples = observed.Length - frames.Length,
             coversEdges = frames.Length > 0 && frames[0].Local.At <= start.AddSeconds(1.5) && frames[^1].Local.At >= end.AddSeconds(-1.5),
             local = Summary(frames.Select(f => f.Local).ToArray()), peer = Summary(peer),
             directSamples = direct.Length, summaryOnlySamples = frames.Count(x => x.Direct?.EffectiveMode == LinkMode.SummaryOnly),
@@ -95,7 +96,7 @@ internal static class PeerReport
     private static bool Suspect(Reading r) => r.Gateway is -1 or >= 30 || r.PublicA is -1 or >= 100 ||
         r.PublicB is -1 or >= 100 || r.Cpu >= 95 || r.Delay >= 250 || r.App is AppState.Hung or AppState.AbnormalExit;
 
-    public static McpReply Analyze(McpCall call, Frame[] frames)
+    public static McpReply Analyze(McpCall call, Frame[] frames, IReadOnlySet<DateTimeOffset>? speedSamples = null)
     {
         if (frames.Length == 0) return McpReply.Fail("no_samples");
         var seconds = call.Number("seconds", 1800);
@@ -104,13 +105,13 @@ internal static class PeerReport
         {
             var offset = call.Number("endSecondsAgo");
             if (offset + seconds > 1800) return McpReply.Fail("outside_buffer");
-            return new(new { lastAt, window = Window(frames, seconds, offset), limits = Limits });
+            return new(new { lastAt, window = Window(frames, seconds, offset, speedSamples), limits = Limits });
         }
         var first = call.Number("firstEndSecondsAgo");
         var second = call.Number("secondEndSecondsAgo");
         if (Math.Abs(first - second) < seconds || Math.Max(first, second) + seconds > 1800)
             return McpReply.Fail("overlap_or_outside_buffer");
-        return new(new { lastAt, first = Window(frames, seconds, first), second = Window(frames, seconds, second), limits = Limits });
+        return new(new { lastAt, first = Window(frames, seconds, first, speedSamples), second = Window(frames, seconds, second, speedSamples), limits = Limits });
     }
 
     private static object? Trigger(Clip clip) => clip.Trigger is { } t

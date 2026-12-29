@@ -32,6 +32,7 @@ public partial class PeerDiagnosticsView : UserControl
     private LocalAddressChoice[] _localChoices = [];
     private DirectDiagnosticDetail? _lastDirectFailureDetail;
     private bool _networkSubscribed;
+    internal SpeedTimeline SpeedTests { get; } = new();
     internal Func<Func<Reading, Task>, CancellationToken, Task>? SampleSource { get; set; }
     internal int DirectPort { get; set; } = 48736;
     internal Func<int?>? CoordinatedListenPort { get; set; }
@@ -51,6 +52,7 @@ public partial class PeerDiagnosticsView : UserControl
     private DeviceStore? _devices;
     private ClipStore? _history;
     private DiagnosticJournal? _journal;
+    private ExperimentStore? _experiments;
     private JournalWriter? _writer;
     private Task _drained = Task.CompletedTask;
     internal Task JournalDrained => _drained;
@@ -85,6 +87,7 @@ public partial class PeerDiagnosticsView : UserControl
     {
         InitializeComponent();
         SetLanguage(false);
+        _markClock.Tick += (_, _) => UpdateMarkButtons();
         _refresh.Tick += (_, _) => Render();
         _play.Tick += (_, _) =>
         {
@@ -104,6 +107,7 @@ public partial class PeerDiagnosticsView : UserControl
             if (!IsVisible)
             {
                 _queryGeneration++;
+                _markClock.Stop();
                 Pause();
                 _addressDebounce.Stop();
                 SetNetworkChangeSubscription(false);
@@ -167,6 +171,7 @@ public partial class PeerDiagnosticsView : UserControl
         _devices = new(path);
         _history = new(Path.Combine(path, "clips"));
         _journal = new(Path.Combine(path, "journal"));
+        _experiments = new(Path.Combine(path, "experiments"));
     }
 
     public void Shutdown()
@@ -174,6 +179,7 @@ public partial class PeerDiagnosticsView : UserControl
         _closed = true;
         McpRead.IsChecked = false;
         _shutdown.Cancel();
+        _markClock.Stop();
         SetNetworkChangeSubscription(false);
         _addressDebounce.Stop();
         StopMonitoring();
@@ -217,7 +223,7 @@ public partial class PeerDiagnosticsView : UserControl
         var token = lifetime.Token;
         _writer = _journal == null ? null : new JournalWriter(_journal);
         PublishProgress();
-        var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<int?>)?.Value);
+        var sampler = new PeerSampler(_wifi, (Apps.SelectedItem as Choice<AppInstance?>)?.Value) { SpeedTests = SpeedTests, Protocols = new() };
         _refresh.Start();
         Render();
         try
@@ -235,7 +241,8 @@ public partial class PeerDiagnosticsView : UserControl
                 PublishProgress();
                 var frame = _liveRow?.Frame ?? new Frame(timed.Reading, link);
                 _latest = frame.Local;
-                var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0);
+                var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0,
+                    timed.SpeedTest != null);
                 if (completed.Length > 0) Persist(completed);
             }, DispatcherPriority.Background, token).Task;
             await Task.Run(() => source == null ? sampler.RunTimedAsync(Publish, token) :
@@ -315,7 +322,7 @@ public partial class PeerDiagnosticsView : UserControl
 
     private void RefreshClick(object sender, RoutedEventArgs e) => Try(() =>
     {
-        var choices = new List<Choice<int?>>();
+        var choices = new List<Choice<AppInstance?>>();
         foreach (var process in Process.GetProcesses())
         {
             using (process)
@@ -323,7 +330,7 @@ public partial class PeerDiagnosticsView : UserControl
                 try
                 {
                     if (process.MainWindowHandle != IntPtr.Zero && process.Id != Environment.ProcessId)
-                        choices.Add(new($"{process.ProcessName} · {process.Id}", process.Id));
+                        choices.Add(new($"{process.ProcessName} · {process.Id}", new AppInstance(process.Id, process.StartTime.ToUniversalTime().Ticks)));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
@@ -647,8 +654,10 @@ public partial class PeerDiagnosticsView : UserControl
     internal void ShowClip(Clip? clip, bool compared = false, JournalEntry[]? journalRows = null)
     {
         Pause();
+        ReplayFeedback.Text = "";
         _clip = clip;
         _replayRows = journalRows;
+        BindInsights();
         _compared = compared;
         if (clip != null)
         {
@@ -660,8 +669,12 @@ public partial class PeerDiagnosticsView : UserControl
         Render();
     }
 
+    private void BindInsights() => Insights.Bind(_replayRows, _experiments, _journal, _history,
+        _events?.Events.Select(e => e.At).ToArray() ?? [], _english);
+
     private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        ReplayFeedback.Text = "";
         if (_clip != null) Render();
     }
 

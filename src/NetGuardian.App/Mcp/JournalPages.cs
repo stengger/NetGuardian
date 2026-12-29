@@ -54,7 +54,9 @@ internal sealed class JournalPages
                     startMissing = first > 1, state = active == id ? "sampling" : session.Closed ? "stopped" : "end_unknown",
                     peerReadings = rows.Select(r => r.Frame.Direct?.Peer?.At).OfType<DateTimeOffset>().Distinct().Count(),
                     trafficWindows = rows.Count(r => r.Traffic != null), timedProbes = rows.Count(r => r.AnchorMs != null),
-                    cpuSamples = rows.Count(r => r.Frame.Local.Cpu != null)
+                    selectedAppSamples = rows.Count(r => r.Performance?.State == PerformanceState.Running),
+                    protocolIntervals = rows.Count(r => r.Protocol != null),
+                    speedTestSamples = rows.Count(r => r.SpeedTest != null), cpuSamples = rows.Count(r => r.Frame.Local.Cpu != null)
                 });
             }
             _offset = offset + page.Count;
@@ -144,6 +146,10 @@ internal sealed class JournalPages
 
     private static object Describe(JournalEntry row, JournalEntry? previous, bool firstPeer)
     {
+        static object Protocol(ProtocolCounters c) => new
+        {
+            tcpSent = c.TcpSent, tcpResent = c.TcpResent, udpSent = c.UdpSent, udpReceiveErrors = c.UdpReceiveErrors
+        };
         static object Probe(TimedProbe probe) => new
         {
             outcome = probe.Outcome.ToString(), startMs = probe.Window?.StartMs,
@@ -157,6 +163,19 @@ internal sealed class JournalPages
             sequence = row.Sequence, frame = PeerReport.Describe(row.Frame), uniquePeerInWindow = firstPeer,
             gapBefore = previous == null ? (bool?)null : row.Sequence - previous.Sequence != 1 ||
                 (row.Frame.Local.At - previous.Frame.Local.At).TotalSeconds > 2.5,
+            speedTest = row.SpeedTest is { } load ? new { startUtc = load.StartUtc, endUtc = load.EndUtc } : null,
+            selectedApp = row.Performance is { } app ? new
+            {
+                state = app.State.ToString(), window = app.Window.ToString(), ageMs = app.AgeMs,
+                cpuPercentOfMachine = app.Cpu, workingSetBytes = app.WorkingSetBytes,
+                gpuPeakEnginePercent = app.Peak, gpuEncodePercent = app.Encode, gpuDecodePercent = app.Decode
+            } : null,
+            systemProtocol = row.Protocol is { } counters ? new
+            {
+                startMs = counters.Window.StartMs, endMs = counters.Window.EndMs,
+                elapsedMs = counters.Window.EndMs - counters.Window.StartMs,
+                ipv4 = Protocol(counters.IPv4), ipv6 = Protocol(counters.IPv6)
+            } : null,
             peerObservation = row.Observation,
             anchorMs = row.AnchorMs, trafficStartMs = row.Traffic?.StartMs, trafficEndMs = row.Traffic?.EndMs,
             gateway = Probe(row.Gateway), publicA = Probe(row.PublicA), publicB = Probe(row.PublicB),

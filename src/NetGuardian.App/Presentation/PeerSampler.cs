@@ -13,14 +13,18 @@ using NetGuardian.Core.Wifi;
 
 namespace NetGuardian.App.Presentation;
 
-internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
+internal sealed class PeerSampler(IWifiClient? wifi, AppInstance? application)
 {
     internal IPAddress FirstTarget { get; init; } = IPAddress.Parse("223.5.5.5");
     internal IPAddress SecondTarget { get; init; } = IPAddress.Parse("119.29.29.29");
     internal sealed record ExitCounter(string Key, long Down, long Up, IPAddress? Gateway, ExitKind Exit, string? Adapter);
     internal Func<ExitCounter?>? Counter { get; init; }
     internal Func<IPAddress, CancellationToken, Task<(IPStatus Status, int Rtt)>> Probe { get; init; } = SendAsync;
-    internal Func<long> Milliseconds { get; init; } = () => (long)Stopwatch.GetElapsedTime(0).TotalMilliseconds;
+    internal static long TimestampMs() => (long)Stopwatch.GetElapsedTime(0).TotalMilliseconds;
+    internal Func<long> Milliseconds { get; init; } = TimestampMs;
+    internal SpeedTimeline? SpeedTests { get; init; }
+    internal Func<CancellationToken, PeerPerformanceSource>? PerformanceFactory { get; init; }
+    internal PeerTrafficSource? Protocols { get; init; }
     internal Func<int, CancellationToken, Task> Wait { get; init; } = Task.Delay;
     private long _origin;
     private long Now => Milliseconds() - _origin;
@@ -54,7 +58,8 @@ internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
         _traffic.Sample([], TimeSpan.Zero);
         _route = null;
         _cpu = null;
-        using var app = OpenProcess();
+        await using var app = PerformanceFactory?.Invoke(token) ??
+            (application is { } key ? PeerPerformanceSource.ForProcess(key, token) : null);
         long due = 0;
         while (true)
         {
@@ -67,40 +72,6 @@ internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
             await publish(reading).ConfigureAwait(false);
             await Wait((int)Math.Max(0, due - Now), token).ConfigureAwait(false);
         }
-    }
-
-    private Process? OpenProcess()
-    {
-        if (!processId.HasValue) return null;
-        Process? process = null;
-        try
-        {
-            process = Process.GetProcessById(processId.Value);
-            _ = process.Handle;
-            return process;
-        }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
-        {
-            process?.Dispose();
-            return null;
-        }
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool IsHungAppWindow(IntPtr window);
-
-    private static AppState Observe(Process? app)
-    {
-        if (app == null) return AppState.Unknown;
-        try
-        {
-            app.Refresh();
-            if (app.HasExited) return app.ExitCode == 0 ? AppState.Exited : AppState.AbnormalExit;
-            var window = app.MainWindowHandle;
-            if (window == IntPtr.Zero) return AppState.Unknown;
-            return IsHungAppWindow(window) ? AppState.Hung : AppState.Responsive;
-        }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return AppState.Unknown; }
     }
 
     private ExitCounter? ReadExit()
@@ -125,7 +96,7 @@ internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
         return new($"{nic.Id}/{local}/{gateway}", stats.BytesReceived, stats.BytesSent, gateway, exit, nic.Name);
     }
 
-    private async Task<TimedSample> MeasureAsync(long start, int delay, Process? app, CancellationToken token)
+    private async Task<TimedSample> MeasureAsync(long start, int delay, PeerPerformanceSource? app, CancellationToken token)
     {
         var at = DateTimeOffset.UtcNow;
         ExitCounter? counter = null;
@@ -149,6 +120,7 @@ internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
         var a = PingAsync(FirstTarget, token);
         var b = PingAsync(SecondTarget, token);
         var g = PingAsync(counter?.Gateway, token);
+        var protocol = Protocols?.Read(Now);
         if (exit == ExitKind.Wireless && wifi != null && (_lastWifi == 0 || Environment.TickCount64 - _lastWifi >= 5000))
         {
             _lastWifi = Environment.TickCount64;
@@ -165,10 +137,18 @@ internal sealed class PeerSampler(IWifiClient? wifi, int? processId)
         }
         await Task.WhenAll(a, b, g).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
+        var performance = app?.Latest();
         var reading = new Reading(at, exit, exit == ExitKind.Unknown ? 0 : _routeNumber,
             g.Result.Legacy, a.Result.Legacy, b.Result.Legacy, exit == ExitKind.Wireless ? _signal : null,
-            (long?)rate?.DownloadBytesPerSecond, (long?)rate?.UploadBytesPerSecond, Cpu(), delay, Observe(app));
-        return new(reading, traffic, g.Result, a.Result, b.Result, start);
+            (long?)rate?.DownloadBytesPerSecond, (long?)rate?.UploadBytesPerSecond, Cpu(), delay, performance?.Window ?? AppState.Unknown);
+        // 探测完成与上一笔网卡计数都在这段范围内。负载即使已结束，下一帧仍可能含测速字节。
+        var from = Math.Min(start, traffic?.StartMs ?? start);
+        return new(reading, traffic, g.Result, a.Result, b.Result, start)
+        {
+            Protocol = protocol,
+            Performance = performance,
+            SpeedTest = SpeedTests?.Match(_origin + from, Milliseconds())
+        };
     }
 
     private static async Task<(IPStatus, int)> SendAsync(IPAddress target, CancellationToken token)

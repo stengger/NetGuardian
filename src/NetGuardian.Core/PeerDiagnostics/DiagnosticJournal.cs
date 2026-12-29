@@ -11,7 +11,16 @@ public sealed record JournalEntry(Guid Session, int Sequence, Frame Frame, Sampl
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PeerObservation? Observation { get; init; }
 
-    internal bool Valid => (Observation == null || Observation.Valid && Frame?.Direct?.EffectiveMode == LinkMode.Direct) &&
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpeedExposure? SpeedTest { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProtocolInterval? Protocol { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppPerformance? Performance { get; init; }
+
+    internal bool Valid => Performance is not { Valid: false } && Protocol is not { Valid: false } && SpeedTest is not { Valid: false } && (Observation == null || Observation.Valid && Frame?.Direct?.EffectiveMode == LinkMode.Direct) &&
         Session != Guid.Empty && Sequence > 0 && Frame?.Local is { Valid: true } local &&
         local.At.Year is >= 2000 and <= 9900 && (Started == null || Started.Value.Year >= 2000 && Started <= local.At) &&
         AnchorMs is null or >= 0 && (Traffic == null || Traffic is { StartMs: >= 0 } t && t.EndMs > t.StartMs &&
@@ -82,7 +91,9 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
         if (entries.Count > 64 || entries.Any(r => r is not { Valid: true }) || closed == Guid.Empty)
             throw new InvalidDataException();
         if (entries.Count == 0 && closed == null) return;
-        var data = JsonSerializer.SerializeToUtf8Bytes(new Batch(entries.Any(r => r.Observation != null) ? 2 : 1, entries.ToArray(), closed), Options);
+        var schema = entries.Any(r => r.Performance != null) ? 5 : entries.Any(r => r.Protocol != null) ? 4 :
+            entries.Any(r => r.SpeedTest != null) ? 3 : entries.Any(r => r.Observation != null) ? 2 : 1;
+        var data = JsonSerializer.SerializeToUtf8Bytes(new Batch(schema, entries.ToArray(), closed), Options);
         if (data.Length > MaxLine) throw new InvalidDataException();
         lock (_gate)
         {
@@ -165,7 +176,7 @@ public sealed class DiagnosticJournal(string directory, Func<DateTimeOffset>? cl
                     Batch? batch;
                     try { batch = JsonSerializer.Deserialize<Batch>(line[..end], Options); }
                     catch (JsonException) { damaged = true; break; }
-                    if (batch is not { Schema: 1 or 2, Rows.Length: <= 64 } || batch.Rows.Any(r => r is not { Valid: true }))
+                    if (batch is not { Schema: 1 or 2 or 3 or 4 or 5, Rows.Length: <= 64 } || batch.Rows.Any(r => r is not { Valid: true }))
                     {
                         damaged = true;
                         break;
