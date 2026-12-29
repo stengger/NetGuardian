@@ -1,6 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using NetGuardian.Core.Models;
+using NetGuardian.App.Presentation;
+using NetGuardian.Core.Localization;
+using Wpf.Ui.Appearance;
 using Xunit;
 
 namespace NetGuardian.App.Tests;
@@ -8,6 +11,81 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class WifiWorkspaceLayoutTests
 {
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    [InlineData(ApplicationTheme.HighContrast, "en-US")]
+    public void 短窗可临时单看列表并保留选择滚动与折叠偏好(ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            if (theme == ApplicationTheme.HighContrast)
+                window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(theme));
+            var labels = new Localizer();
+            labels.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, labels);
+            Populate(window);
+            PanelNavigationPresenter.Show(window, "WifiPanel", labels);
+            var preferences = new WifiLayoutPreferences(.6, .45, true, true);
+            WifiWorkspaceLayout.Restore(window, preferences);
+            DesktopFixture.Layout(window, 960, 500);
+            var a = Assert.IsType<Button>(window.FindName("FocusNearbyList"));
+            var b = Assert.IsType<Button>(window.FindName("FocusPriorityList"));
+            var nearby = (DataGrid)window.FindName("NearbyGrid");
+            var priority = (DataGrid)window.FindName("ProfileGrid");
+            Assert.True(a.IsVisible && b.IsVisible);
+            Assert.True(a.Focusable && b.Focusable);
+            Assert.Equal(labels.T("WifiFocusList"), a.Content);
+            void Toggle(Button button)
+            {
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                UiTransitionWait.Settle(window);
+                Assert.Equal(preferences, WifiWorkspaceLayout.Snapshot(window));
+                Assert.Equal(0, ((ScrollViewer)window.FindName("WifiContentScrollViewer")).ScrollableHeight);
+            }
+            Toggle(a);
+            Assert.False(priority.IsVisible);
+            Assert.True(CompleteRows(nearby) >= 3);
+            nearby.SelectedIndex = 20;
+            nearby.ScrollIntoView(nearby.SelectedItem);
+            UiTransitionWait.Settle(window);
+            var offset = WifiSectionLayoutTests.Scroll(nearby).VerticalOffset;
+            Assert.True(offset > 0);
+            DesktopFixture.Save(window, $"wifi-nearby-{theme}-{language}.png");
+            Toggle(b);
+            Assert.False(nearby.IsVisible);
+            Assert.True(CompleteRows(priority) >= 3);
+            priority.SelectedIndex = 1;
+            DesktopFixture.Save(window, $"wifi-priority-{theme}-{language}.png");
+            Toggle(a);
+            Assert.Equal(20, nearby.SelectedIndex);
+            Assert.Equal(offset, WifiSectionLayoutTests.Scroll(nearby).VerticalOffset);
+            Toggle(a);
+            Assert.True(priority.IsVisible && nearby.IsVisible);
+            Assert.Equal(1, priority.SelectedIndex);
+            Toggle(b);
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.True(priority.IsVisible && nearby.IsVisible);
+            Assert.False(a.IsVisible || b.IsVisible);
+            Assert.Equal(preferences, WifiWorkspaceLayout.Snapshot(window));
+            DesktopFixture.Layout(window, 960, 500);
+            Toggle(a);
+            ((Expander)window.FindName("PriorityNetworksExpander")).IsExpanded = true;
+            UiTransitionWait.Settle(window);
+            Assert.True(nearby.IsVisible && priority.IsVisible);
+            Assert.Equal(preferences, WifiWorkspaceLayout.Snapshot(window));
+            var folded = preferences with { PriorityExpanded = false };
+            WifiWorkspaceLayout.Restore(window, folded);
+            Assert.False(priority.IsVisible);
+            DesktopFixture.Layout(window, 1180, 760);
+            Assert.Equal(folded, WifiWorkspaceLayout.Snapshot(window));
+            Assert.False(priority.IsVisible);
+        }, theme == ApplicationTheme.HighContrast ? ApplicationTheme.Dark : theme);
+    }
+
     [Theory]
     [InlineData(1180, 758, 6)]
     [InlineData(1040, 660, 1)]

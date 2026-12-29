@@ -700,6 +700,8 @@
 
                                         <TextBlock x:Name="NearbyNetworksTitle" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Border x:Name="NearbyCountBadge" Style="{StaticResource SectionCountBadgeStyle}"><TextBlock Text="{Binding Items.Count, ElementName=NearbyGrid}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></Border>
+                                        <Button x:Name="FocusNearbyList" Visibility="Collapsed"
+                                                Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
                                     </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="WifiScanStateButton" Content="{ui:SymbolIcon ErrorCircle24}" Style="{StaticResource ToolbarIconButtonStyle}" Foreground="{DynamicResource WifiDestructiveBrush}" Visibility="Collapsed" />
                                         <ProgressBar x:Name="WifiScanActivity" Width="20" Height="3" IsIndeterminate="True" Visibility="Collapsed" Foreground="{DynamicResource PrimaryButtonBrush}" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
                                         <TextBlock x:Name="WifiLastScanText" Style="{StaticResource WifiLastScanCaptionStyle}" /></StackPanel></views:ListSectionHeader.Auxiliary>
@@ -746,6 +748,8 @@
 
                                         <TextBlock x:Name="PriorityListTitle" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Border Style="{StaticResource SectionCountBadgeStyle}"><TextBlock Text="{Binding Items.Count, ElementName=ProfileGrid}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></Border>
+                                        <Button x:Name="FocusPriorityList" Visibility="Collapsed"
+                                                Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
                                     </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="EditSelectedPortalButton" Click="ConfigurePortalAuth_Click" Style="{StaticResource ToolbarButtonStyle}" IsEnabled="{Binding IsEnabled, ElementName=ConfigurePortalAuthMenuItem}" Content="{Binding Header, ElementName=ConfigurePortalAuthMenuItem}" Margin="{DynamicResource SpacingInlineGap}"/><Button Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" ToolTip="{Binding Text, ElementName=DragHintText}" AutomationProperties.Name="{Binding Text, ElementName=DragHintText}" /></StackPanel></views:ListSectionHeader.Auxiliary>
                                     <views:ListSectionHeader.Tools>                                    <Border x:Name="WifiSelectionBar" MinHeight="{DynamicResource ToolbarControlHeight}" Padding="{DynamicResource ToolbarControlPadding}" CornerRadius="{DynamicResource CornerControl}">
                                         <Grid>

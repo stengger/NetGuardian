@@ -105,6 +105,7 @@ internal static class PanelNavigationPresenter
         };
         subtitle.Text = hint is null ? "" : localizer.T(hint);
         subtitle.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
+        if (target.Name == "WifiPanel") WifiWorkspaceLayout.SetLabels(window, localizer);
         ResponsiveLayout.ApplyWifi(window);
     }
 }

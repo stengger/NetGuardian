@@ -2,7 +2,9 @@ using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using NetGuardian.Core.Localization;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -15,6 +17,8 @@ internal static class WifiWorkspaceLayout
     {
         internal WifiLayoutPreferences Preferences = new();
         internal bool Persistent, Horizontal, Applying;
+        internal Expander? Focused;
+        internal Localizer? Labels;
     }
     private static readonly ConditionalWeakTable<FrameworkElement, State> States = new();
     private sealed class ColumnUpdate
@@ -31,11 +35,14 @@ internal static class WifiWorkspaceLayout
         state.Persistent = true;
     }
 
+    internal static void SetLabels(FrameworkElement root, Localizer labels) => GetState(root).Labels = labels;
+
     internal static WifiLayoutPreferences Snapshot(FrameworkElement root) => GetState(root).Preferences;
 
     internal static void Restore(FrameworkElement root, WifiLayoutPreferences preferences)
     {
         var state = GetState(root);
+        state.Focused = null;
         state.Preferences = preferences with { HorizontalRatio = WifiLayoutPreferences.Normalize(preferences.HorizontalRatio),
             VerticalRatio = WifiLayoutPreferences.Normalize(preferences.VerticalRatio) };
         state.Applying = true;
@@ -54,10 +61,24 @@ internal static class WifiWorkspaceLayout
             section.Expanded += Changed;
             section.Collapsed += Changed;
         }
+        void Connect(string button, string section)
+        {
+            var control = (Button)owner.FindName(button);
+            var list = (Expander)owner.FindName(section);
+            control.Click += (_, _) =>
+            {
+                if (!control.IsVisible) return;
+                state.Focused = state.Focused == list ? null : list;
+                Apply(owner);
+            };
+        }
+        Connect("FocusNearbyList", "NearbyNetworksExpander");
+        Connect("FocusPriorityList", "PriorityNetworksExpander");
         void Changed(object sender, RoutedEventArgs args)
         {
-            if (state.Applying) return;
-            Remember(owner, state, ratio: false);
+            if (state.Applying || !ReferenceEquals(args.OriginalSource, sender)) return;
+            state.Focused = null;
+            Remember(owner, state, ratio: false, (Expander)sender);
             Apply(owner);
         }
         ((GridSplitter)owner.FindName("WifiWorkspaceSplitter")).DragCompleted += (_, _) => Remember(owner, state, ratio: true);
@@ -78,11 +99,13 @@ internal static class WifiWorkspaceLayout
         return state;
     });
 
-    private static void Remember(FrameworkElement root, State state, bool ratio)
+    private static void Remember(FrameworkElement root, State state, bool ratio, Expander? changed = null)
     {
+        if (state.Focused != null) return;
         var region = (Grid)root.FindName("WifiListsGrid");
-        var a = ((Expander)root.FindName("NearbyNetworksExpander")).IsExpanded;
-        var b = ((Expander)root.FindName("PriorityNetworksExpander")).IsExpanded;
+        // 只保存手动操作的折叠箭头，另一栏可能因临时放大而收起。
+        var a = changed?.Name == "NearbyNetworksExpander" ? changed.IsExpanded : state.Preferences.NearbyExpanded;
+        var b = changed?.Name == "PriorityNetworksExpander" ? changed.IsExpanded : state.Preferences.PriorityExpanded;
         var preferences = state.Preferences with { NearbyExpanded = a, PriorityExpanded = b };
         if (ratio && a && b)
         {
@@ -106,8 +129,10 @@ internal static class WifiWorkspaceLayout
             var nearby = (FrameworkElement)root.FindName("NearbyNetworksCard");
             var priority = (FrameworkElement)root.FindName("PriorityNetworksCard");
             var splitter = (GridSplitter)root.FindName("WifiWorkspaceSplitter");
-            var a = ((Expander)root.FindName("NearbyNetworksExpander")).IsExpanded;
-            var b = ((Expander)root.FindName("PriorityNetworksExpander")).IsExpanded;
+            var firstList = (Expander)root.FindName("NearbyNetworksExpander");
+            var lastList = (Expander)root.FindName("PriorityNetworksExpander");
+            var a = state.Preferences.NearbyExpanded;
+            var b = state.Preferences.PriorityExpanded;
             var nearbyTable = (DataGrid)root.FindName("NearbyGrid");
             var priorityTable = (DataGrid)root.FindName("ProfileGrid");
             var leftMinimum = MinimumWidth(nearbyTable) + CardInset(nearby);
@@ -123,6 +148,21 @@ internal static class WifiWorkspaceLayout
                 ((Views.ListSectionHeader)root.FindName(name)).IsCompact = !horizontal;
             var page = (FrameworkElement)root.FindName("WifiPanel");
             var shortViewport = !horizontal && root.ActualHeight < 600;
+            var showFocus = shortViewport && a && b;
+            if (!showFocus) state.Focused = null;
+            void LayoutFocus(string name, Expander list)
+            {
+                var button = (Button)root.FindName(name);
+                button.Visibility = showFocus ? Visibility.Visible : Visibility.Collapsed;
+                if (!showFocus) return;
+                var title = (state.Labels ??= new Localizer()).T(state.Focused == list ? "WifiShowBoth" : "WifiFocusList");
+                button.Content = title;
+                AutomationProperties.SetName(button, title + " · " + AutomationProperties.GetName(list));
+            }
+            LayoutFocus("FocusNearbyList", firstList);
+            LayoutFocus("FocusPriorityList", lastList);
+            a = firstList.IsExpanded = a && state.Focused != lastList;
+            b = lastList.IsExpanded = b && state.Focused != firstList;
             var backup = (Grid)root.FindName("WifiBackupActions");
             var currentCard = (Border)root.FindName("CurrentWifiCard");
             Grid.SetColumnSpan(currentCard, shortViewport ? 1 : 2);
