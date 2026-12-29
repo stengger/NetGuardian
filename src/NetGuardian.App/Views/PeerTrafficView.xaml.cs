@@ -22,7 +22,13 @@ public partial class PeerTrafficView : UserControl
     private TrafficRun? _run;
     private Guid? _session;
     private (Guid Session, DateTimeOffset At)? _replay;
-    private const int ReplaySecond = 4;
+    private const int ReplaySecond = 4, PeakSecond = 5;
+    internal TrafficPeak? Peak { get; private set; }
+    internal void SetPeak(TrafficPeak? value)
+    {
+        Peak = value;
+        if (Range.SelectedIndex == PeakSecond) SelectRange();
+    }
     private CancellationTokenSource? _stop;
     private Task _drain = Task.CompletedTask;
     private int _generation;
@@ -71,14 +77,15 @@ public partial class PeerTrafficView : UserControl
             Minutes.Select(n => T($"{n} 分钟",$"{n} min")).ToArray(),1);
         Choices(Range,T("排行时段","Ranking period"),
             [T("实时","Live"),T("最近一小时","Last hour"),T("今天","Today"),T("自选时段","Custom range"),
-                T("回放所在秒","Replay second")],0);
+                T("回放所在秒","Replay second"),T("上传峰值秒","Upload peak")],0);
         Choices(Order,T("排行顺序","Sort by"),[T("发送量优先","Most sent"),T("接收量优先","Most received")],0);
         _binding = false;
-        Privacy.Text = T("手动开启后统计本机所有进程。实时名称只在本机显示，历史和 AI 查询只用匿名编号。",
-            "All processes are measured. Names stay in this live view. History and AI use anonymous IDs.");
+        Privacy.Text = T("手动开启后统计所有进程，短暂使用地址、端口与本机连接表区分路径和代理迹象。不保存端点或载荷。名称仅本机实时可见，历史和 AI 使用匿名编号。",
+            "Measures all processes. Addresses, ports and local connections are used briefly to classify paths and proxy activity. No endpoints or payloads are saved. Names are live and local only. History and AI use anonymous IDs.");
         Scope.Text = T("Windows TCP / UDP 收发包含回环和可能的代理转发，不能等同于出口网卡或远控流量。明细保留 1 小时，分钟合计最多 7 天、16 MiB。各次采集的编号独立。",
             "Windows TCP / UDP includes loopback and possible proxy forwarding. These counts differ from adapter and stream traffic. Details last 1 h, minute totals up to 7 days or 16 MiB. IDs reset per capture.");
         RefreshButton.Content = T("查询","Refresh");
+        WrapDetails.Content = T("展开分类","Wrap details");
         FromLabel.Text = T("起点 · 本地时间","From · Local time");
         UntilLabel.Text = T("终点 · 不含此刻","Until · Exclusive");
         AutomationProperties.SetName(From,FromLabel.Text);
@@ -105,13 +112,14 @@ public partial class PeerTrafficView : UserControl
             $"Replay moved. Refresh to see traffic at {point.At.ToLocalTime():HH:mm:ss}.")
         : T("请先回放最近一小时的本机记录。","Start a local history replay from the last hour first.");
 
-    internal void ShowReplay(JournalEntry row)
+    internal void ShowReplay(JournalEntry row,bool peak = false)
     {
         if (_closed) return;
         SetReplay(row);
         bool expanded = Section.IsExpanded;
         if (!expanded) Section.IsExpanded = true;
-        if (Range.SelectedIndex != ReplaySecond) Range.SelectedIndex = ReplaySecond;
+        int choice = peak ? PeakSecond : ReplaySecond;
+        if (Range.SelectedIndex != choice) Range.SelectedIndex = choice;
         else if (expanded) SelectRange();
     }
 
@@ -206,7 +214,7 @@ public partial class PeerTrafficView : UserControl
         _shown = null;
         Head.Visibility = Visibility.Collapsed;
         Rows.ItemsSource = null;
-        Limits.Text = Coverage.Text = "";
+        Adapter.Text = Limits.Text = Coverage.Text = "";
         RefreshButton.IsEnabled = !_closed;
     }
 
@@ -251,6 +259,13 @@ public partial class PeerTrafficView : UserControl
             from = point.At;
             until = from.AddSeconds(1);
         }
+        if (Range.SelectedIndex == PeakSecond)
+        {
+            if (Peak is not { } peak) { Coverage.Text = ReplayHint(); return; }
+            replaySession = peak.Session;
+            from = peak.Second;
+            until = from.AddSeconds(1);
+        }
         if (Range.SelectedIndex == 2) from = new DateTimeOffset(until.LocalDateTime.Date).ToUniversalTime();
         if (Range.SelectedIndex == 3 && (!PeerDiagnosticsView.ParseLocal(From.Text,out from) ||
             !PeerDiagnosticsView.ParseLocal(Until.Text,out until) || from < DateTimeOffset.UtcNow.AddDays(-7) ||
@@ -291,6 +306,9 @@ public partial class PeerTrafficView : UserControl
                     $" · {from.ToLocalTime():MM-dd HH:mm:ss} to {until.ToLocalTime():MM-dd HH:mm:ss}"));
             if (replaySession.HasValue && rank.CoveredSeconds == 0)
                 Coverage.Text += T($" · 回放 {from.ToLocalTime():HH:mm:ss}",$" · Replay {from.ToLocalTime():HH:mm:ss}");
+            if (Range.SelectedIndex == PeakSecond && Peak is { } peak)
+                Coverage.Text += T($"\n网卡峰值 {peak.Mbps:0.##} Mbps · {peak.From.ToLocalTime():HH:mm:ss.fff}–{peak.Until.ToLocalTime():HH:mm:ss.fff}，与所查整秒重叠 {peak.OverlapMs:0.##} ms。",
+                    $"\nAdapter peak {peak.Mbps:0.##} Mbps · {peak.From.ToLocalTime():HH:mm:ss.fff}–{peak.Until.ToLocalTime():HH:mm:ss.fff}, {peak.OverlapMs:0.##} ms overlap with this second.");
             if (result.First is { } first)
                 Limits.Text = T($"最早可查 {first.ToLocalTime():MM-dd HH:mm:ss}。每行按采集编号和应用编号区分。",
                     $"Available from {first.ToLocalTime():MM-dd HH:mm:ss}. Rows use capture and app IDs.");
@@ -337,10 +355,10 @@ public partial class PeerTrafficView : UserControl
             $"Last full second · {row.At.ToLocalTime():HH:mm:ss}, about 3 s delay");
         Limits.Text = T("按本次采集内的进程实例区分。无法确认的收发单列为未归属。",
             "Separate process instances. Unverified activity is unattributed.");
-        ShowRows(TrafficRanking.Query(TrafficRanking.Minutes([row]),row.At,row.At.AddSeconds(1)),live.Names);
+        ShowRows(new TrafficSnapshot([row],false,false,false).Rank([],row.At,row.At.AddSeconds(1)),live.Names);
     }
 
-    private sealed record Entry(string Label,string Up,string Down,string ExactUp,string ExactDown);
+    private sealed record Entry(string Label,string Up,string Down,string ExactUp,string ExactDown,string Summary,string? Details);
 
     private void ShowRows(TrafficRanking rank,IReadOnlyDictionary<int,string>? names)
     {
@@ -354,7 +372,8 @@ public partial class PeerTrafficView : UserControl
         {
             string app = row.App == 0 ? T("未归属","Unattributed") : $"#{row.App}";
             if (names == null) return row.Capture.ToString("N")[..8] + "  /  " + app;
-            return names.TryGetValue(row.App,out var name) ? $"{app}   {name}" : app;
+            var prefix = row.Capture.ToString("N")[..8] + " / " + app;
+            return names.TryGetValue(row.App,out var name) ? $"{prefix}   {name}" : prefix;
         }
         static string Size(long bytes) => bytes switch
         {
@@ -364,7 +383,40 @@ public partial class PeerTrafficView : UserControl
             >= 1024 => $"{bytes / 1024d:0.##} KiB",
             _ => $"{bytes} B"
         };
-        Rows.ItemsSource = list.Take(20).Select(a => new Entry(Label(a),Size(a.Sent),Size(a.Received),
-            $"{a.Sent} B",$"{a.Received} B")).ToArray();
+        Adapter.Text = rank.Physical is { } p
+            ? T($"物理网卡 {p.Adapters} 张 · 发 {Size(p.Sent)} / 收 {Size(p.Received)}",
+                $"{p.Adapters} physical adapter(s) · Sent {Size(p.Sent)} / received {Size(p.Received)}") +
+                $" · {p.From.ToLocalTime():HH:mm:ss.fff}–{p.Until.ToLocalTime():HH:mm:ss.fff}"
+            : T("物理网卡合计未知","Physical adapter total unknown");
+        if (rank.CoveredSeconds > 0)
+            Adapter.Text += T($" · 路径明细 {rank.ClassifiedSeconds}/{rank.CoveredSeconds} 秒",
+                $" · Path details {rank.ClassifiedSeconds}/{rank.CoveredSeconds} s");
+        Entry Describe(AppTotal a)
+        {
+            var entry = new Entry(Label(a),Size(a.Sent),Size(a.Received),$"{a.Sent} B",$"{a.Received} B","","");
+            if (rank.Detail(a) is not { } d) return entry with { Summary = T("仅分钟合计","Minute totals only") };
+            var b = d.Protocols;
+            string Pair(long up,long down) => $"{Size(up)} ↑  {Size(down)} ↓";
+            var text = new List<string> { $"TCP {Pair(b.TcpUp,b.TcpDown)}", $"UDP {Pair(b.UdpUp,b.UdpDown)}" };
+            void Add(string title, Func<TrafficPath,bool> match)
+            {
+                long up = d.Sent(match), down = d.Received(match);
+                if (up != 0 || down != 0) text.Add($"{title} {Pair(up,down)}");
+            }
+            Add(T("回环","Loopback"),p => p.Scope == TrafficScope.Loopback);
+            Add(T("同机","Host"),p => p.Scope == TrafficScope.SameHost);
+            Add(T("同链路","On-link"),p => p.Scope == TrafficScope.OnLink);
+            Add(T("链路外","Off-link"),p => p.Scope == TrafficScope.OffLink);
+            Add(T("未知","Unknown"),p => p.Scope == TrafficScope.Unknown);
+            if (d.UnclassifiedSent != 0 || d.UnclassifiedReceived != 0)
+                text.Add(T("无分类 ","Unclassified ") + Pair(d.UnclassifiedSent,d.UnclassifiedReceived));
+            Add(T("其中代理迹象","Possible proxy"),p => p.Proxy);
+            Add(T("绑定物理接口","Physical binding"),p => p.Interface == TrafficInterface.Physical);
+            Add(T("虚拟或隧道","Virtual or tunnel"),p => p.Interface == TrafficInterface.VirtualOrTunnel);
+            Add(T("其他接口","Other interface"),p => p.Interface == TrafficInterface.Other);
+            Add(T("接口未知","Unknown interface"),p => p.Interface == TrafficInterface.Unknown);
+            return entry with { Summary=string.Join("   ·   ",text), Details=string.Join("\n",text) };
+        }
+        Rows.ItemsSource = list.Take(20).Select(Describe).ToArray();
     }
 }

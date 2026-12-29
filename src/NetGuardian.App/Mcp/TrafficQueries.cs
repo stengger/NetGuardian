@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading;
+using System.Text.Json;
 using NetGuardian.Core.PeerDiagnostics;
 
 namespace NetGuardian.App.Mcp;
@@ -21,6 +22,9 @@ internal static class TrafficQueries
             : call.Arguments.TryGetProperty("startSeconds",out _) || (long)duration + ago > 604800))
             return McpReply.Fail("invalid_range");
 
+        bool peakOnly = call.Arguments.TryGetProperty("atUploadPeak",out var flag) && flag.GetBoolean();
+        if (peakOnly && !scoped) return McpReply.Fail("session_required");
+        TrafficPeak? peak = null;
         DateTimeOffset from;
         TrafficSnapshot seconds;
         TrafficHistory history;
@@ -31,6 +35,13 @@ internal static class TrafficQueries
             if (session == null) return McpReply.Fail("session_unavailable");
             from = DateTimeOffset.FromUnixTimeSeconds(session.Started.ToUnixTimeSeconds()).AddSeconds(offset);
             // 分钟汇总不含会话号，不能拿来补指定会话的逐秒空白。
+            if (peakOnly)
+            {
+                peak = TrafficPeak.Find(session.Rows,from,from.AddSeconds(duration));
+                if (peak == null) return McpReply.Fail("peak_unavailable");
+                from = peak.Second;
+                duration = 1;
+            }
             seconds = details.Read(key);
             history = new([],false);
         }
@@ -44,22 +55,53 @@ internal static class TrafficQueries
         token.ThrowIfCancellationRequested();
         var until = from.AddSeconds(duration);
         var rank = seconds.Rank(history.Minutes,from,until);
-        static object[] Top(AppTotal[] items) => items.Take(20).Select(a => (object)new
+        object Describe(AppTotal a)
         {
-            capture = a.Capture.ToString("N"), app = a.App, sent = a.Sent, received = a.Received
-        }).ToArray();
-        return new(new
+            string capture = a.Capture.ToString("N");
+            if (rank.Detail(a) is not { } d)
+                return new { capture, app = a.App, sent = a.Sent, received = a.Received };
+            long[] Pair(Func<TrafficPath,bool> match) => [d.Sent(match),d.Received(match)];
+            var b = d.Protocols;
+            return new { capture, app = a.App, sent = a.Sent, received = a.Received, detail = new
+            {
+                tcp = new[] { b.TcpUp,b.TcpDown }, udp = new[] { b.UdpUp,b.UdpDown },
+                unclassified = new[] { d.UnclassifiedSent,d.UnclassifiedReceived },
+                loopback = Pair(x => x.Scope == TrafficScope.Loopback),
+                sameHost = Pair(x => x.Scope == TrafficScope.SameHost),
+                onLink = Pair(x => x.Scope == TrafficScope.OnLink),
+                offLink = Pair(x => x.Scope == TrafficScope.OffLink),
+                unknown = Pair(x => x.Scope == TrafficScope.Unknown),
+                proxy = Pair(x => x.Proxy),
+                binding = new { physical = Pair(x => x.Interface == TrafficInterface.Physical),
+                    tunnelOrVirtual = Pair(x => x.Interface == TrafficInterface.VirtualOrTunnel),
+                    other = Pair(x => x.Interface == TrafficInterface.Other),
+                    unknown = Pair(x => x.Interface == TrafficInterface.Unknown) }
+            } };
+        }
+        var up = rank.Upload.Take(20).Select(Describe).ToArray();
+        var down = rank.Download.Take(20).Select(Describe).ToArray();
+        object Result(int take) => new
         {
             startUtc = from, endExclusiveUtc = until, coveredSeconds = rank.CoveredSeconds,
             complete = rank.Complete, boundaryExcluded = rank.BoundaryExcluded, firstUtc = rank.First,
             throughExclusiveUtc = rank.Through, damaged = seconds.Damaged, lost = seconds.Lost,
-            limited = seconds.Limited || history.Limited, truncated = rank.Upload.Length > 20,
-            upload = Top(rank.Upload), download = Top(rank.Download),
+            limited = seconds.Limited || history.Limited, truncated = rank.Upload.Length > take,
+            peak, detailedSeconds = rank.DetailedSeconds, classifiedSeconds = rank.ClassifiedSeconds,
+            physical = rank.Physical, physicalWindows = rank.PhysicalWindows,
+            upload = up.Take(take), download = down.Take(take),
             secondsMeasured = !scoped || duration > 60 ? null : seconds.Rows
                 .Where(r => r.At >= from && r.At.AddSeconds(1) <= until)
                 .Select(r => new { atUtc = r.At, sent = r.Totals.Sum(t => t.TcpUp + t.UdpUp),
                     received = r.Totals.Sum(t => t.TcpDown + t.UdpDown) }).ToArray(),
-            limits = "Windows 整机 TCP/UDP 收发字节，含回环和可能的代理转发。编号只在单次采集内有效，0 为未归属。缺测不能填零。不能当作物理出口、远控流量或卡顿原因。"
-        });
+            limits = "明细数组依次为发送、接收字节。协议只含实测明细，unclassified 为缺少路径分类的原始量。proxy 与绑定是附加线索，不累加。物理网卡窗口独立，缺测不能填零。编号仅单次有效，0 为未归属。不能推断串流或卡顿原因。"
+        };
+        for (int take = 20; take >= 1; take /= 2)
+        {
+            token.ThrowIfCancellationRequested();
+            var result = Result(take);
+            if (JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Serialize(result)).Length <= 44 * 1024)
+                return new(result);
+        }
+        return McpReply.Fail("traffic_too_large");
     }
 }

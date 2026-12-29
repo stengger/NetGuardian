@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using NetGuardian.Core.PeerDiagnostics;
@@ -40,12 +41,26 @@ internal sealed class TrafficBuffer
     internal const int CapacitySeconds = 8;
     private sealed class Bytes
     {
-        public long First = long.MaxValue;
         public long TcpUp, TcpDown, UdpUp, UdpDown;
+    }
+    private sealed class ProcessBucket
+    {
+        public long First = long.MaxValue;
+        public readonly Dictionary<TrafficPath,Bytes> Paths = [];
     }
 
     private readonly object _gate = new();
-    private readonly Dictionary<long, Dictionary<int,Bytes>> _seconds = [];
+    private readonly Dictionary<long, Dictionary<int,ProcessBucket>> _seconds = [];
+    private readonly Dictionary<long,PhysicalTraffic> _physical = [];
+
+    internal void RecordPhysical(PhysicalTraffic window)
+    {
+        long second = (window.From.UtcTicks + (window.Until.UtcTicks - window.From.UtcTicks) / 2)
+            / TimeSpan.TicksPerSecond;
+        lock (_gate)
+            if (second >= _next && second < _until && second - _next < CapacitySeconds)
+                _physical.TryAdd(second,window);
+    }
     private readonly Func<int, TrafficOwner?> _lookup;
     private readonly AppTrafficCapture _capture;
     private readonly long _first, _until;
@@ -73,12 +88,14 @@ internal sealed class TrafficBuffer
         {
             if (second < _next || second - _next >= CapacitySeconds) { _lost = true; return; }
             if (!_seconds.TryGetValue(second, out var bucket)) _seconds.Add(second, bucket = []);
-            if (!bucket.TryGetValue(item.Pid, out var bytes))
+            if (!bucket.TryGetValue(item.Pid, out var process))
             {
                 if (bucket.Count >= 256) { _lost = true; return; }
-                bucket.Add(item.Pid, bytes = new());
+                bucket.Add(item.Pid, process = new());
             }
-            bytes.First = Math.Min(bytes.First, item.At.UtcTicks);
+            process.First = Math.Min(process.First, item.At.UtcTicks);
+            if (!process.Paths.TryGetValue(item.Path, out var bytes))
+                process.Paths.Add(item.Path, bytes = new());
             checked
             {
                 switch (item.Id)
@@ -100,8 +117,14 @@ internal sealed class TrafficBuffer
         while (!_lost && _next < end)
         {
             var at = new DateTimeOffset(_next * TimeSpan.TicksPerSecond, TimeSpan.Zero);
-            Dictionary<int, Bytes>? bucket;
-            lock (_gate) _seconds.Remove(_next++, out bucket);
+            Dictionary<int, ProcessBucket>? bucket;
+            PhysicalTraffic? physical;
+            lock (_gate)
+            {
+                _physical.Remove(_next,out physical);
+                _seconds.Remove(_next++, out bucket);
+            }
+            var parts = new List<TrafficPart>();
             if (bucket != null)
             {
                 foreach (var (pid, amount) in bucket)
@@ -114,17 +137,27 @@ internal sealed class TrafficBuffer
                     {
                         if (n > 0) _capture.Add(id, 0, app, null, n);
                     }
-                    Count(10, amount.TcpUp);
-                    Count(11, amount.TcpDown);
-                    Count(42, amount.UdpUp);
-                    Count(43, amount.UdpDown);
+                    foreach (var (path, bytes) in amount.Paths)
+                    {
+                        Count(10, bytes.TcpUp);
+                        Count(11, bytes.TcpDown);
+                        Count(42, bytes.UdpUp);
+                        Count(43, bytes.UdpDown);
+                        var numberForPath = app is { } identity ? _capture.Number(identity) : 0;
+                        parts.Add(new(app == null ? path with { Proxy = false } : path,
+                            new(numberForPath,0,bytes.TcpUp,bytes.TcpDown,bytes.UdpUp,bytes.UdpDown)));
+                    }
                     if (app is { } instance && owner?.Name is { Length: > 0 } name &&
                         _capture.Number(instance) is > 0 and var number) Names.TryAdd(number, name);
                 }
             }
             var row = _capture.FinishSecond(at);
             if (row.Quality != TrafficQuality.Measured) _lost = true;
-            result.Add(row);
+            // 未归属进程可以有多项，合并相同路径。罕见的超限只舍弃分类，保留合法原计数。
+            var combined = parts.GroupBy(p => (p.Path,p.Bytes.App),p => p.Bytes)
+                .Select(g => new TrafficPart(g.Key.Path,TrafficScopeRules.Sum(g.Key.App,g))).ToArray();
+            result.Add(row with { Parts = combined.Length <= TrafficScopeRules.MaxParts ? combined : null,
+                Physical = physical });
         }
         return _lost ? [] : result.ToArray();
     }

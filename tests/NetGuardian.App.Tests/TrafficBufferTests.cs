@@ -99,6 +99,22 @@ public sealed class TrafficBufferTests
     }
 
     [Fact]
+    public void 一个应用同秒走四类路径仍保留一行且代理不重复()
+    {
+        var buffer = new TrafficBuffer(At, 30, pid => new(new(pid, At.UtcTicks),"合成"));
+        buffer.Receive(new(At,42,10,100,new(TrafficScope.Loopback,Proxy:true)));
+        buffer.Receive(new(At,42,11,200,new(TrafficScope.OnLink,TrafficInterface.Physical)));
+        buffer.Receive(new(At,42,42,300,new(TrafficScope.OffLink,TrafficInterface.Other)));
+        buffer.Receive(new(At,42,59,400));
+        buffer.RecordPhysical(new(At,At.AddSeconds(1),251,90,2));
+        var row = Assert.Single(buffer.Advance(At.AddSeconds(4)));
+        Assert.Equal(new AppBytes(1,0,100,200,300,400),Assert.Single(row.Totals));
+        Assert.Equal(4,row.Parts!.Length);
+        Assert.Equal(100,Assert.Single(row.Parts.Where(p => p.Path.Proxy)).Bytes.TcpUp);
+        Assert.Equal(251,row.Physical!.Sent);
+    }
+
+    [Fact]
     public void 当前测试进程的创建时刻与本机名称来自同一实例()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();

@@ -5,6 +5,46 @@ public sealed record TrafficMinute(Guid Capture, DateTimeOffset First, DateTimeO
 public sealed record TrafficRanking(DateTimeOffset? First, DateTimeOffset? Through, int CoveredSeconds,
     bool Complete, bool BoundaryExcluded, AppTotal[] Upload, AppTotal[] Download)
 {
+    public int DetailedSeconds { get; private init; }
+    public int ClassifiedSeconds { get; private init; }
+    public PhysicalTraffic? Physical { get; private init; }
+    public int PhysicalWindows { get; private init; }
+    private Dictionary<(Guid, int),TrafficDetail> Details { get; init; } = [];
+
+    public TrafficDetail? Detail(AppTotal app) => Details.GetValueOrDefault((app.Capture,app.App));
+
+    internal TrafficRanking WithDetails(AppTrafficSecond[] rows)
+    {
+        var details = new Dictionary<(Guid,int),TrafficDetail>();
+        var totals = Upload.ToDictionary(x => (x.Capture,x.App));
+        var parts = rows.SelectMany(r => (r.Parts ?? []).Select(p => (r.Capture, Part:p)))
+            .ToLookup(x => (x.Capture,x.Part.Bytes.App),x => x.Part);
+        foreach (var group in rows.SelectMany(r => r.Totals.Select(a => (r.Capture, Bytes:a)))
+            .GroupBy(x => (x.Capture,x.Bytes.App),x => x.Bytes))
+        {
+            if (!totals.TryGetValue(group.Key,out var app)) continue;
+            var protocols = TrafficScopeRules.Sum(app.App,group);
+            var paths = parts[group.Key].GroupBy(p => p.Path,p => p.Bytes)
+                .Select(g => new TrafficPart(g.Key,TrafficScopeRules.Sum(app.App,g))).ToArray();
+            var classified = TrafficScopeRules.Sum(app.App,paths.Select(p => p.Bytes));
+            details[group.Key] = new(protocols,paths,app.Sent - classified.TcpUp - classified.UdpUp,
+                app.Received - classified.TcpDown - classified.UdpDown);
+        }
+        // 只合并无缝相接的同次采集窗口，缺口或换卡不伪造成连续读数。
+        var windows = rows.Where(r => r.Physical != null).OrderBy(r => r.Physical!.From).ToArray();
+        var physical = windows.FirstOrDefault()?.Physical;
+        for (int i = 1; i < windows.Length && physical != null; i++)
+        {
+            var next = windows[i].Physical!;
+            physical = next.From == physical.Until && next.Adapters == physical.Adapters &&
+                windows[i].Capture == windows[0].Capture
+                ? physical with { Until = next.Until, Sent = physical.Sent + next.Sent,
+                    Received = physical.Received + next.Received } : null;
+        }
+        return this with { DetailedSeconds = rows.Length, ClassifiedSeconds = rows.Count(r => r.Parts != null),
+            Details = details, Physical = physical, PhysicalWindows = windows.Length };
+    }
+
     // 先按实际 UTC 秒排重，再分桶；墙钟日期仅由调用者给定的两个带偏移边界决定。
     public static TrafficMinute[] Minutes(IEnumerable<AppTrafficSecond> rows)
     {

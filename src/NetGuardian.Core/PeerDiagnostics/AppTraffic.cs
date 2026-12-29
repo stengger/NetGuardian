@@ -4,7 +4,11 @@ public enum TrafficQuality { Unknown, Measured, Lost, Denied, Stopped, Failed }
 
 // 应用编号只在本次采集内有效。编号 0 表示无法可靠归属，不据此推断网卡或应用。
 public sealed record AppBytes(int App, int Route, long TcpUp, long TcpDown, long UdpUp, long UdpDown);
-public sealed record AppTrafficSecond(Guid Capture, DateTimeOffset At, TrafficQuality Quality, AppBytes[] Totals);
+public sealed record AppTrafficSecond(Guid Capture, DateTimeOffset At, TrafficQuality Quality, AppBytes[] Totals)
+{
+    public TrafficPart[]? Parts { get; init; }
+    public PhysicalTraffic? Physical { get; init; }
+}
 
 // 只接收 Microsoft-Windows-Kernel-Network 的收发计数。事件源按测量时间串行交付，
 // 跨秒晚到、漏记或不支持的版本都不能作为精确排行的输入。

@@ -57,7 +57,7 @@ public sealed class PeerTrafficViewTests
                     {
                         if (tick >= 15) await Task.Delay(Timeout.Infinite,token);
                         var at = start.AddSeconds(tick++);
-                        source.Received!(new(at,1,10,1_500_000));
+                        source.Received!(new(at,1,10,1_500_000,new(TrafficScope.Loopback,Proxy:true)));
                         source.Received!(new(at,2,43,3_500_000));
                         source.Received!(new(at,3,26,4_000));
                     }
@@ -105,10 +105,17 @@ public sealed class PeerTrafficViewTests
                     Assert.Equal(1,opens);
                     Assert.False(section.Duration.IsEnabled);
                     Assert.Contains("SampleStream",section.Rows.Items[0].ToString());
+                    Assert.Contains(english ? "Loopback" : "回环",section.Rows.Items[0].ToString());
+                    Assert.Contains(english ? "ports" : "端口",section.Privacy.Text);
                     section.Order.SelectedIndex=1;
                     Assert.Contains("SampleVideo",section.Rows.Items[0].ToString());
                     Assert.DoesNotContain(english ? "left" : "剩余",section.Section.Header.ToString());
                     Capture("live");
+                    section.WrapDetails.IsChecked = true;
+                    UiTransitionWait.Settle(window);
+                    Assert.Contains(DesktopFixture.Descendants(section.Rows).OfType<TextBlock>(),
+                        item => item.Text.Contains("TCP") && item.TextWrapping == TextWrapping.Wrap);
+                    section.WrapDetails.IsChecked = false;
                     lag = 5;
                     view.SetLanguage(english);
                     Assert.Empty(section.Rows.Items);

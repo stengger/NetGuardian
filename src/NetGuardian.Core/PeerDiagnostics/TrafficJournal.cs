@@ -26,6 +26,7 @@ public sealed class TrafficSnapshot(AppTrafficSecond[] rows, bool damaged, bool 
         var byMinute = Rows.Where(r => r.At >= from && r.At.AddSeconds(1) <= until)
             .ToLookup(r => r.At.UtcTicks / TimeSpan.TicksPerMinute);
         var covered = new HashSet<long>();
+        var verified = new List<AppTrafficSecond>();
         var boundary = false;
         foreach (var minute in history.Where(m => m.First < until && m.Through > from))
         {
@@ -33,8 +34,15 @@ public sealed class TrafficSnapshot(AppTrafficSecond[] rows, bool damaged, bool 
             if (minute.First >= from && minute.Through <= until)
             {
                 included.Add(minute);
-                foreach (var row in byMinute[key])
-                    if (row.At >= minute.First && row.At < minute.Through) covered.Add(row.At.UtcTicks);
+                var subset = byMinute[key].Where(r => r.At >= minute.First && r.At < minute.Through).ToArray();
+                foreach (var row in subset) covered.Add(row.At.UtcTicks);
+                // 分钟与逐秒来自同一次写入。保留期边缘只取能与原合计核对的部分。
+                var apps = minute.Apps.ToDictionary(a => a.App);
+                if (subset.Length <= minute.Seconds && subset.All(r => r.Capture == minute.Capture) &&
+                    subset.SelectMany(r => r.Totals).GroupBy(a => a.App).All(g =>
+                        apps.TryGetValue(g.Key,out var a) && g.Sum(t => t.TcpUp + t.UdpUp) <= a.Sent &&
+                        g.Sum(t => t.TcpDown + t.UdpDown) <= a.Received)) verified.AddRange(subset);
+                else boundary = true;
             }
             else
             {
@@ -45,18 +53,22 @@ public sealed class TrafficSnapshot(AppTrafficSecond[] rows, bool damaged, bool 
                 if ((end - start).TotalSeconds != observed) boundary = true;
             }
         }
-        included.AddRange(TrafficRanking.Minutes(byMinute.SelectMany(g => g)
-            .Where(r => !covered.Contains(r.At.UtcTicks))));
-        return TrafficRanking.Query(included, from, until) with { BoundaryExcluded = boundary };
+        var remaining = byMinute.SelectMany(g => g).Where(r => !covered.Contains(r.At.UtcTicks)).ToArray();
+        verified.AddRange(remaining);
+        included.AddRange(TrafficRanking.Minutes(remaining));
+        var rank = TrafficRanking.Query(included, from, until);
+        return rank.WithDetails(verified.ToArray()) with { BoundaryExcluded = boundary, Complete = rank.Complete && !boundary };
     }
 }
 
 // 独立于网卡日志的匿名明细。单写者每批至多 10 秒，长度和尾标都完整才算提交。
-// 文件中只有会话、采集随机号、整秒、应用编号和四个计数，无法序列化名称、PID 或地址。
+// v2 增加匿名分类和独立网卡窗口。分段隔离旧版，文件没有名称、PID 或地址。
 public sealed class TrafficJournal
 {
     private const int SegmentBytes = 1024 * 1024, BatchBytes = 96 * 1024, Capacity = 48 * 1024 * 1024;
-    private const uint Version = 0x0150474E;
+    private const uint Version = 0x0150474E, ScopedVersion = 0x0250474E;
+    private const int ScopedBatchBytes = 512 * 1024;
+    private uint _version;
     private readonly DirectoryInfo _folder;
     private readonly Func<DateTimeOffset> _now;
     private readonly object _gate = new();
@@ -107,7 +119,8 @@ public sealed class TrafficJournal
             row.Totals is not { Length: <= 256 } || row.Totals.Any(a => a == null || a.Route != 0 ||
                 a.App is < 0 or > 4096 || a.TcpUp is < 0 or > max || a.TcpDown is < 0 or > max ||
                 a.UdpUp is < 0 or > max || a.UdpDown is < 0 or > max) ||
-            row.Totals.DistinctBy(a => a.App).Count() != row.Totals.Length) throw new InvalidDataException();
+            row.Totals.DistinctBy(a => a.App).Count() != row.Totals.Length ||
+            !TrafficScopeRules.Valid(row)) throw new InvalidDataException();
     }
 
     public void Append(Guid session, AppTrafficSecond[] rows)
@@ -116,6 +129,7 @@ public sealed class TrafficJournal
         var now = _now();
         using var data = new MemoryStream();
         using var writer = new BinaryWriter(data);
+        bool scoped = rows.Any(row => row?.Parts != null || row?.Physical != null);
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
@@ -131,8 +145,29 @@ public sealed class TrafficJournal
                 writer.Write(a.UdpUp);
                 writer.Write(a.UdpDown);
             }
+            if (!scoped) continue;
+            writer.Write((short)(row.Parts?.Length ?? -1));
+            foreach (var part in row.Parts ?? [])
+            {
+                writer.Write((byte)part.Path.Scope);
+                writer.Write((byte)part.Path.Interface);
+                writer.Write(part.Path.Proxy);
+                writer.Write((ushort)part.Bytes.App);
+                writer.Write(part.Bytes.TcpUp);
+                writer.Write(part.Bytes.TcpDown);
+                writer.Write(part.Bytes.UdpUp);
+                writer.Write(part.Bytes.UdpDown);
+            }
+            writer.Write((byte)(row.Physical?.Adapters ?? 0));
+            if (row.Physical is { } p)
+            {
+                writer.Write(p.From.UtcTicks);
+                writer.Write(p.Until.UtcTicks);
+                writer.Write(p.Sent);
+                writer.Write(p.Received);
+            }
         }
-        Commit(session, rows[0].Capture, rows[0].At, rows.Length, data.ToArray());
+        Commit(session, rows[0].Capture, rows[0].At, rows.Length, data.ToArray(), scoped ? ScopedVersion : Version);
     }
 
     public void Invalidate(Guid session, Guid capture, DateTimeOffset at)
@@ -154,12 +189,13 @@ public sealed class TrafficJournal
         }
     }
 
-    private void Commit(Guid session, Guid capture, DateTimeOffset at, int count, byte[] data)
+    private void Commit(Guid session, Guid capture, DateTimeOffset at, int count, byte[] data, uint version = Version)
     {
         if (session == Guid.Empty || capture == Guid.Empty) throw new InvalidDataException();
         using var batch = new MemoryStream();
         using var writer = new BinaryWriter(batch);
-        writer.Write(Version);
+        if (data.Length > (version == Version ? BatchBytes : ScopedBatchBytes)) throw new InvalidDataException();
+        writer.Write(version);
         writer.Write(data.Length);
         writer.Write(session.ToByteArray());
         writer.Write(capture.ToByteArray());
@@ -184,10 +220,11 @@ public sealed class TrafficJournal
                 }
                 else remaining -= file.Length;
             }
-            var create = _current == null || minute != _minute || _length + bytes.Length > SegmentBytes;
+            var create = _current == null || minute != _minute || _version != version || _length + bytes.Length > SegmentBytes;
             if (create)
             {
                 _current = Path.Combine(_folder.FullName, FormattableString.Invariant($"ngp1-{minute:D12}-{Guid.NewGuid():N}.ngp"));
+                _version = version;
                 _minute = minute;
                 _length = 0;
             }
@@ -239,9 +276,11 @@ public sealed class TrafficJournal
                     {
                         if (++batches > 8192 || rows.Count > 7200)
                             return new([], true, true, lost.Count != 0);
-                        if (reader.ReadUInt32() != Version) throw new InvalidDataException();
+                        var version = reader.ReadUInt32();
+                        if (version is not (Version or ScopedVersion)) throw new InvalidDataException();
                         int length = reader.ReadInt32();
-                        if (length is < 0 or > BatchBytes) throw new InvalidDataException();
+                        if (length < 0 || length > (version == Version ? BatchBytes : ScopedBatchBytes))
+                            throw new InvalidDataException();
                         var id = new Guid(reader.ReadBytes(16));
                         var capture = new Guid(reader.ReadBytes(16));
                         var at = new DateTimeOffset(reader.ReadInt64(),TimeSpan.Zero);
@@ -259,6 +298,28 @@ public sealed class TrafficJournal
                                 totals[j] = new(reader.ReadUInt16(), 0, reader.ReadInt64(), reader.ReadInt64(),
                                     reader.ReadInt64(), reader.ReadInt64());
                             batch[i] = new(capture, at.AddSeconds(i), TrafficQuality.Measured, totals);
+                            if (version == ScopedVersion)
+                            {
+                                int size = reader.ReadInt16();
+                                if (size is < -1 or > TrafficScopeRules.MaxParts || input.Position + size * 37 > end)
+                                    throw new InvalidDataException();
+                                var parts = size < 0 ? null : new TrafficPart[size];
+                                for (int j = 0; j < size; j++)
+                                {
+                                    var scope = (TrafficScope)reader.ReadByte();
+                                    var medium = (TrafficInterface)reader.ReadByte();
+                                    byte proxy = reader.ReadByte();
+                                    if (proxy > 1) throw new InvalidDataException();
+                                    parts![j] = new(new(scope, medium, proxy == 1),
+                                        new(reader.ReadUInt16(),0,reader.ReadInt64(),reader.ReadInt64(),
+                                            reader.ReadInt64(),reader.ReadInt64()));
+                                }
+                                int adapters = reader.ReadByte();
+                                PhysicalTraffic? physical = adapters == 0 ? null :
+                                    new(new(reader.ReadInt64(),TimeSpan.Zero), new(reader.ReadInt64(),TimeSpan.Zero),
+                                        reader.ReadInt64(),reader.ReadInt64(),adapters);
+                                batch[i] = batch[i] with { Parts = parts, Physical = physical };
+                            }
                             Validate(batch[i]);
                         }
                         if (input.Position != end || reader.ReadInt32() != ~length) throw new InvalidDataException();

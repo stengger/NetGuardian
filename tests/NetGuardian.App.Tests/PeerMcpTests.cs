@@ -68,7 +68,9 @@ public sealed class PeerMcpTests
             var start = DateTimeOffset.FromUnixTimeSeconds(t.ToUnixTimeSeconds());
             var capture = Guid.NewGuid();
             segments.Append(session, [new(capture,start,TrafficQuality.Measured,
-                [new(1,0,2100,25,100,80),new(0,0,0,10,0,10)]),
+                [new(1,0,2100,25,100,80),new(0,0,0,10,0,10)])
+                { Parts = [new(new(TrafficScope.Loopback,Proxy:true),new(1,0,2100,25,0,0)),
+                    new(new(TrafficScope.OffLink),new(1,0,0,0,100,80)),new(default,new(0,0,0,10,0,10))] },
                 new(capture,start.AddSeconds(1),TrafficQuality.Measured,[])]);
             segments.Append(Guid.NewGuid(),[new(Guid.NewGuid(),start.AddSeconds(2),TrafficQuality.Measured,
                 [new(7,0,88223344,0,0,0)])]);
@@ -102,6 +104,11 @@ public sealed class PeerMcpTests
                     Assert.Equal(2, traffic.GetProperty("coveredSeconds").GetInt32());
                     Assert.Equal(2, traffic.GetProperty("secondsMeasured").GetArrayLength());
                     Assert.Equal(2200, traffic.GetProperty("upload")[0].GetProperty("sent").GetInt64());
+                    var detail = traffic.GetProperty("upload")[0].GetProperty("detail");
+                    Assert.Equal(2100,detail.GetProperty("proxy")[0].GetInt64());
+                    Assert.Equal(100,detail.GetProperty("udp")[0].GetInt64());
+                    Assert.Equal(1,traffic.GetProperty("classifiedSeconds").GetInt32());
+                    client.Call("rank_traffic",new { id,seconds = 60,atUploadPeak = true },true);
                     Assert.Equal(0, traffic.GetProperty("secondsMeasured")[1].GetProperty("sent").GetInt64());
                     Assert.DoesNotContain("88223344",traffic.ToString());
                     Assert.DoesNotContain("pid",traffic.ToString(),StringComparison.OrdinalIgnoreCase);

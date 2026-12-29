@@ -23,6 +23,7 @@
                         <ComboBox x:Name="Range" MinWidth="153" Margin="0,0,10,8"/>
                         <ComboBox x:Name="Order" MinWidth="146" Margin="0,0,10,8"/>
                         <Button x:Name="RefreshButton" Click="Reload" Margin="0,0,10,8"/>
+                        <CheckBox x:Name="WrapDetails" VerticalAlignment="Center" Margin="0,0,0,8"/>
                     </WrapPanel>
                     <WrapPanel x:Name="Custom" Visibility="Collapsed">
                         <StackPanel Margin="0,0,12,8">
@@ -35,8 +36,9 @@
                         </StackPanel>
                     </WrapPanel>
                     <TextBlock x:Name="Coverage" TextWrapping="Wrap" LineHeight="21"/>
+                    <TextBlock x:Name="Adapter" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     <TextBlock x:Name="Limits" Style="{StaticResource Note}" Margin="0,4,0,0"/>
-                    <Grid x:Name="Head" Margin="0,12,0,4" Visibility="Collapsed">
+                    <Grid x:Name="Head" Margin="0,6,0,2" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/><ColumnDefinition Width="118"/><ColumnDefinition Width="118"/>
                         </Grid.ColumnDefinitions>
@@ -44,10 +46,11 @@
                         <TextBlock x:Name="Sent" Grid.Column="1" TextAlignment="Right" Style="{StaticResource Note}"/>
                         <TextBlock x:Name="Received" Grid.Column="2" TextAlignment="Right" Style="{StaticResource Note}"/>
                     </Grid>
-                    <ItemsControl x:Name="Rows">
+                    <ItemsControl x:Name="Rows" Tag="{Binding IsChecked, ElementName=WrapDetails}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,5">
+                                <Grid Margin="0,3">
+                                    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition/><ColumnDefinition Width="118"/><ColumnDefinition Width="118"/>
                                     </Grid.ColumnDefinitions>
@@ -55,6 +58,19 @@
                                                TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Grid.Column="1" Text="{Binding Up}" TextAlignment="Right" ToolTip="{Binding ExactUp}"/>
                                     <TextBlock Grid.Column="2" Text="{Binding Down}" TextAlignment="Right" ToolTip="{Binding ExactDown}"/>
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Summary}" ToolTip="{Binding Details}"
+                                               TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                <Setter Property="TextWrapping" Value="NoWrap"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
+                                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

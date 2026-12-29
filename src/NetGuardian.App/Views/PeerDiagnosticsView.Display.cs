@@ -310,6 +310,12 @@ public partial class PeerDiagnosticsView
         Stutter.Content = _clip == null ? T("刚才卡了", "Stutter") : T("标记现在", "Mark now");
         Mark.ToolTip = T("按当前时间标记所选事件", "Mark the chosen event at the current time");
         ReplayTraffic.Visibility = ReplayMark.Visibility = Show(_replayRows != null);
+        PeakTraffic.Visibility = Show(_replayRows != null);
+        PeakTraffic.IsEnabled = Traffic.Peak != null;
+        PeakTraffic.Content = Traffic.Peak is { } peak
+            ? T($"查上传峰值秒  ·  {peak.Mbps:0.##} Mbps  ·  {peak.Second.ToLocalTime():HH:mm:ss}",
+                $"Rank at upload peak  ·  {peak.Mbps:0.##} Mbps  ·  {peak.Second.ToLocalTime():HH:mm:ss}")
+            : T("没有可定位的网卡计数窗口","No timed adapter window");
         Traffic.SetReplay(_replayRows?.ElementAtOrDefault((int)Seek.Value));
         UpdateMarkButtons();
         Mini.IsEnabled = active;

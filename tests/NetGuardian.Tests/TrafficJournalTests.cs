@@ -10,6 +10,61 @@ public sealed class TrafficJournalTests : IDisposable
     private static readonly DateTimeOffset At = new(2026,12,29,16,0,0,TimeSpan.Zero);
     private DateTimeOffset _now = At.AddMinutes(1);
     private TrafficJournal Open() => new(_dir.FullName, () => _now);
+
+    [Fact]
+    public void 跨分钟同时存在新旧明细和分钟合计时逐秒拆分只算一次()
+    {
+        var journal = Open();
+        var a = Row(-1) with { Totals = [new(1,0,10,20,30,40)], Parts = [
+            new(new(TrafficScope.Loopback, Proxy: true), new(1,0,10,0,0,0)),
+            new(new(TrafficScope.OnLink, TrafficInterface.Physical), new(1,0,0,20,0,0)),
+            new(new(TrafficScope.OffLink, TrafficInterface.Other), new(1,0,0,0,30,0)),
+            new(default, new(1,0,0,0,0,40))],
+            Physical = new(At.AddSeconds(-1.1), At.AddSeconds(-0.1), 123, 456, 1) };
+        var b = a with { At = At, Physical = null };
+        var old = new[] { Row(-2), Row(1) };
+        journal.Append(_session,[old[0]]);
+        journal.Append(_session,[a,b]);
+        journal.Append(_session,[old[1]]);
+        var snapshot = Open().Read(_session);
+        Assert.False(snapshot.Damaged);
+        Assert.Equal(a.Parts, snapshot.Rows[1].Parts);
+        Assert.Equal(a.Physical, snapshot.Rows[1].Physical);
+        Assert.Null(snapshot.Rows[0].Parts);
+        var history = TrafficRanking.Minutes([old[0],a,b,old[1]]);
+        var rank = snapshot.Rank(history, At.AddSeconds(-1), At.AddSeconds(1));
+        Assert.True(rank.Complete);
+        Assert.Equal(80, Assert.Single(rank.Upload).Sent);
+        Assert.Equal(2,rank.DetailedSeconds);
+        Assert.Equal(2,rank.ClassifiedSeconds);
+        Assert.Equal(123, rank.Physical!.Sent);
+        var detail = rank.Detail(rank.Upload[0])!;
+        Assert.Equal(new AppBytes(1,0,20,40,60,80), detail.Protocols);
+        Assert.Equal(20, detail.ProxySent);
+        Assert.Equal(80, detail.UnknownReceived);
+        Assert.Equal(60, detail.OffLinkSent);
+        var all = snapshot.Rank(history,At.AddSeconds(-2),At.AddSeconds(2));
+        Assert.Equal(4,all.CoveredSeconds);
+        Assert.Equal(4,all.DetailedSeconds);
+        Assert.Equal(2,all.ClassifiedSeconds);
+        Assert.Equal(580,all.Upload[0].Sent);
+        Assert.Equal(500,all.Detail(all.Upload[0])!.UnclassifiedSent);
+        _now = At.AddHours(2);
+        Assert.Null(Open().Read().Rank(history,At.AddSeconds(-2),At.AddSeconds(2)).Detail(all.Upload[0]));
+    }
+
+    [Fact]
+    public void 分类字段必须逐应用逐方向对账()
+    {
+        var journal = Open();
+        var row = Row(0) with { Totals = [new(1,0,1,2,3,4)] };
+        foreach (var part in new TrafficPart[] {
+            new(default,new(1,0,2,1,3,4)), new(default,new(2,0,1,2,3,4)),
+            new(new((TrafficScope)47),row.Totals[0]), new(new(TrafficScope.OffLink, Proxy:true),row.Totals[0]),
+            new(default,new(1,0,-1,2,3,4)), new(default,new(1,1,1,2,3,4)) })
+            Assert.Throws<InvalidDataException>(() => journal.Append(_session,[row with { Parts = [part] }]));
+        Assert.Throws<InvalidDataException>(() => journal.Append(_session,[row with { Parts = [] }]));
+    }
     private AppTrafficSecond Row(int seconds) => new(_capture, At.AddSeconds(seconds), TrafficQuality.Measured,
         [new(1,0,50,100,200,300),new(0,0,1,2,3,4)]);
     public void Dispose() => _dir.Delete(true);

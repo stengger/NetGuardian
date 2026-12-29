@@ -198,7 +198,7 @@ public partial class PeerDiagnosticsView
     {
         if (_replayRows?.ElementAtOrDefault((int)Seek.Value) is not { } row || _closed) return;
         Pause();
-        Traffic.ShowReplay(row);
+        Traffic.ShowReplay(row,sender == PeakTraffic);
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (_closed || !IsVisible || !Traffic.Range.IsVisible || !Traffic.Section.IsExpanded ||

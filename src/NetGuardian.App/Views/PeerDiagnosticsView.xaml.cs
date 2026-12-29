@@ -736,6 +736,7 @@ public partial class PeerDiagnosticsView : UserControl
         ReplayFeedback.Text = "";
         _clip = clip;
         _replayRows = journalRows;
+        Traffic.SetPeak(journalRows == null ? null : TrafficPeak.Find(journalRows));
         BindInsights();
         _compared = compared;
         if (clip != null)

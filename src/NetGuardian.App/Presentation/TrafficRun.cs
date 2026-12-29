@@ -75,6 +75,8 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
             catch (Exception e) when (TraceError(e)) { return false; }
         }
         var close = new Lazy<Task<bool>>(TryClose);
+        using var snapshots = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        Task observing = Task.CompletedTask;
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -92,6 +94,12 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
             });
             var current = new TrafficBuffer(start,seconds,Find);
             Volatile.Write(ref buffer, current);
+            // 测试替身及被拒绝的跟踪都不访问系统连接表。
+            if (trace is NetworkEventTrace source)
+            {
+                snapshots.CancelAfter(TimeSpan.FromSeconds(seconds));
+                observing = Task.Run(() => TrafficSnapshots.ObserveAsync(source,current,snapshots.Token));
+            }
             _state = TrafficState.Recording;
             bool Continued()
             {
@@ -121,6 +129,7 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
                 }
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { }
+            snapshots.Cancel();
             _state = TrafficState.Stopping;
             if (outcome == TrafficState.Unavailable) Continued();
             var stopTicks = Interlocked.Read(ref cutAt);
@@ -143,6 +152,9 @@ internal sealed class TrafficRun(TrafficJournal journal, TrafficMinuteStore hist
         finally
         {
             if (!await close.Value.ConfigureAwait(false)) outcome = TrafficState.NotReleased;
+            snapshots.Cancel();
+            try { await observing.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+            catch (TimeoutException) { outcome = TrafficState.NotReleased; }
             Volatile.Write(ref buffer, null);
             _state = outcome;
             _writes.Writer.TryComplete();

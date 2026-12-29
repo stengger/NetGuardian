@@ -15,6 +15,7 @@ public sealed class NetworkEventTraceTests
         try
         {
             var at = DateTimeOffset.UtcNow;
+            Marshal.Copy(new byte[64],0,ptr,64);
             Marshal.WriteInt32(ptr, 0, 1234);
             Marshal.WriteInt32(ptr, 4, 54000);
             var record = new NetworkEventTrace.Event
@@ -123,6 +124,54 @@ public sealed class NetworkEventTraceTests
         await trace.DisposeAsync();
         Assert.True(trace.Lost);
         Assert.True(trace.StoppedCleanly);
+    }
+
+    [Theory]
+    [InlineData(10, "127.0.0.1", "127.0.0.1")]
+    [InlineData(11, "127.0.0.1", "127.0.0.1")]
+    [InlineData(26, "::ffff:127.0.0.1", "::ffff:127.0.0.1")]
+    [InlineData(27, "::1", "::1")]
+    [InlineData(42, "127.0.0.1", "127.0.0.1")]
+    [InlineData(43, "127.0.0.1", "127.0.0.1")]
+    [InlineData(58, "::1", "::1")]
+    [InlineData(59, "::1", "::1")]
+    public void 只有完整端点才可分类且只取网络字节序的本地代理连接(int id,string local,string remote)
+    {
+        var t = DateTimeOffset.UtcNow;
+        var data = new byte[64];
+        var ip = System.Net.IPAddress.Parse(local);
+        var other = System.Net.IPAddress.Parse(remote);
+        var length = ip.GetAddressBytes().Length;
+        bool send = id is 10 or 26 or 42 or 58;
+        (send ? other : ip).GetAddressBytes().CopyTo(data,8);
+        (send ? ip : other).GetAddressBytes().CopyTo(data,8+length);
+        int ports = 8+2*length;
+        data[ports+(send?0:2)] = 0x12;
+        data[ports+(send?1:3)] = 0x34;
+        data[ports+(send?2:0)] = 0xab;
+        data[ports+(send?3:1)] = 0xcd;
+        data[0] = 42;
+        data[4] = 99;
+        var ptr = Marshal.AllocHGlobal(64);
+        try
+        {
+            Marshal.Copy(data,0,ptr,64);
+            var e = new NetworkEventTrace.Event { Time = t.ToFileTime(), Id=(ushort)id, Data=ptr,
+                Provider=NetworkEventTrace.Provider, Length=(ushort)(ports+4) };
+            var observations = new List<NetworkSendReceive>();
+            var map = new TrafficMap(t, [], [new(42, ip, 0xabcd, other, 0x1234)]);
+            Assert.True(NetworkEventTrace.Decode(in e,null,observations.Add,map));
+            Assert.Equal(NetGuardian.Core.PeerDiagnostics.TrafficScope.Loopback, observations[0].Path.Scope);
+            Assert.Equal(id < 42, observations[0].Path.Proxy);
+            e.Length--;
+            Assert.True(NetworkEventTrace.Decode(in e,null,observations.Add,map));
+            Assert.Equal(default,observations[1].Path);
+            Assert.Equal(99u,observations[1].Bytes);
+            e.Length=8;
+            Assert.True(NetworkEventTrace.Decode(in e,null,observations.Add,map));
+            Assert.Equal(default,observations[2].Path);
+        }
+        finally { Marshal.FreeHGlobal(ptr); }
     }
 
     private sealed class Stub(int start, int enable, int open) : NetworkEventTrace.INative

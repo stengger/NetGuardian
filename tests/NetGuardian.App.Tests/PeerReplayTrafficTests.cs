@@ -27,13 +27,14 @@ public sealed class PeerReplayTrafficTests
             var at = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-60);
             var start = at.AddMilliseconds(430);
             var rows = Enumerable.Range(0,4).Select(i =>
-                new JournalEntry(id,i+1,new(new(start.AddSeconds(i),ExitKind.Ethernet,1,Down:1000,Up:2000)),
+                new JournalEntry(id,i+1,new(new(start.AddSeconds(i),ExitKind.Ethernet,1,Down:1000,Up:i==2?15_000_000:2000)),
                     i == 0 ? null : new(1000L*i-1000,1000L*i),TimedProbe.Unknown,TimedProbe.Unknown,
                     TimedProbe.Unknown,1000L*i,start)).ToArray();
             new DiagnosticJournal(Path.Combine(dir.FullName,"journal")).AppendBatch(rows,id);
             var store = new TrafficJournal(Path.Combine(dir.FullName,"traffic"));
             var capture = Guid.NewGuid();
-            store.Append(id,[new(capture,at.AddSeconds(1),TrafficQuality.Measured,[new(1,0,345,60,0,0)])]);
+            store.Append(id,[new(capture,at.AddSeconds(1),TrafficQuality.Measured,[new(1,0,345,60,0,0)])
+                { Parts=[new(new(TrafficScope.Loopback,Proxy:true),new(1,0,345,60,0,0))] }]);
             store.Append(Guid.NewGuid(),[new(Guid.NewGuid(),at.AddSeconds(2),TrafficQuality.Measured,[new(1,0,987,0,0,0)])]);
             DesktopFixture.Run(window =>
             {
@@ -84,6 +85,16 @@ public sealed class PeerReplayTrafficTests
                     Assert.True(UiTransitionWait.UntilFrame(() => traffic.Coverage.Text.Contains("0 / 1"),4000),traffic.Coverage.Text);
                     Assert.Empty(traffic.Rows.Items);
                     Assert.Contains(english?"unknown":"无记录",traffic.Coverage.Text);
+                    var peak = Assert.IsType<Button>(view.FindName("PeakTraffic"));
+                    Assert.True(peak.IsVisible);
+                    Press(peak);
+                    Assert.True(UiTransitionWait.UntilFrame(() => traffic.Rows.Items.Count == 1,4000),traffic.Coverage.Text);
+                    Assert.Contains("120",traffic.Coverage.Text);
+                    Assert.Contains(english ? "Loopback" : "回环",traffic.Rows.Items[0].ToString());
+                    Assert.Contains(english ? "proxy" : "代理",traffic.Rows.Items[0].ToString());
+                    Assert.Contains("345 B",traffic.Rows.Items[0].ToString());
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window,$"traffic-peak-{theme}-{english}.png");
                     view.Seek.Value = 1;
                     Press(check);
                     view.ShowClip(null);

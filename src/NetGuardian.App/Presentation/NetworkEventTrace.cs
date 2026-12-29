@@ -1,13 +1,15 @@
 using System;
 using System.ComponentModel;
+using System.Buffers.Binary;
+using NetGuardian.Core.PeerDiagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace NetGuardian.App.Presentation;
 
-// 只向聚合器转交时间、归属、方向与字节数。不复制原始缓冲区或读取包地址、端口和内容。
-internal readonly record struct NetworkSendReceive(DateTimeOffset At, int Pid, int Id, uint Bytes);
+// 端点仅在回调内用于分类。聚合器只接收时间、归属和计数类别。
+internal readonly record struct NetworkSendReceive(DateTimeOffset At, int Pid, int Id, uint Bytes, TrafficPath Path = default);
 
 internal interface ITrafficTrace : IAsyncDisposable
 {
@@ -77,7 +79,7 @@ internal sealed class NetworkEventTrace : ITrafficTrace
     private delegate void RecordCallback(in Event record);
 
     // 返回 false 表示遇到不可可靠解读的收发事件，不能把它当成零流量。
-    internal static bool Decode(in Event record, int? onlyPid, Action<NetworkSendReceive> receive)
+    internal static bool Decode(in Event record, int? onlyPid, Action<NetworkSendReceive> receive, TrafficMap? map = null)
     {
         if (record.Provider != Provider || record.Id is not (10 or 11 or 26 or 27 or 42 or 43 or 58 or 59)) return true;
         // 版本 0 的前两个 UInt32 是负载 PID、size。内核投递线程的 PID 不能用来归属应用。
@@ -86,9 +88,31 @@ internal sealed class NetworkEventTrace : ITrafficTrace
         if (onlyPid.HasValue && pid != onlyPid.Value) return true;
         uint bytes = unchecked((uint)Marshal.ReadInt32(record.Data, 4));
         if (record.Time <= 0 || record.Time > 2650467743999999999L) return false;
-        if (bytes != 0) receive(new(DateTimeOffset.FromFileTime(record.Time).ToUniversalTime(), pid, record.Id, bytes));
+        if (bytes == 0) return true;
+        var at = DateTimeOffset.FromFileTime(record.Time).ToUniversalTime();
+        TrafficPath path = default;
+        // v0 的两个地址始终为目标在前、来源在后。端口使用网络字节序。
+        bool send = record.Id is 10 or 26 or 42 or 58;
+        int width = record.Id is 26 or 27 or 58 or 59 ? 16 : 4;
+        int ports = 8 + width * 2;
+        if (record.Length >= ports + 4)
+        {
+            var local = TrafficAddress.Read(record.Data + 8 + (send ? width : 0),width);
+            var remote = TrafficAddress.Read(record.Data + 8 + (send ? 0 : width),width);
+            int localPort = BinaryPrimitives.ReverseEndianness((ushort)Marshal.ReadInt16(record.Data,ports + (send ? 2 : 0)));
+            int remotePort = BinaryPrimitives.ReverseEndianness((ushort)Marshal.ReadInt16(record.Data,ports + (send ? 0 : 2)));
+            path = TrafficMap.Resolve(map, at, pid, record.Id < 42, local, localPort, remote, remotePort);
+        }
+        receive(new(at, pid, record.Id, bytes, path));
         return true;
     }
+
+    internal sealed record MapPair(TrafficMap? Current,TrafficMap? Previous)
+    {
+        public TrafficMap? For(long fileTime) => Current != null && fileTime >= Current.At.ToFileTime()
+            ? Current : Previous;
+    }
+    internal volatile MapPair? Maps;
 
     public NetworkEventTrace(Action<NetworkSendReceive> receive, int? onlyPid = null, INative? api = null)
     {
@@ -99,7 +123,7 @@ internal sealed class NetworkEventTrace : ITrafficTrace
         _callback = (in Event e) =>
         {
             if (_invalid) return;
-            try { if (!Decode(in e, onlyPid, receive)) _invalid = true; }
+            try { if (!Decode(in e, onlyPid, receive, Maps?.For(e.Time))) _invalid = true; }
             catch (Exception) { _invalid = true; } // 异常不得穿过非托管回调边界。
         };
         string name = "NetGuardian-" + Guid.NewGuid().ToString("N");
