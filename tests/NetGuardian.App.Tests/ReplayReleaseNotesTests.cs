@@ -144,7 +144,7 @@ public sealed class ReplayReleaseNotesTests
     [InlineData(ApplicationTheme.Light, "en-US")]
     [InlineData(ApplicationTheme.Dark, "en-US")]
     public void 直连对时版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
-        => Preview(theme, new(1, 14, 0), new(1, 14, 1), ["系统事件", "直连对时", "只读查询"],
+        => Preview(theme, new(1, 14, 0), new(1, 14, 1), ["系统事件", "直连对时", "只读查询", "诊断导航"],
             "2026-12-29-release-1.14.1.md", language);
 
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,

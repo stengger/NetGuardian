@@ -1002,8 +1002,9 @@
                         </Grid.RowDefinitions>
                         <TabControl x:Name="ToolsTabControl" SelectedIndex="0" Grid.RowSpan="2" Grid.ColumnSpan="2" SelectionChanged="WorkspaceTab_Changed">
                             <TabControl.Resources>
+                                <presentation:DiagnosticTabPaddingConverter x:Key="DiagnosticTabPadding" />
                                 <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
-                                    <Setter Property="Padding" Value="5,6" />
+                                    <Setter Property="Padding" Value="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=TabPanel}, Converter={StaticResource DiagnosticTabPadding}}" />
                                 </Style>
                             </TabControl.Resources>
                             <TabControl.Template>
