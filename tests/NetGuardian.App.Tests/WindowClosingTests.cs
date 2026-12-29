@@ -11,6 +11,25 @@ namespace NetGuardian.App.Tests;
 public sealed class WindowClosingTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 离屏主窗口先完成卸载再结束测试线程(bool fail)
+    {
+        var unloaded = false;
+        var original = new InvalidOperationException("模拟断言中断");
+        var error = Record.Exception(() => DesktopFixture.Run(window =>
+        {
+            var root = (FrameworkElement)window.Content;
+            Assert.True(root.IsLoaded);
+            root.Unloaded += (_, _) => unloaded = true;
+            if (fail) throw original;
+        }));
+        if (fail) Assert.Same(original, error);
+        else Assert.Null(error);
+        Assert.True(unloaded);
+    }
+
+    [Theory]
     [InlineData("exit")]
     [InlineData("tray")]
     [InlineData("ask")]

@@ -627,10 +627,25 @@ internal static class DesktopFixture
             catch (Exception exception) { failure = exception; }
             finally
             {
-                window?.Close();
-                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
-                SynchronizationContext.SetSynchronizationContext(previousContext);
-                dpiScope?.Dispose();
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                try
+                {
+                    window?.Close();
+                    // 关闭 HWND 后，WPF 仍要派发 Unloaded 才能解除控件订阅。
+                    if (window != null && !dispatcher.HasShutdownStarted)
+                    {
+                        var drain = dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        if (drain.Wait(TimeSpan.FromSeconds(2)) != System.Windows.Threading.DispatcherOperationStatus.Completed)
+                            throw new TimeoutException("离屏主窗口没有完成卸载。");
+                    }
+                }
+                catch (Exception exception) { failure ??= exception; }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                    SynchronizationContext.SetSynchronizationContext(previousContext);
+                    dpiScope?.Dispose();
+                }
             }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
