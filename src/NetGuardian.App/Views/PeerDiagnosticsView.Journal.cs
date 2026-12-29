@@ -21,6 +21,7 @@ public partial class PeerDiagnosticsView
     private bool _limitedHistory, _damagedHistory;
     private DateTimeOffset? _peerAt;
     private long _peerSeen;
+    private long _localSeen;
     private JournalEntry[]? _replayRows;
     private JournalEntry? _liveRow;
     private JournalSession? SelectedSession => (Sessions.SelectedItem as Choice<JournalSession>)?.Value;
@@ -29,7 +30,7 @@ public partial class PeerDiagnosticsView
     private void JournalLabels()
     {
         EventPanel.Header = T("系统事件与采样空白", "System events and sampling gaps");
-        JournalPanel.Header = T("最近一小时 · 回放与补标", "Past hour · Replay and mark");
+        JournalPanel.Header = T("最近 1 小时 · 本机记录与补标", "Past hour · Saved history and marks");
         RefreshSessions.Content = T("刷新记录", "Refresh");
         ReplaySession.Content = T("回放本轮", "Replay session");
         PastTen.Content = T("距今 10 秒", "10 s ago");
@@ -320,7 +321,7 @@ public partial class PeerDiagnosticsView
         _peerSeen = Environment.TickCount64;
     }
 
-    private string ObservationText(PeerObservation? observation)
+    private string ObservationText(PeerObservation? observation, bool compact = false)
     {
         if (observation == null) return T("对端采样与保存未确认", "Peer sampling and storage unconfirmed");
         var state = observation.Progress is { } progress ?
@@ -328,25 +329,36 @@ public partial class PeerDiagnosticsView
             $" #{progress.Sequence}" + (progress.Saved is { } saved ?
                 T($" · 已写入 #{saved}", $" · Saved #{saved}") : T(" · 保存未确认", " · Storage unconfirmed")) :
             T("对端采样与保存未确认", "Peer sampling and storage unconfirmed");
-        return state + (observation.Timing is { } timing ?
+        return compact ? state : state + (observation.Timing is { } timing ?
             T($" · 对端时钟偏差 {timing.OffsetMs:+0.0;-0.0;0} ± {timing.RadiusMs:0.0} ms",
               $" · Peer clock offset {timing.OffsetMs:+0.0;-0.0;0} ± {timing.RadiusMs:0.0} ms") :
             T(" · 对时误差未知", " · Clock error unknown"));
     }
 
-    private string CoverageText(Link? liveLink, PeerObservation? observation = null)
+    private string LocalStatus(bool compact = false)
     {
         var local = IsSamplingActive ? T("本机采样中", "Local sampling") : T("本机已停止", "Local stopped");
         if (_writer != null)
         {
             local += $" #{_writer.Sequence}";
             local += _writer.Saved is { } saved && saved.Session == _writer.Session
-                ? T($" · 已写入 #{saved.Sequence}（{saved.Frame.Local.At.ToLocalTime():HH:mm:ss}）",
-                    $" · Saved #{saved.Sequence} ({saved.Frame.Local.At.ToLocalTime():HH:mm:ss})")
+                ? T($" · 已写入 #{saved.Sequence}（样本 {saved.Frame.Local.At.ToLocalTime():HH:mm:ss}）",
+                    $" · Saved #{saved.Sequence} (sample {saved.Frame.Local.At.ToLocalTime():HH:mm:ss})")
                 : T(" · 尚未确认写入", " · No save confirmed");
             if (_writer.Failed) local += T(" · 写入失败", " · Write failed");
             if (_writer.Dropped > 0) local += T($" · 缺失 {_writer.Dropped} 条", $" · {_writer.Dropped} dropped");
         }
+        if (!compact && IsSamplingActive)
+        {
+            var age = (Environment.TickCount64 - _localSeen) / 1000;
+            local += _latest == null ? T("\n等待首条读数", "\nAwaiting first reading") :
+                T($"\n最近读数 {age} 秒前", $"\nLast reading {age}s ago");
+        }
+        return local;
+    }
+
+    private string PeerStatus(Link? liveLink, PeerObservation? observation, bool compact = false)
+    {
         var mode = liveLink?.EffectiveMode switch
         {
             LinkMode.Direct => T("直连", "Direct"),
@@ -358,8 +370,8 @@ public partial class PeerDiagnosticsView
         var history = liveLink?.EffectiveMode != LinkMode.Direct && LastPeerStop is { } stop
             ? T($" · {stop.ReceivedUtc.ToLocalTime():HH:mm:ss} 收到对端停止报告",
                 $" · Peer stop reported at {stop.ReceivedUtc.ToLocalTime():HH:mm:ss}") : "";
-        return local + T("  ·  对端 ", "  ·  Peer ") + mode + " · " + freshness +
-            " · " + ObservationText(liveLink?.EffectiveMode == LinkMode.Direct ? observation : null) + history;
+        var progress = ObservationText(liveLink?.EffectiveMode == LinkMode.Direct ? observation : null, compact);
+        return mode + " · " + freshness + (compact ? " · " : "\n") + progress + history;
     }
 
     private void ShowPerformance(AppPerformance? value)

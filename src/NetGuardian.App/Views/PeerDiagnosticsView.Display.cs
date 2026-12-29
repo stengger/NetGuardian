@@ -52,13 +52,13 @@ public partial class PeerDiagnosticsView
         TrustHint.Text = T(
             "直连设备可按需修改接收方 IPv4；协调节点设备换网后自动重新发现，直连不可达时仅交换端到端加密摘要。断开后可撤销信任。",
             "Edit listener IPv4 for direct pairs. Coordinator pairs rediscover automatically and exchange E2EE summaries when direct fails. Disconnect to revoke.");
-        HistoryTitle.Text = T("卡顿与事件回放", "Stutter and event playback");
-        Rolling.Content = T("最近 30 分钟", "Last 30 min");
+        HistoryTitle.Text = T("回放 · 本轮记录与已存片段（最多 7 天 / 100 MB）", "Replay · This session and saved clips (up to 7 days / 100 MB)");
+        Rolling.Content = T("本轮内存 · 30 分钟", "In memory · Last 30 min");
         Open.Content = T("回放", "Replay");
         Export.Content = T("脱敏导出", "Export");
         Import.Content = T("导入对照", "Compare file");
-        HistoryTip.Text = T("保存前 20 秒和后 10 秒，最多 7 天 / 100 MB。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
-            "Clips cover 20 s before and 10 s after, up to 7 days / 100 MB. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
+        HistoryTip.Text = T("片段含标记前 20 秒和后 10 秒。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
+            "Clips cover 20 s before and 10 s after. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
         ProcessLabel.Text = T("可选 · 观察窗口、CPU、内存和 GPU", "Optional · Window, CPU, memory and GPU");
         Refresh.Content = T("刷新应用", "Refresh apps");
         var selection = Math.Max(0, Apps.SelectedIndex);
@@ -367,7 +367,9 @@ public partial class PeerDiagnosticsView
             : T("对端", "Peer") + Clock(peer);
         var entry = _clip == null ? (active ? _liveRow : null) : _replayRows?.ElementAtOrDefault((int)Seek.Value);
         if (_replayRows != null) Source.Text = T("本机历史 · 最近一小时", "Local history · Past hour");
-        Coverage.Text = _clip == null ? CoverageText(liveLink, status.Observation) :
+        LocalCoverage.Text = _clip == null ? LocalStatus() : T("回放", "Replay") +
+            (entry != null ? T($" · 本机记录 #{entry.Sequence}", $" · Saved sample #{entry.Sequence}") : "");
+        PeerCoverage.Text = _clip == null ? PeerStatus(liveLink, status.Observation) :
             T("回放 · ", "Replay · ") + ObservationText(entry?.Observation);
         LocalText.Text = Metrics(frame?.Local) + ProbeText(entry);
         ShowPerformance(entry?.Performance);
@@ -384,9 +386,12 @@ public partial class PeerDiagnosticsView
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");
             _mini.Mark.Content = T("刚才卡了", "Stutter");
             _mini.Mark.IsEnabled = ready;
-            _mini.Details.Text = active ? Finding(liveFrame) + "\n" + PathText(liveFrame?.Direct, liveStatus: connected ? status : null) + "\n" +
+            _mini.Details.Text = active ? Finding(liveFrame) +
+                (connected ? "\n" + PathText(liveFrame?.Direct, liveStatus: status) : "") + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
-                "\n" + Progress.Text + "\n" + CoverageText(liveLink, status.Observation) : CoverageText(null);
+                "\n" + LocalStatus(compact: true) + "\n" + PeerStatus(liveLink, status.Observation, compact: true) +
+                (_unsaved.Count > 0 || _recorder.Pending > 0 ? "\n" + Progress.Text : "") :
+                LocalStatus(compact: true) + "\n" + PeerStatus(null, null, compact: true);
         }
     }
 

@@ -241,6 +241,7 @@ public partial class PeerDiagnosticsView : UserControl
                 PublishProgress();
                 var frame = _liveRow?.Frame ?? new Frame(timed.Reading, link);
                 _latest = frame.Local;
+                _localSeen = Environment.TickCount64;
                 var completed = _recorder.Add(frame, CaptureAnomalies.IsChecked == true && _unsaved.Count == 0,
                     timed.SpeedTest != null);
                 if (completed.Length > 0) Persist(completed);

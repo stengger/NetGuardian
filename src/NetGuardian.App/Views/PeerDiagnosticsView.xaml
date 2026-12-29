@@ -37,19 +37,20 @@
                                 <TextBlock x:Name="Summary" FontSize="{DynamicResource FontSubtitle}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,4"/>
                             </StackPanel>
                         </DockPanel>
-                        <TextBlock x:Name="Coverage" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
                         <TextBlock x:Name="Transport" TextWrapping="Wrap" Margin="0,2,0,10"/>
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <Border Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
                                 <StackPanel>
                                     <TextBlock x:Name="LocalTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="LocalCoverage" Style="{StaticResource Hint}" LineHeight="20" Margin="0,4,0,4"/>
                                     <TextBlock x:Name="LocalText" TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
                             <Border Grid.Column="2" Style="{DynamicResource SectionBorderStyle}" Padding="12,10" Margin="0">
                                 <StackPanel>
                                     <TextBlock x:Name="PeerTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="PeerCoverage" Style="{StaticResource Hint}" LineHeight="20" Margin="0,4,0,4"/>
                                     <TextBlock x:Name="PeerText" TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
@@ -101,6 +102,19 @@
                 </Expander>
                 <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
                     <StackPanel>
+                        <TextBlock x:Name="HistoryTitle" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <WrapPanel>
+                            <Button x:Name="Rolling" Click="RollingClick" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="History" Width="254" DisplayMemberPath="Label" Margin="0,0,8,6"/>
+                            <Button x:Name="Open" Click="OpenClick" Margin="0,0,8,6"/>
+                            <Button x:Name="Export" Click="ExportClick" Margin="0,0,8,6"/>
+                            <Button x:Name="Import" Click="ImportClick" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="HistoryTip" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
+                    <StackPanel>
                         <DockPanel>
                             <ui:SymbolIcon Symbol="Link24" FontSize="18" Margin="0,0,8,0" Foreground="{DynamicResource StatusInfoBrush}"/>
                             <TextBlock x:Name="Connection" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
@@ -142,16 +156,7 @@
                 </Border>
                 <Border Style="{DynamicResource SectionBorderStyle}" Padding="{DynamicResource WifiSummaryPadding}" Margin="0,10,0,0">
                     <StackPanel>
-                        <TextBlock x:Name="HistoryTitle" FontWeight="SemiBold" Margin="0,0,0,8"/>
                         <WrapPanel>
-                            <Button x:Name="Rolling" Click="RollingClick" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="History" Width="254" DisplayMemberPath="Label" Margin="0,0,8,6"/>
-                            <Button x:Name="Open" Click="OpenClick" Margin="0,0,8,6"/>
-                            <Button x:Name="Export" Click="ExportClick" Margin="0,0,8,6"/>
-                            <Button x:Name="Import" Click="ImportClick" Margin="0,0,8,6"/>
-                        </WrapPanel>
-                        <TextBlock x:Name="HistoryTip" Style="{StaticResource Hint}"/>
-                        <WrapPanel Margin="0,10,0,0">
                             <TextBlock x:Name="ProcessLabel" VerticalAlignment="Center" Margin="0,0,8,6"/>
                             <ComboBox x:Name="Apps" Width="210" DisplayMemberPath="Label" Margin="0,0,8,6"/>
                             <Button x:Name="Refresh" Click="RefreshClick" Margin="0,0,8,6"/>

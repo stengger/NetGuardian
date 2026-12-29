@@ -152,8 +152,14 @@ public sealed class PeerViewTests
                     Click(view.Accept);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.PeerText.Text.Contains("84%"), 4500),
                         $"回环端口 {port}，对端阶段 {remote.Status.Phase}，详情 {remote.LastDetail}，{view.Notice.Text}");
-                    Assert.True(UiTransitionWait.UntilFrame(() => view.Coverage.Text.Contains("已写入 #120") &&
-                        view.Coverage.Text.Contains("时钟偏差"), 4000), view.Coverage.Text);
+                    var localCoverage = Assert.IsType<TextBlock>(view.FindName("LocalCoverage"));
+                    var peerCoverage = Assert.IsType<TextBlock>(view.FindName("PeerCoverage"));
+                    Assert.True(UiTransitionWait.UntilFrame(() => peerCoverage.Text.Contains("已写入 #120") &&
+                        peerCoverage.Text.Contains("时钟偏差"), 4000), peerCoverage.Text);
+                    Assert.Contains("直连", peerCoverage.Text);
+                    Assert.Contains("对端采样中", peerCoverage.Text);
+                    Assert.DoesNotContain("时钟偏差", localCoverage.Text);
+                    Assert.DoesNotContain("已写入 #120（", peerCoverage.Text);
                     view.McpRead.IsChecked = true;
                     view.McpControl.IsChecked = true;
                     using (var ai = new PeerMcpTests.Session())
