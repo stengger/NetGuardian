@@ -237,6 +237,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 21, 0), new(1, 21, 1), ["首次开启守护", "切换共享配置", "确认暂停状态", "核对守护状态"],
             "2026-12-31-release-1.21.1.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 诊断证据与采样准备版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 21, 1), new(1, 22, 0), ["综合诊断报告", "网页自动认证", "采样前选应用", "标记和回看"],
+            "2027-01-01-release-1.22.0.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {
