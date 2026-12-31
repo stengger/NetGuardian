@@ -52,7 +52,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly PublicIpInfoService _publicIpInfo;
     private readonly NetworkSpeedTestService _speedTester;
     private readonly MonitoringEngine _engine;
-    private readonly IPortalCredentialStore _portalCredentials;
+    private readonly DpapiPortalCredentialStore _portalCredentials;
     private readonly IPortalAuthenticator _portalAuthenticator;
     private readonly IConnectivityTester _connectivityTester;
     private readonly ISystemCommandRunner _commandRunner;
@@ -1743,7 +1743,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SetPasswordMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
         ImportPasswordMenuItem.IsEnabled = actions.CanEdit;
         ConfigurePortalAuthMenuItem.IsEnabled = !_isNetworkActionRunning && actions.ConnectTarget is not null;
-        SelectedPortalStatusText.Text = SelectedPortalPresentation.Status(actions.ConnectTarget, _localizer);
+        SelectedPortalStatusText.Text = SelectedPortalPresentation.Status(actions.ConnectTarget, _localizer, _portalCredentials);
         EditSelectedPortalButton.Content = _localizer.T(actions.ConnectTarget?.PortalAuth is null ? "SetPortalAuth" : "EditPortalAuth");
         RemoveButton.IsEnabled = !_isNetworkActionRunning && hasProfile;
         ForgetWifiMenuItem.IsEnabled = !_isNetworkActionRunning && profile is { CredentialSaved: true };
@@ -3033,37 +3033,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _ipInfoRows.Add(new IpInfoRow(_localizer.T(key), string.IsNullOrWhiteSpace(value) ? "-" : value));
     }
 
-    private void AddReportRow(string key, string result, string advice)
-    {
-        _reportRows.Add(new DiagnosticReportRow(_localizer.T(key), result, advice));
-    }
-
-    private string AdviceForState(NetworkState state)
-    {
-        return state switch
-        {
-            NetworkState.Healthy => _localizer.T("NoActionNeeded"),
-            NetworkState.WifiDisabled => _localizer.T("CheckWifiSwitch"),
-            NetworkState.WifiDisconnected => _localizer.T("ConnectWifi"),
-            NetworkState.Disconnected => _localizer.T("CheckAdapter"),
-            NetworkState.GatewayIssue => _localizer.T("CheckRouter"),
-            NetworkState.DnsIssue => _localizer.T("TryDnsSettings"),
-            NetworkState.InternetIssue => _localizer.T("CheckProxyOrIsp"),
-            _ => _localizer.T("RunAgainLater")
-        };
-    }
-
-    private string ProbeSummary(ConnectivityReport report, string prefix)
-    {
-        var probes = report.Probes.Where(probe => probe.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (probes.Count == 0)
-        {
-            return "-";
-        }
-
-        return $"{probes.Count(probe => probe.Ok)}/{probes.Count}";
-    }
-
     private static string FormatLatency(double? latencyMs)
     {
         return latencyMs is { } value && double.IsFinite(value) && value >= 0 ? $"{value:F0} ms" : "-";
@@ -3319,7 +3288,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private sealed record QualityProbeRow(string Name, string ResultText, string LatencyText, string Detail);
     private sealed record WebsiteTestRow(string Name, string Status, string HttpStatus, string DnsLatency, string HttpLatency, string Address, string Detail, string TimeText);
     private sealed record IpInfoRow(string Name, string Value);
-    private sealed record DiagnosticReportRow(string Item, string Result, string Advice);
     private sealed record DnsServerRow(string Id, string Adapter, string Servers, string Source, string Status, OperationalStatus LinkState, DnsOriginKind Origin = DnsOriginKind.Unknown);
     private sealed record AdapterRow(string Id, string Name, string Type, string Status, string Ipv4, string Gateway, string DnsServers,
         NetworkInterfaceType InterfaceType, OperationalStatus LinkState);

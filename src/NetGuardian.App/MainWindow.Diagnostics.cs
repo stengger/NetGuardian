@@ -18,12 +18,9 @@ public partial class MainWindow
 {
     private readonly DiagnosticSession<WebsiteTestResult> _websiteSession = new();
     private readonly DiagnosticSession<PublicIpInfo> _ipSession = new();
-    private readonly DiagnosticSession<ConnectivityReport> _diagnosticSession = new();
+    private readonly DiagnosticSession<DiagnosticReportSnapshot> _diagnosticSession = new();
     private readonly List<(WebsiteTestResult Result, DateTimeOffset At)> _websiteHistory = new();
     private Ipv6DualStackStatus? _latestIpv6Status;
-    private string? _latestDefaultRouteAdapter;
-    private HostsFileSummary? _latestHostsSummary;
-    private ProxyAndVpnSnapshot? _latestProxySnapshot;
     private LocalNetworkSnapshot? _latestLocalNetworkSnapshot;
     private DateTimeOffset? _localNetworkSnapshotAt;
     private long _localNetworkSnapshotGeneration = -1;
@@ -77,9 +74,7 @@ public partial class MainWindow
         _latestLocalNetworkSnapshot = snapshot;
         _localNetworkSnapshotAt = snapshot.CapturedAt;
         _localNetworkSnapshotGeneration = generation;
-        _latestProxySnapshot = snapshot.ProxyAndVpn;
-        _latestDefaultRouteAdapter = snapshot.PrimaryAdapter?.Name;
-        ApplyProxyAndVpnSnapshot(snapshot.ProxyAndVpn, _latestDefaultRouteAdapter, refreshIpTable: false);
+        ApplyProxyAndVpnSnapshot(snapshot.ProxyAndVpn, snapshot.PrimaryAdapter?.Name, refreshIpTable: false);
         RenderLocalIpSection();
     }
 
@@ -161,12 +156,14 @@ public partial class MainWindow
         {
             var currentSsid = await _wifi.GetCurrentSsidAsync(token);
             var diagnostics = await _wifi.GetAdapterDiagnosticsAsync(token);
-            _latestHostsSummary = await Task.Run(() => NetworkEnvironmentInspector.InspectHostsFile(), token);
-            _latestProxySnapshot = await Task.Run(() => ProxyAndVpnInspector.Inspect(), token);
-            return await _connectivityTester.RunFullCheckAsync(policySnapshot, currentSsid, diagnostics, token);
+            var hosts = await Task.Run(() => NetworkEnvironmentInspector.InspectHostsFile(), token);
+            var proxy = await Task.Run(() => ProxyAndVpnInspector.Inspect(), token);
+            var route = await Task.Run(() => NetworkEnvironmentInspector.GetDefaultRouteAdapterName(), token);
+            var report = await _connectivityTester.RunFullCheckAsync(policySnapshot, currentSsid, diagnostics, token);
+            return new DiagnosticReportSnapshot(report, hosts, proxy, route);
         }, RefreshDiagnosticReportUi);
         if (!_resourcesCleaned) DiagnosticLog(ReportStatusText.Text, _diagnosticSession.Phase == DiagnosticPhase.Failed ? UiLogLevel.Error
-            : _diagnosticSession.Result is { Ok: false } ? UiLogLevel.Warning : UiLogLevel.Information);
+            : _diagnosticSession.Result is { Report.Ok: false } ? UiLogLevel.Warning : UiLogLevel.Information);
     }
 
     internal static string DiagnosticStatus<T>(DiagnosticSession<T> session, Localizer labels) where T : class => session.Phase switch
@@ -313,30 +310,12 @@ public partial class MainWindow
             _reportSelection.Report is not null)
             ? _reportSelection.Report
             : null;
-        var report = fullReport ?? previewReport;
+        var report = fullReport?.Report ?? previewReport;
         if (report is not null)
         {
-            var summary = ConnectivityQualitySummary.From(report);
-            AddReportRow("HealthState", $"{StateText(report.State)} · {string.Format(_localizer.T("QualityChecksPassed"), summary.PassedChecks, summary.TotalChecks)}", AdviceForState(report.State));
-            AddReportRow("CurrentNetwork", string.IsNullOrWhiteSpace(report.CurrentSsid) ? "-" : report.CurrentSsid, _localizer.T("CheckWifiPriority"));
-            AddReportRow("IPv4", string.IsNullOrWhiteSpace(report.Ipv4) ? "-" : report.Ipv4, string.IsNullOrWhiteSpace(report.Ipv4) ? _localizer.T("CheckAdapter") : _localizer.T("NoActionNeeded"));
-            AddReportRow("Gateway", string.IsNullOrWhiteSpace(report.Gateway) ? "-" : report.Gateway, report.State == NetworkState.GatewayIssue ? _localizer.T("CheckRouter") : _localizer.T("NoActionNeeded"));
-            AddReportRow("DnsTools", ProbeSummary(report, "DNS"), report.State == NetworkState.DnsIssue ? _localizer.T("TryDnsSettings") : _localizer.T("NoActionNeeded"));
-            AddReportRow("Internet", ProbeSummary(report, "HTTPS"), report.State == NetworkState.InternetIssue ? _localizer.T("CheckProxyOrIsp") : _localizer.T("NoActionNeeded"));
-            if (fullReport is not null && _latestHostsSummary is { } hosts)
-            {
-                var hostsText = !hosts.ReadSucceeded
-                    ? string.Format(_localizer.T("HostsReadFailed"), hosts.Error ?? "-")
-                    : hosts.CustomEntryCount == 0
-                        ? _localizer.T("HostsNoCustomEntries")
-                        : string.Format(_localizer.T("HostsCustomEntriesFound"), hosts.CustomEntryCount, string.Join(", ", hosts.SampleHosts));
-                var hostsAdvice = hosts.CustomEntryCount > 0 ? _localizer.T("HostsCheckAdvice") : _localizer.T("NoActionNeeded");
-                AddReportRow("HostsCheckLabel", hostsText, hostsAdvice);
-            }
-            if (fullReport is not null && _latestProxySnapshot is { } proxySnap)
-            {
-                AddReportRow("ProxyVpnCheckLabel", FormatProxyAndVpnBannerText(proxySnap, NetworkEnvironmentInspector.GetDefaultRouteAdapterName()), _localizer.T("NoActionNeeded"));
-            }
+            var rows = fullReport is null ? DiagnosticReportPresentation.Rows(report, _localizer)
+                : DiagnosticReportPresentation.Rows(fullReport, _localizer);
+            foreach (var row in rows) _reportRows.Add(row);
             ReportStatusText.Text = fullReport is not null
                 ? $"{report.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {StateText(report.State)} - {LocalizeSummary(report.Summary)}"
                 : string.Format(_localizer.T("ReportPreviewNotice"), report.CheckedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));

@@ -68,7 +68,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         string? existingAccount = null,
         bool hasExistingCredential = false,
         Func<CancellationToken, Task<PortalDetectionFeedback>>? detectHandler = null,
-        Func<PortalAuthConfig, PortalCredential?, Uri?, CancellationToken, Task<PortalTestFeedback>>? testHandler = null)
+        Func<PortalAuthConfig, PortalCredential?, Uri?, CancellationToken, Task<PortalTestFeedback>>? testHandler = null,
+        bool? machineScope = null)
     {
         _localizer = localizer;
         _ssid = ssid;
@@ -82,16 +83,18 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(localizer.Language);
 
         var root = new StackPanel();
+        root.SetResourceReference(MarginProperty, "SpacingInlineGroupGap");
         Body.Content = root;
 
-        var title = new TextBlock { Text = $"{localizer.T("PortalAuthTitle")} · {ssid}", FontWeight = FontWeights.SemiBold };
+        var title = new TextBlock { Text = $"{localizer.T("PortalAuthTitle")} · {ssid}", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         title.SetResourceReference(FontSizeProperty, "FontSubtitle");
         title.SetResourceReference(MarginProperty, "SpacingSectionGap");
         root.Children.Add(title);
 
         _statusBanner.SetResourceReference(MarginProperty, "SpacingFieldGap");
         _statusBanner.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        _statusBanner.Text = FormatCurrentStatus(existingConfig);
+        _statusBanner.Text = SelectedPortalPresentation.Describe(existingConfig, localizer,
+            machine: machineScope, loaded: hasExistingCredential);
         root.Children.Add(_statusBanner);
 
         _detectButton = new Wpf.Ui.Controls.Button
@@ -132,7 +135,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _submitPathBox.Text = existingConfig?.AllowedSubmitPath ?? "";
         AddField(root, localizer.T("PortalSubmitPathLabel"), _submitPathBox);
 
-        _allowHttpCheck.Content = localizer.T("PortalAllowHttpCheck");
+        _allowHttpCheck.Content = new TextBlock { Text = localizer.T("PortalAllowHttpCheck"), TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetName(_allowHttpCheck, localizer.T("PortalAllowHttpCheck"));
         _allowHttpCheck.IsChecked = existingConfig?.AllowInsecureHttp == true;
         _allowHttpCheck.SetResourceReference(MarginProperty, "SpacingOptionGap");
         root.Children.Add(_allowHttpCheck);
@@ -231,14 +235,6 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         var isCredentials = SelectedMode == PortalAuthMode.CredentialsForm;
         _credentialsGroup.Visibility = isCredentials ? Visibility.Visible : Visibility.Collapsed;
         _strategyBox.IsEnabled = !_isBusy && isCredentials;
-    }
-
-    private string FormatCurrentStatus(PortalAuthConfig? config)
-    {
-        if (config is null) return _localizer.T("PortalStatusUnconfigured");
-        if (config.Paused) return string.Format(_localizer.T("PortalStatusPaused"), config.PauseReason ?? "—");
-        if (config.CanAutoAuthenticate) return string.Format(_localizer.T("PortalStatusReady"), config.AllowedOrigin);
-        return string.Format(_localizer.T("PortalStatusPending"), string.IsNullOrWhiteSpace(config.AllowedOrigin) ? "—" : config.AllowedOrigin);
     }
 
     private async Task DetectAsync()

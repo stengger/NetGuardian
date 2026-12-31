@@ -4,6 +4,7 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using NetGuardian.App.Presentation;
 using NetGuardian.Core.Connectivity;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Portal;
@@ -38,7 +39,8 @@ public partial class MainWindow
         var existing = profile.PortalAuth;
         string? existingAccount = null;
         PortalCredential? loadedCred = null;
-        var hasCredential = existing?.CredentialId is { } credId && _portalCredentials.TryLoad(credId, out loadedCred) && loadedCred is not null;
+        var hasCredential = existing is { Mode: PortalAuthMode.CredentialsForm, CredentialId: { } credId }
+            && _portalCredentials.TryLoad(credId, out loadedCred) && loadedCred is not null;
         if (hasCredential) existingAccount = loadedCred!.Username;
 
         var dialog = new PortalAuthDialog(
@@ -48,7 +50,8 @@ public partial class MainWindow
             existingAccount,
             hasCredential,
             ct => DetectPortalForProfileAsync(profile.Ssid, existing?.AllowInsecureHttp == true, ct),
-            (draft, cred, discoveredEntry, ct) => TestPortalForProfileAsync(profile, draft, cred, discoveredEntry, ct))
+            (draft, cred, discoveredEntry, ct) => TestPortalForProfileAsync(profile, draft, cred, discoveredEntry, ct),
+            _portalCredentials.UsesMachineScope)
         {
             Owner = this
         };
@@ -62,17 +65,9 @@ public partial class MainWindow
         _engine.ClearPortalAuthPause(profile.Ssid);
         ProfileGrid.Items.Refresh();
         UpdateWifiSelectionUi();
-        if (profile.PortalAuth is null)
-        {
-            Log($"{DisplaySsid(profile.Ssid)}：{_localizer.T("PortalStatusUnconfigured")}");
-            return;
-        }
-
-        var summary = profile.PortalAuth.CanAutoAuthenticate
-            ? string.Format(_localizer.T("PortalStatusReady"), profile.PortalAuth.AllowedOrigin)
-            : string.Format(_localizer.T("PortalStatusPending"), profile.PortalAuth.AllowedOrigin);
-        Log($"{DisplaySsid(profile.Ssid)}：{summary}");
-        if (profile.PortalAuth.CanAutoAuthenticate)
+        var committed = saved.Profiles.Single(item => item.Ssid == profile.Ssid).PortalAuth;
+        Log($"{DisplaySsid(profile.Ssid)}：{SelectedPortalPresentation.Configuration(committed, _localizer)}");
+        if (committed?.CanAutoAuthenticate == true)
             ShowFeedback(_localizer.T("PortalAuthTitle"), _localizer.T("PortalTestPassed"), FeedbackSeverity.Success);
     }
 

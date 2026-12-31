@@ -221,8 +221,6 @@ public partial class MainWindow
 
     internal void ApplyProxyAndVpnSnapshot(ProxyAndVpnSnapshot snapshot, string? defaultRouteAdapter, bool refreshIpTable = true)
     {
-        _latestProxySnapshot = snapshot;
-        _latestDefaultRouteAdapter = defaultRouteAdapter;
         var summary = FormatProxyAndVpnBannerText(snapshot, defaultRouteAdapter);
         if (AdapterProxyVpnText is not null) AdapterProxyVpnText.Text = summary;
         if (AdapterConfigTab.IsVisible)

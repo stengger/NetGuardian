@@ -61,21 +61,9 @@ public sealed class WifiPortalDetails : Grid
         _localizer.SetLanguage(GetUiLanguage(this));
         _label.Text = _localizer.T("PortalStatusLabel");
 
-        if (config.Paused)
-        {
-            _status.Text = string.Format(_localizer.T("PortalStatusPaused"), config.PauseReason ?? "—");
-            _status.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarningBrush");
-        }
-        else if (config.CanAutoAuthenticate)
-        {
-            _status.Text = string.Format(_localizer.T("PortalStatusReady"), config.AllowedOrigin);
-            _status.SetResourceReference(TextBlock.ForegroundProperty, "StatusHealthyBrush");
-        }
-        else
-        {
-            _status.Text = string.Format(_localizer.T("PortalStatusPending"), string.IsNullOrWhiteSpace(config.AllowedOrigin) ? "—" : config.AllowedOrigin);
-            _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        }
+        _status.Text = SelectedPortalPresentation.Describe(config, _localizer);
+        _status.SetResourceReference(TextBlock.ForegroundProperty, config.Paused
+            ? "StatusWarningBrush" : "TextFillColorSecondaryBrush");
 
         Visibility = Visibility.Visible;
     }

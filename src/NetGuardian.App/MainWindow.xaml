@@ -434,8 +434,8 @@
                                     <DataGrid x:Name="ReportGrid" HeadersVisibility="Column" RowHeaderWidth="0" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" AutomationProperties.Name="{Binding Header, ElementName=DiagnosticReportTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn x:Name="ReportItemColumn" Binding="{Binding Item}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
-                                            <DataGridTextColumn x:Name="ReportResultColumn" Binding="{Binding Result}" Width="180" ElementStyle="{StaticResource GridTextStyle}" />
-                                            <DataGridTextColumn x:Name="ReportAdviceColumn" Binding="{Binding Advice}" Width="*" ElementStyle="{StaticResource GridTextStyle}" />
+                                            <DataGridTextColumn x:Name="ReportResultColumn" Binding="{Binding Result}" Width="180" ElementStyle="{StaticResource AddressTextStyle}" />
+                                            <DataGridTextColumn x:Name="ReportAdviceColumn" Binding="{Binding Advice}" Width="*" ElementStyle="{StaticResource AddressTextStyle}" />
                                         </DataGrid.Columns>
                                     </DataGrid>
                                     <Border Style="{StaticResource EmptyStateStyle}" Visibility="{Binding Visibility, ElementName=ReportGrid, Converter={StaticResource InverseVisibility}}">

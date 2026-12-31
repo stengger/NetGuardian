@@ -72,6 +72,7 @@ public sealed class DpapiPortalCredentialStore : IPortalCredentialStore
     }
 
     public string DirectoryPath => _directory;
+    public bool UsesMachineScope => _useMachineScope;
 
     public void Save(string credentialId, PortalCredential credential)
     {
