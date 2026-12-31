@@ -165,16 +165,135 @@ public sealed class PanelNavigationTests
             var item = (NavigationViewItem)window.FindName("SettingsNavButton");
             Assert.True(ReferenceEquals(navigation, ((PanelNavigationItem)item).PanelOwner),
                 $"导航尚未完成归属接线：窗口Loaded={window.IsLoaded}，导航Loaded={navigation.IsLoaded}，项目Loaded={item.IsLoaded}");
+            var clicks = 0;
+            var focusLosses = 0;
+            item.Click += (_, _) => clicks++;
+            item.LostKeyboardFocus += (_, _) => focusLosses++;
+            string State() => $"窗口激活={window.IsActive}，逻辑焦点={item.IsFocused}，键盘焦点={item.IsKeyboardFocused}，" +
+                $"失焦次数={focusLosses}，按下={item.IsPressed}，鼠标捕获={item.IsMouseCaptured}，点击次数={clicks}";
+
             item.Focus();
-            Assert.True(item.IsFocused, "激活前须取得导航项的逻辑焦点。");
-            var source = PresentationSource.FromVisual(item)!;
-            item.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = Keyboard.KeyDownEvent });
-            item.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = Keyboard.KeyUpEvent });
+            Assert.True(item.IsFocused, $"激活前须取得导航项的逻辑焦点。{State()}");
+            var before = State();
+            var down = RaiseKey(item, key, Keyboard.KeyDownEvent);
+            var afterDown = State();
+            var downExpected = key == Key.Space ? item.IsPressed && clicks == 0 : clicks == 1;
+            var up = RaiseKey(item, key, Keyboard.KeyUpEvent);
+            Assert.True(down.Handled && downExpected && (key != Key.Space || up.Handled) && clicks == 1,
+                $"{key} 激活异常。按键前：{before}；按下后（已处理={down.Handled}）：{afterDown}；" +
+                $"释放后（已处理={up.Handled}）：{State()}");
             Assert.Same(item, navigation.SelectedItem);
             Assert.True(item.IsActive);
             Assert.True(item.IsFocused, "激活后焦点应保留在导航项。");
         });
     }
+
+    [Fact]
+    public void 空格激活隔离并恢复测试线程原有的按键状态()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var navigation = (PanelNavigationView)window.FindName("RootNavigation");
+            var item = (PanelNavigationItem)window.FindName("SettingsNavButton");
+            item.Focus();
+            Assert.True(item.IsFocused);
+            var clicks = 0;
+            item.Click += (_, _) =>
+            {
+                clicks++;
+                Assert.Equal(0, ReadKeyboardState()[0x01] & 0x80);
+                Assert.Equal(MouseButtonState.Released, Mouse.LeftButton);
+            };
+            var held = new byte[256];
+            held[0x12] = held[0xA4] = 0x80; // Alt、左 Alt
+            WithKeyboardState(held, () =>
+            {
+                Assert.True(Keyboard.Modifiers.HasFlag(ModifierKeys.Alt));
+                Assert.True(RaiseKey(item, Key.Space, Keyboard.KeyDownEvent).Handled);
+                Assert.True(item.IsPressed, "线程原有的 Alt 状态阻止了空格按下。");
+                Assert.Equal(0, clicks);
+                Assert.True(Keyboard.Modifiers.HasFlag(ModifierKeys.Alt));
+            });
+            Array.Clear(held);
+            held[0x01] = 0x80; // 鼠标左键
+            WithKeyboardState(held, () =>
+            {
+                // 无活动鼠标输入源时，WPF 可报告 Released。外层验证线程队列，点击时再验证 WPF。
+                Assert.Equal(0x80, ReadKeyboardState()[0x01] & 0x80);
+                Assert.True(RaiseKey(item, Key.Space, Keyboard.KeyUpEvent).Handled);
+                Assert.Equal(0x80, ReadKeyboardState()[0x01] & 0x80);
+            });
+            Assert.Equal(1, clicks);
+            Assert.Same(item, navigation.SelectedItem);
+            Assert.True(item.IsActive);
+            Assert.True(item.IsFocused);
+            Assert.False(item.IsPressed);
+            Assert.False(item.IsMouseCaptured);
+        });
+    }
+
+    [Fact]
+    public void 空格按下后失去键盘焦点会取消激活并保留原选择()
+    {
+        DesktopFixture.Run(window =>
+        {
+            var navigation = (PanelNavigationView)window.FindName("RootNavigation");
+            var item = (PanelNavigationItem)window.FindName("SettingsNavButton");
+            Assert.True(navigation.SelectPanel("StatusPanel"));
+            var previous = navigation.SelectedItem;
+            var clicks = 0;
+            item.Click += (_, _) => clicks++;
+            item.Focus();
+            Assert.True(item.IsKeyboardFocused);
+            RaiseKey(item, Key.Space, Keyboard.KeyDownEvent);
+            Assert.True(item.IsPressed);
+            Keyboard.ClearFocus();
+            Assert.True(item.IsFocused);
+            Assert.False(item.IsKeyboardFocused);
+            Assert.False(item.IsPressed);
+            Assert.False(item.IsMouseCaptured);
+            RaiseKey(item, Key.Space, Keyboard.KeyUpEvent);
+            Assert.Equal(0, clicks);
+            Assert.Same(previous, navigation.SelectedItem);
+            Assert.False(item.IsActive);
+        });
+    }
+
+    private static KeyEventArgs RaiseKey(NavigationViewItem item, Key key, RoutedEvent routedEvent)
+    {
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(item)!,
+            Environment.TickCount, key) { RoutedEvent = routedEvent };
+        // 合成路由事件仍会读取线程输入队列。鼠标捕获可能刷新状态，按下、释放须分别隔离。
+        WithKeyboardState(new byte[256], () => item.RaiseEvent(args));
+        return args;
+    }
+
+    private static byte[] ReadKeyboardState()
+    {
+        var state = new byte[256];
+        if (!GetKeyboardState(state)) throw new System.ComponentModel.Win32Exception();
+        return state;
+    }
+
+    // 只在 DesktopFixture 的独立 STA 上临时设置，不向系统发送按键或鼠标事件。
+    private static void WithKeyboardState(byte[] state, Action action)
+    {
+        // STA 在同步等待时也可能泵送消息，不能让排队的输入在临时状态生效期间重入。
+        using var guard = System.Windows.Threading.Dispatcher.CurrentDispatcher.DisableProcessing();
+        var previous = ReadKeyboardState();
+        if (!SetKeyboardState(state)) throw new System.ComponentModel.Win32Exception();
+        try { action(); }
+        finally
+        {
+            if (!SetKeyboardState(previous)) throw new System.ComponentModel.Win32Exception();
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetKeyboardState([Out] byte[] state);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetKeyboardState(byte[] state);
 
     [Fact]
     public void 导航向辅助技术提供完整的单选容器()
