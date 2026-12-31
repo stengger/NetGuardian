@@ -228,6 +228,15 @@ public sealed class ReplayReleaseNotesTests
         => Preview(theme, new(1, 20, 0), new(1, 21, 0), ["串流手记", "现场对照", "参数试用", "保存与兼容"],
             "2026-12-30-release-1.21.0.md", language);
 
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "zh-CN")]
+    [InlineData(ApplicationTheme.Light, "en-US")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 首次守护与暂停版本说明可在设置与首次启动窗口阅读(ApplicationTheme theme, string language)
+        => Preview(theme, new(1, 21, 0), new(1, 21, 1), ["首次开启守护", "切换共享配置", "确认暂停状态", "核对守护状态"],
+            "2026-12-31-release-1.21.1.md", language);
+
     private static void Preview(ApplicationTheme theme, Version old, Version version, string[] headings, string? fileName = null,
         string? language = null)
     {
