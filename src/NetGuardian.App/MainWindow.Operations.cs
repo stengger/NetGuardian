@@ -10,6 +10,8 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Logging;
+using NetGuardian.Core.Runtime;
+using NetGuardian.Core.Settings;
 using NetGuardian.Core.Models;
 using NetGuardian.Core.Monitoring;
 using NetGuardian.Core.Network;
@@ -280,21 +282,77 @@ public partial class MainWindow
         policy.PreferEthernetWhenHealthy = PreferEthernetCheckBox.IsChecked == true;
     }
 
-    private void UpdatePauseRecoveryBannerUi()
+    private DateTimeOffset _pauseSavedAt;
+    private DesktopSettingsState _pauseSource;
+    private DateTimeOffset? _displayedPause;
+    private bool _resumeDisplayed;
+    private bool _sharedPauseAvailable;
+    private DateTimeOffset _nextPauseRead;
+
+    private bool HasPauseRead(GuardianStatus? status, DateTimeOffset? until, DateTimeOffset now) =>
+        GuardianHandoff.HasPauseRead(status, until, _pauseSavedAt, now, _guardianEnvironment.VerifyGuardianProcess);
+
+    private void UpdatePauseRecoveryBannerUi(GuardianStatus? background = null)
     {
-        var pausedUntil = _settings.Policy.PauseRecoveryUntilUtc;
-        var active = pausedUntil is { } until && until > DateTimeOffset.UtcNow;
-        PauseRecoveryStatusText.Text = active
-            ? string.Format(_localizer.T("PauseRecoveryStatusActive"), pausedUntil!.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))
-            : _localizer.T("PauseRecoveryStatusNone");
-        PauseRecoveryButton.Content = _localizer.T(active ? "ResumeRecoveryNowButton" : "PauseRecoveryOneHourButton");
+        var now = DateTimeOffset.UtcNow;
+        var source = _store.DesktopState;
+        var block = GuardianHandoff.SaveBlock(source);
+        SavePolicyButton.IsEnabled = block is null;
+        _policyFeedback?.SetSaveBlock(block);
+        if (source == DesktopSettingsState.ReopenRequired)
+        {
+            if (_pauseSource != source)
+            {
+                if (ScheduledStartupCheckBox.IsEnabled) UpdateScheduledStartupText();
+                _nextPauseRead = default;
+            }
+            if (now >= _nextPauseRead)
+            {
+                _sharedPauseAvailable = _store.TryReadSharedPause(out _displayedPause);
+                _nextPauseRead = now.AddSeconds(5);
+            }
+        }
+        else _displayedPause = _settings.Policy.PauseRecoveryUntilUtc;
+
+        _pauseSource = source;
+        _resumeDisplayed = _displayedPause > now;
+        PauseRecoveryButton.Content = _localizer.T(_resumeDisplayed ? "ResumeRecoveryNowButton" : "PauseRecoveryOneHourButton");
+        PauseRecoveryButton.IsEnabled = source != DesktopSettingsState.Registering &&
+            (source != DesktopSettingsState.ReopenRequired || _sharedPauseAvailable && _monitorLease is null);
+        if (!PauseRecoveryButton.IsEnabled)
+        {
+            PauseRecoveryStatusText.Text = _localizer.T(source == DesktopSettingsState.Registering
+                ? "ScheduledStartupEnabling" : "SharedPauseUnavailable");
+            return;
+        }
+        var shared = source != DesktopSettingsState.Local;
+        PauseRecoveryStatusText.Text = GuardianHandoff.PauseText(_localizer, _displayedPause, now,
+            shared, shared && HasPauseRead(background, _displayedPause, now));
     }
 
     private void PauseRecovery_Click(object sender, RoutedEventArgs e)
     {
-        var currentlyPaused = _settings.Policy.PauseRecoveryUntilUtc is { } u && u > DateTimeOffset.UtcNow;
-        if (!TrySaveEdit(s => s.Policy.PauseRecoveryUntilUtc = currentlyPaused
-                ? null : DateTimeOffset.UtcNow.AddHours(1))) return;
+        var now = DateTimeOffset.UtcNow;
+        // 按用户看到的按钮执行。暂停刚过期或目标目录变化时，不把“恢复”意外解读为“暂停”。
+        if (!PauseRecoveryButton.IsEnabled || _pauseSource != _store.DesktopState || _resumeDisplayed != (_displayedPause > now))
+        {
+            UpdatePauseRecoveryBannerUi();
+            return;
+        }
+        DateTimeOffset? requested = _resumeDisplayed ? null : now.AddHours(1);
+        if (_pauseSource == DesktopSettingsState.ReopenRequired)
+        {
+            _nextPauseRead = default;
+            if (_monitorLease is not null || !_store.TryChangeSharedPause(_displayedPause, requested))
+            {
+                UpdatePauseRecoveryBannerUi();
+                ShowSettingsFailureMessage("SettingsConflict");
+                return;
+            }
+        }
+        else if (!TrySaveEdit(s => s.Policy.PauseRecoveryUntilUtc = requested)) return;
+
+        _pauseSavedAt = DateTimeOffset.UtcNow;
         UpdatePauseRecoveryBannerUi();
         ShowFeedback(_localizer.T("PolicyOpsTitle"), PauseRecoveryStatusText.Text, FeedbackSeverity.Info);
     }

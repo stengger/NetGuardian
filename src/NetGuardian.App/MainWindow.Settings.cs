@@ -81,7 +81,8 @@ public partial class MainWindow
     private void ReportSettingsFailure(Exception error, bool policyEdit = false)
     {
         var reloaded = false;
-        if (error is SettingsConflictException && _store.TryLoadPrimary(out var latest))
+        if (_store.DesktopState is DesktopSettingsState.Local or DesktopSettingsState.Shared &&
+            error is SettingsConflictException && _store.TryLoadPrimary(out var latest))
         {
             PublishSavedSettings(latest, policyConflict: policyEdit);
             reloaded = true;
@@ -89,8 +90,8 @@ public partial class MainWindow
         ShowSettingsFailureMessage(policyEdit && reloaded ? "PolicyConflictReloaded" : SettingsFailureKey(error));
     }
 
-    private static string SettingsFailureKey(Exception error) =>
-        error is SettingsConflictException ? "SettingsConflict" : "SettingsWriteFailed";
+    private string SettingsFailureKey(Exception error) => GuardianHandoff.SaveBlock(_store.DesktopState)
+        ?? (error is SettingsConflictException ? "SettingsConflict" : "SettingsWriteFailed");
 
     private void ShowSettingsFailure(Exception error) => ShowSettingsFailureMessage(SettingsFailureKey(error));
 

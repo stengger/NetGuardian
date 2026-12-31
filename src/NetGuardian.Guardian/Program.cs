@@ -334,6 +334,8 @@ try
         operation = "手动控制 manual-control.json";
         control.Poll(DateTimeOffset.UtcNow);
         operation = "热加载 settings.json";
+        var readStartedAt = DateTimeOffset.UtcNow;
+        GuardianPauseRead? pauseRead = null;
         if (store.TryLoad(out var loaded))
         {
             if (DateTimeOffset.UtcNow >= nextInventoryCheck)
@@ -346,6 +348,8 @@ try
             profileInventory.Apply(loaded);
             var previousInterval = settings.Policy.CheckIntervalSeconds;
             Volatile.Write(ref settings, loaded);
+            if (!loaded.IsReadOnlySnapshot && string.Equals(settingsPath, GuardianPaths.MachineSettingsPath, StringComparison.OrdinalIgnoreCase))
+                pauseRead = new GuardianPauseRead(readStartedAt, loaded.Policy.PauseRecoveryUntilUtc);
             if (loaded.Notifications.WebhookSecretUnreadable && !webhookUnreadableLogged)
             {
                 webhookUnreadableLogged = true;
@@ -365,7 +369,7 @@ try
             DateTimeOffset.UtcNow, control.IsManualControl ? "ManualControl" : Volatile.Read(ref state), engine.IsChecking,
             Volatile.Read(ref lastReport), engine.FailureStreak, engine.NextCheckAt, ManualControlRequestStore.ProtocolVersion,
             runAccountKind, engine.FailedRecoveryRounds, restart.FailedSince,
-            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc, profileInventory.Latest, restart.Latest),
+            engine.RecoveryCooldownUntilUtc, engine.HighRiskCooldownUntilUtc, profileInventory.Latest, restart.Latest, pauseRead),
             out var statusWriteError);
         if (!statusWritten && !statusWriteFailing) log.Write($"后台状态文件暂时无法写入，下一轮继续重试：{statusWriteError}");
         else if (statusWritten && statusWriteFailing) log.Write("后台状态文件已恢复写入。");

@@ -20,6 +20,7 @@ using NetGuardian.App.Presentation;
 using NetGuardian.App.Updates;
 using NetGuardian.App.Startup;
 using NetGuardian.Core.Connectivity;
+using NetGuardian.Core.Diagnostics;
 using NetGuardian.Core.Localization;
 using NetGuardian.Core.Logging;
 using NetGuardian.Core.Models;
@@ -42,6 +43,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private static readonly TimeSpan WifiValidationTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan WifiRestoreTimeout = TimeSpan.FromSeconds(10);
     private readonly SettingsStore _store;
+    private readonly WindowsUnattendedHealthEnvironment _guardianEnvironment;
     private readonly AppSettings _settings;
     private readonly Localizer _localizer;
     private readonly IWifiClient _wifi;
@@ -134,6 +136,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _wifi = wifi;
         _connectivityTester = connectivityTester;
         _commandRunner = commandRunner;
+        _guardianEnvironment = new WindowsUnattendedHealthEnvironment(commandRunner);
         _userLogonStartup = userLogonStartup;
         _networkConfiguration = networkConfiguration;
         _websiteTester = websiteTester;
@@ -824,6 +827,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
 
         var enable = ScheduledStartupCheckBox.IsChecked == true;
+        if (enable && GuardianHandoff.RegistrationBlock(_store.DesktopState, _policyFeedback?.IsDirty == true,
+            _monitorLease is not null || _engine.IsChecking || _isImmediateCheckRunning || _isNetworkActionRunning) is { } blocked)
+        {
+            _isSyncingScheduledStartup = true;
+            try { ScheduledStartupCheckBox.IsChecked = _lastConfirmedScheduledStartupChecked; }
+            finally { _isSyncingScheduledStartup = false; }
+            UpdateScheduledStartupText();
+            ShowFeedback(_localizer.T("ScheduledStartup"), _localizer.T(blocked), FeedbackSeverity.Warning);
+            return;
+        }
         if (!enable
             && !await ConfirmActionAsync(
                 _localizer.T("ScheduledStartupDisableConfirmTitle"),
@@ -845,7 +858,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 try
                 {
                     outcome = enable
-                        ? await SetScheduledStartupAsync(register: true)
+                        ? await GuardianHandoff.RegisterAsync(_store, () => SetScheduledStartupAsync(register: true),
+                            () => UpdatePauseRecoveryBannerUi())
                         : await SetScheduledStartupAsync(register: false);
                 }
                 catch
@@ -857,7 +871,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     try
                     {
                         ScheduledStartupCheckBox.IsChecked = _lastConfirmedScheduledStartupChecked;
-                        ScheduledStartupStatusText.Text = _localizer.T(failKey);
+                        UpdateScheduledStartupText();
                     }
                     finally
                     {
@@ -956,6 +970,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async Task StartMonitoringAsync(bool checkImmediately = true)
     {
         if (_isNetworkActionRunning || _resourcesCleaned) return;
+        if (GuardianHandoff.SaveBlock(_store.DesktopState) is { } blocked)
+        {
+            ShowSettingsFailureMessage(blocked);
+            return;
+        }
         // 开始监控始终使用已保存策略，不隐式应用表单中的未保存编辑。
         _monitorLease ??= MonitoringLease.TryAcquire(GuardianPaths.MachineDirectory);
         if (_monitorLease is null)
@@ -1875,6 +1894,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return;
         }
         var nowUtc = DateTimeOffset.UtcNow;
+        // 未确认后台读过同一暂停设置时，不能用前台快照解释后台为什么没有恢复。
+        if (hasBackground && (_store.DesktopState != DesktopSettingsState.Shared ||
+            _settings.Policy.PauseRecoveryUntilUtc > nowUtc && !HasPauseRead(background, _settings.Policy.PauseRecoveryUntilUtc, nowUtc)))
+        {
+            SummaryText.Text = baseSummary;
+            return;
+        }
         var hint = hasBackground && background is not null
             ? RecoveryWaitPresentation.BuildHint(
                 report.State, _settings.Policy, background.FailedRecoveryRounds,
@@ -2284,7 +2310,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         StartMonitoringOnLaunchCheckBox.Content = _localizer.T("StartMonitoringOnLaunch");
         StartMinimizedToTrayCheckBox.Content = _localizer.T("StartMinimizedToTray");
         ScheduledStartupCheckBox.Content = _localizer.T("ScheduledStartup");
-        ScheduledStartupStatusText.Text = _localizer.T(ResolveScheduledStartupStatusKey(_scheduledStartupState, _scheduledStartupStatusOverrideKey));
+        UpdateScheduledStartupText();
         ((ComboBoxItem)LanguageComboBox.Items[0]).Content = _localizer.T("Chinese");
         ((ComboBoxItem)LanguageComboBox.Items[1]).Content = _localizer.T("English");
         ThemeLabel.Text = _localizer.T("ThemeMode");
@@ -2387,6 +2413,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var background = GuardianStatusStore.Read(GuardianPaths.MachineDirectory);
         var presentation = MonitorStatusPresentation.Create(_engine.IsMonitoring, _engine.IsChecking || _isImmediateCheckRunning,
             background, DateTimeOffset.UtcNow, _localizer, _isNetworkActionRunning);
+        if (PolicyPanel.IsVisible) UpdatePauseRecoveryBannerUi(background);
         MonitorStateText.Text = presentation.OwnerText;
         HeaderStateText.Text = presentation.ActivityText;
         System.Windows.Automation.AutomationProperties.SetName(StatusDot, presentation.ActivityText);
@@ -2597,6 +2624,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
     }
 
+    private void UpdateScheduledStartupText()
+    {
+        var key = ResolveScheduledStartupStatusKey(_scheduledStartupState, _scheduledStartupStatusOverrideKey);
+        ScheduledStartupStatusText.Text = GuardianHandoff.StartupText(_localizer, key, _store.DesktopState);
+    }
+
     private Task RefreshScheduledStartupSettingAsync() => RefreshScheduledStartupSettingAsync(preserveStatusKey: null, expectedRevision: null);
 
     private async Task RefreshScheduledStartupSettingAsync(string? preserveStatusKey, long? expectedRevision)
@@ -2611,7 +2644,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _scheduledStartupState = effectiveState;
         _scheduledStartupStatusOverrideKey = preserveStatusKey;
         if (effectiveState == ScheduledStartupEffectiveState.Enabled) _lastConfirmedScheduledStartupChecked = true;
-        else if (effectiveState == ScheduledStartupEffectiveState.Disabled) _lastConfirmedScheduledStartupChecked = false;
+        else if (effectiveState is ScheduledStartupEffectiveState.Disabled or ScheduledStartupEffectiveState.TaskDisabled)
+            _lastConfirmedScheduledStartupChecked = false;
         if (effectiveState == ScheduledStartupEffectiveState.Partial)
         {
             Log($"开机守护双任务状态不一致：主任务={mainState}，监督任务={watchdogState}。", UiLogLevel.Warning);
@@ -2626,7 +2660,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 ScheduledStartupEffectiveState.Disabled => false,
                 _ => _lastConfirmedScheduledStartupChecked
             };
-            ScheduledStartupStatusText.Text = _localizer.T(ResolveScheduledStartupStatusKey(effectiveState, preserveStatusKey));
+            UpdateScheduledStartupText();
         }
         finally
         {
@@ -2637,6 +2671,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     internal enum ScheduledStartupQueryState
     {
         Registered,
+        TaskDisabled,
         NotRegistered,
         Unknown
     }
@@ -2645,6 +2680,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         Enabled,
         Disabled,
+        TaskDisabled,
         Partial,
         Unknown
     }
@@ -2655,6 +2691,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (main == ScheduledStartupQueryState.Registered && watchdog == ScheduledStartupQueryState.Registered)
             return ScheduledStartupEffectiveState.Enabled;
+        if (main == ScheduledStartupQueryState.TaskDisabled || watchdog == ScheduledStartupQueryState.TaskDisabled)
+            return ScheduledStartupEffectiveState.TaskDisabled;
         if (main == ScheduledStartupQueryState.NotRegistered && watchdog == ScheduledStartupQueryState.NotRegistered)
             return ScheduledStartupEffectiveState.Disabled;
         if (main == ScheduledStartupQueryState.Unknown && watchdog == ScheduledStartupQueryState.Unknown)
@@ -2671,31 +2709,23 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             ScheduledStartupEffectiveState.Enabled => "ScheduledStartupEnabledStatus",
             ScheduledStartupEffectiveState.Disabled => "ScheduledStartupDisabledStatus",
+            ScheduledStartupEffectiveState.TaskDisabled => "ScheduledStartupTaskDisabled",
             ScheduledStartupEffectiveState.Partial => "ScheduledStartupPartialStatus",
             _ => "ScheduledStartupUnknownStatus"
         };
     }
 
-    internal static ScheduledStartupQueryState ParseScheduledTaskQuery(SystemCommandResult result)
+    internal static ScheduledStartupQueryState ParseScheduledTaskQuery(ScheduledTaskInspection task) => task switch
     {
-        if (result.Ok) return ScheduledStartupQueryState.Registered;
-        if (result.ExitCode == 124) return ScheduledStartupQueryState.Unknown;
-        var output = result.Output ?? string.Empty;
-        if (output.Contains("找不到", StringComparison.OrdinalIgnoreCase)
-            || output.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
-            || output.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
-            || output.Contains("cannot locate", StringComparison.OrdinalIgnoreCase))
-        {
-            return ScheduledStartupQueryState.NotRegistered;
-        }
-        return ScheduledStartupQueryState.Unknown;
-    }
+        { QuerySucceeded: false } => ScheduledStartupQueryState.Unknown,
+        { Exists: false } => ScheduledStartupQueryState.NotRegistered,
+        { Enabled: false } => ScheduledStartupQueryState.TaskDisabled,
+        _ => ScheduledStartupQueryState.Registered
+    };
 
-    private async Task<ScheduledStartupQueryState> QueryScheduledTaskAsync(string taskName)
-    {
-        var result = await _commandRunner.RunAsync("schtasks.exe", ["/Query", "/TN", taskName]);
-        return ParseScheduledTaskQuery(result);
-    }
+    // 与无人值守体检共用根目录任务查询，避免仅凭任务存在就勾选开关。
+    private async Task<ScheduledStartupQueryState> QueryScheduledTaskAsync(string taskName) =>
+        ParseScheduledTaskQuery(await _guardianEnvironment.QueryScheduledTaskAsync(taskName, CancellationToken.None));
 
     private async Task<(bool Success, bool TimedOut)> SetScheduledStartupAsync(bool register)
     {
@@ -2734,9 +2764,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             return (false, true);
         }
 
-        ScheduledStartupStatusText.Text = result.Success
-            ? register ? _localizer.T("ScheduledStartupEnabledStatus") : _localizer.T("ScheduledStartupDisabledStatus")
-            : register ? _localizer.T("ScheduledStartupEnableFailed") : _localizer.T("ScheduledStartupDisableFailed");
+        // 由调用方回查主任务和监督任务后再更新开关，脚本退出码不能证明后台已运行。
         return (result.Success, false);
     }
 

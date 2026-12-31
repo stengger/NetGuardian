@@ -5,9 +5,13 @@ using NetGuardian.Core.Runtime;
 
 namespace NetGuardian.Core.Settings;
 
+public enum DesktopSettingsState { Local, Registering, ReopenRequired, Shared }
+
 public sealed class SettingsStore
 {
     private readonly object _syncRoot = new();
+    private readonly string? _machinePath;
+    private DesktopSettingsState _desktopState;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -16,8 +20,87 @@ public sealed class SettingsStore
     };
 
     public SettingsStore(string? path = null)
+        : this(path ?? System.IO.Path.Combine(GuardianPaths.UserDirectory, "settings.json"),
+            path is null ? GuardianPaths.MachineSettingsPath : null) { }
+
+    public SettingsStore(string userPath, string? machinePath)
     {
-        Path = path ?? GetDefaultPath();
+        _machinePath = machinePath;
+        var shared = machinePath is not null && File.Exists(machinePath);
+        Path = shared ? machinePath! : userPath;
+        _desktopState = shared ? DesktopSettingsState.Shared : DesktopSettingsState.Local;
+    }
+
+    // 凭据、预算和监控服务按启动目录构造。旧进程不切换整套服务，也不把旧快照写到共享目录。
+    public DesktopSettingsState DesktopState
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                if (_desktopState == DesktopSettingsState.Local && File.Exists(_machinePath))
+                    _desktopState = DesktopSettingsState.ReopenRequired;
+                return _desktopState;
+            }
+        }
+    }
+
+    public void BeginRegistration()
+    {
+        lock (_syncRoot)
+        {
+            if (DesktopState == DesktopSettingsState.Shared) return;
+            EnsureWritable();
+            if (_machinePath is not null) _desktopState = DesktopSettingsState.Registering;
+        }
+    }
+
+    public void EndRegistration(bool registeredOrTimedOut)
+    {
+        lock (_syncRoot)
+        {
+            if (_desktopState != DesktopSettingsState.Registering) return;
+            // 脚本失败也可能已复制配置。超时后不能断定子进程不会继续写入。
+            _desktopState = registeredOrTimedOut || File.Exists(_machinePath)
+                ? DesktopSettingsState.ReopenRequired : DesktopSettingsState.Local;
+        }
+    }
+
+    private void EnsureWritable()
+    {
+        if (DesktopState is DesktopSettingsState.Registering or DesktopSettingsState.ReopenRequired)
+            throw new SettingsConflictException();
+    }
+
+    // 仅在交接后允许原窗口独立操作共享主文件中的暂停期限，绝不发布整份机器配置到旧会话。
+    public bool TryReadSharedPause(out DateTimeOffset? until)
+    {
+        until = null;
+        if (DesktopState != DesktopSettingsState.ReopenRequired ||
+            !new SettingsStore(_machinePath!).TryLoadPrimary(out var shared)) return false;
+        until = shared.Policy.PauseRecoveryUntilUtc;
+        return true;
+    }
+
+    public bool TryChangeSharedPause(DateTimeOffset? expected, DateTimeOffset? requested)
+    {
+        if (DesktopState != DesktopSettingsState.ReopenRequired || !File.Exists(_machinePath)) return false;
+        try
+        {
+            using var lease = AtomicStateFile.Acquire(_machinePath);
+            if (!TryRead(_machinePath, out var current, out _) || current.Policy.PauseRecoveryUntilUtc != expected)
+                return false;
+            // 保留未知字段和凭据密文，不用旧窗口的模型重新序列化整份共享配置。
+            var document = JsonNode.Parse(current.Source!.Document!)!;
+            if (document["policy"] is not JsonObject policy) return false;
+            policy["pauseRecoveryUntilUtc"] = requested;
+            WriteDocumentAndConfirm(_machinePath, document.ToJsonString(JsonOptions), keepBackup: true);
+            return true;
+        }
+        catch (Exception ex) when (AtomicStateFile.IsStorageError(ex) || ex is JsonException)
+        {
+            return false;
+        }
     }
 
     public string Path { get; }
@@ -86,6 +169,7 @@ public sealed class SettingsStore
     {
         lock (_syncRoot)
         {
+            EnsureWritable();
             if (loaded.Source is not { Document: null, ReadOnly: false }) return null;
             using var lease = AtomicStateFile.Acquire(Path);
             if (TryRead(Path, out var latest, out var unavailable)) return latest;
@@ -108,6 +192,7 @@ public sealed class SettingsStore
     {
         lock (_syncRoot)
         {
+            EnsureWritable();
             var draft = settings.CreateSnapshot();
             Normalize(draft);
             try
@@ -140,10 +225,16 @@ public sealed class SettingsStore
 
     private void WriteAndConfirm(AppSettings draft, bool keepBackup, bool createOnly = false)
     {
+        EnsureWritable();
         var json = SerializeForStorage(draft);
-        AtomicStateFile.Write(Path, json, keepBackup ? BackupPath : null, createOnly);
-        if (AtomicStateFile.Read(Path) != json) throw new IOException("无法确认已保存的配置。");
+        WriteDocumentAndConfirm(Path, json, keepBackup, createOnly);
         draft.Source = new(json);
+    }
+
+    private static void WriteDocumentAndConfirm(string path, string json, bool keepBackup, bool createOnly = false)
+    {
+        AtomicStateFile.Write(path, json, keepBackup ? path + ".bak" : null, createOnly);
+        if (AtomicStateFile.Read(path) != json) throw new IOException("无法确认已保存的配置。");
     }
 
     /// <summary>
@@ -158,6 +249,7 @@ public sealed class SettingsStore
         {
             try
             {
+                EnsureWritable();
                 using var lease = AtomicStateFile.Acquire(Path);
                 if (!TryRead(Path, out var current, out var unavailable) || unavailable is not null)
                     return false;
@@ -236,11 +328,6 @@ public sealed class SettingsStore
             unavailable = ex;
             return false;
         }
-    }
-
-    private static string GetDefaultPath()
-    {
-        return System.IO.Path.Combine(GuardianPaths.DefaultDirectory, "settings.json");
     }
 
     private static string SerializeForStorage(AppSettings settings)

@@ -142,18 +142,25 @@ public sealed class PersistedLogViewTests
     }
 
     [Fact]
-    public void 计划任务查询区分已注册确认不存在与超时或拒绝访问未知状态并正确聚合双任务()
+    public void 计划任务查询区分已注册确认不存在禁用与超时或拒绝访问未知状态并正确聚合双任务()
     {
-        Assert.Equal(MainWindow.ScheduledStartupQueryState.Registered,
-            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(0, "TaskName: NetGuardian")));
+        var enabled = new NetGuardian.Core.Diagnostics.ScheduledTaskInspection("NetGuardian", true, true, true,
+            "Ready", null, null, "SYSTEM");
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.Registered, MainWindow.ParseScheduledTaskQuery(enabled));
+        var disabled = MainWindow.ParseScheduledTaskQuery(enabled with { Enabled = false, State = "Disabled" });
+        Assert.Equal(MainWindow.ScheduledStartupQueryState.TaskDisabled, disabled);
         Assert.Equal(MainWindow.ScheduledStartupQueryState.NotRegistered,
-            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "错误: 系统找不到指定的文件。")));
-        Assert.Equal(MainWindow.ScheduledStartupQueryState.NotRegistered,
-            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "ERROR: The system cannot find the file specified.")));
-        Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
-            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(124, "系统命令超时（30 秒）：schtasks.exe")));
-        Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
-            MainWindow.ParseScheduledTaskQuery(new NetGuardian.Core.SystemCommands.SystemCommandResult(1, "ERROR: Access is denied.")));
+            MainWindow.ParseScheduledTaskQuery(enabled with { Exists = false, Enabled = false }));
+        foreach (var error in new[] { "系统命令超时（30 秒）", "ERROR: Access is denied." })
+            Assert.Equal(MainWindow.ScheduledStartupQueryState.Unknown,
+                MainWindow.ParseScheduledTaskQuery(enabled with { QuerySucceeded = false, Exists = false, Error = error }));
+        foreach (var other in Enum.GetValues<MainWindow.ScheduledStartupQueryState>())
+        {
+            Assert.Equal(MainWindow.ScheduledStartupEffectiveState.TaskDisabled,
+                MainWindow.CombineScheduledStartupStates(disabled, other));
+            Assert.Equal(MainWindow.ScheduledStartupEffectiveState.TaskDisabled,
+                MainWindow.CombineScheduledStartupStates(other, disabled));
+        }
 
         Assert.Equal(MainWindow.ScheduledStartupEffectiveState.Enabled,
             MainWindow.CombineScheduledStartupStates(MainWindow.ScheduledStartupQueryState.Registered, MainWindow.ScheduledStartupQueryState.Registered));

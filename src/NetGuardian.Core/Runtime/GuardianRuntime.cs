@@ -37,12 +37,16 @@ public sealed class MonitoringLease : IDisposable
     public void Dispose() => _handle.Dispose();
 }
 
+// 缺少整项表示本轮没有来自主配置的读取凭据。UntilUtc 为 null 则表示明确读到未设置暂停。
+public sealed record GuardianPauseRead(DateTimeOffset ReadStartedAt,
+    [property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset? UntilUtc);
+
 public sealed record GuardianStatus(int ProcessId, DateTimeOffset ProcessStartedAt, DateTimeOffset HeartbeatAt, string State,
     bool IsChecking, NetGuardian.Core.Models.ConnectivityReport? Report = null, int FailureStreak = 0, DateTimeOffset? NextCheckAt = null,
     int ControlProtocolVersion = 0, string? RunAccountKind = null, int FailedRecoveryRounds = 0,
     DateTimeOffset? DeviceFaultSinceUtc = null, DateTimeOffset? RecoveryCooldownUntilUtc = null,
     DateTimeOffset? HighRiskCooldownUntilUtc = null, GuardianWifiInventory? WifiInventory = null,
-    NetGuardian.Core.Recovery.ComputerRestartResult? ComputerRestart = null);
+    NetGuardian.Core.Recovery.ComputerRestartResult? ComputerRestart = null, GuardianPauseRead? PauseRead = null);
 
 public static class GuardianStatusStore
 {

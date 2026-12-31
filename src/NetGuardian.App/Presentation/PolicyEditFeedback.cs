@@ -16,6 +16,7 @@ internal sealed class PolicyEditFeedback
     private string _baseline;
     private int _suppression;
     private bool _saved;
+    private string? _saveBlock;
     public bool IsDirty { get; private set; }
 
     public PolicyEditFeedback(FrameworkElement editor, TextBlock status, Localizer localizer, Func<string> readState, Button? revert = null)
@@ -47,9 +48,16 @@ internal sealed class PolicyEditFeedback
         UpdateColor();
     }
 
+    public void SetSaveBlock(string? key)
+    {
+        if (_saveBlock == key) return;
+        _saveBlock = key;
+        RefreshLanguage();
+    }
+
     public void RefreshLanguage()
     {
-        _status.Text = _localizer.T(IsDirty ? "PolicyUnsavedHint" : _saved ? "PolicySavedTitle" : "PolicySaveHint");
+        _status.Text = _localizer.T(_saveBlock ?? (IsDirty ? "PolicyUnsavedHint" : _saved ? "PolicySavedTitle" : "PolicySaveHint"));
         UpdateColor();
     }
 
@@ -72,7 +80,7 @@ internal sealed class PolicyEditFeedback
     private void UpdateColor()
     {
         _status.SetResourceReference(TextBlock.ForegroundProperty,
-            IsDirty ? "StatusWarningBrush" : _saved ? "StatusHealthyBrush" : "TextFillColorSecondaryBrush");
+            IsDirty || _saveBlock is not null ? "StatusWarningBrush" : _saved ? "StatusHealthyBrush" : "TextFillColorSecondaryBrush");
         if (_revert is not null) _revert.IsEnabled = IsDirty;
     }
 
