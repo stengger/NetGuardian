@@ -37,9 +37,12 @@ public partial class PeerDiagnosticsView
 
     internal void SetApplicationChoices(IEnumerable<(string Label, AppInstance Key)> choices)
     {
+        var previous = (Apps.SelectedItem as Choice<AppInstance?>)?.Value;
         Apps.ItemsSource = choices.OrderBy(c => c.Label).Select(c => new Choice<AppInstance?>(c.Label, c.Key))
             .Prepend(new(T("不跟踪应用", "No app"), null)).ToArray();
-        Apps.SelectedIndex = 0;
+        // 仅保留同一进程实例，不能把复用的进程号当作原应用。
+        Apps.SelectedItem = Apps.Items.Cast<Choice<AppInstance?>>().FirstOrDefault(c => c.Value == previous)
+            ?? Apps.Items[0];
     }
 
     private void FollowLabels()

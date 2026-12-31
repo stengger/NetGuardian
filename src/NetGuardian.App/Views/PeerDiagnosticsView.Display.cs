@@ -26,7 +26,10 @@ public partial class PeerDiagnosticsView
         McpHint.Text = T(
             "仅本次运行有效。当前 Windows 用户的本机程序可读取最近一小时的逐秒记录和系统事件、片段、匿名基准（含手动串流观察）及最多 7 天的匿名流量排行。AI 客户端可能将其发给模型。AI 不能开启进程采集、配对或切网，只能停止自己发起的独立采样。",
             "For this session only. Local apps under your Windows account can read the past hour of samples and system events, saved clips, anonymous baselines including manual stream notes and up to 7 days of anonymous traffic rankings. AI clients may share these with a model. AI can stop only its own sampling. It cannot enable process capture, pair or switch networks.");
-        ReviewHistory.Content = T("回看并补标", "Review history");
+        ReviewHistory.Content = T("回看并补标 · 1 小时", "Review last hour");
+        GoToClips.Content = T("本轮与已存片段", "Session & clips");
+        GoToClips.ToolTip = T("本轮内存保留最近 30 分钟，已保存片段另列。", "Last 30 minutes in memory and separately saved clips.");
+        GoToFollow.Content = T("跟随设置", "Auto-start");
         ReplayMark.Content = T("补标这一刻", "Mark here");
         ReplayTraffic.Content = T("本秒排行", "Rank here");
         ReplayTraffic.ToolTip = T("暂停回放，查看选中这一秒的本机进程收发排行。",
@@ -67,7 +70,7 @@ public partial class PeerDiagnosticsView
         WitnessLabels();
         HistoryTip.Text = T("片段含标记前 20 秒和后 10 秒。自动片段最多 240 条，探测异常不代表实际卡顿。导入同一事件按标记对齐，导出含时间和性能指标。",
             "Clips cover 20 s before and 10 s after. Up to 240 auto clips. Anomalies do not confirm stutter. Compare matching events by mark. Exports include time and performance.");
-        ProcessLabel.Text = T("可选 · 观察窗口、CPU、内存和 GPU", "Optional · Window, CPU, memory and GPU");
+        ProcessLabel.Text = T("观察应用（可选）", "App (optional)");
         Refresh.Content = T("刷新应用", "Refresh apps");
         var selection = Math.Max(0, Apps.SelectedIndex);
         Apps.ItemsSource = Apps.Items.Cast<Choice<AppInstance?>>().Where(c => c.Value != null)
@@ -83,7 +86,7 @@ public partial class PeerDiagnosticsView
         })
         {
             AutomationProperties.SetName(control, label);
-            control.ToolTip = label;
+            if (control != Apps) control.ToolTip = label;
         }
         if (_devices != null && IsVisible) { Try(LoadAddresses); Try(LoadHistory); }
         Pause();
@@ -294,6 +297,35 @@ public partial class PeerDiagnosticsView
         _ => T("正在重试", "retrying")
     };
 
+    private string SamplingSummary(bool active, bool connected, PeerPhase phase)
+    {
+        var peer = !connected ? T("对端未连接", "No peer connected") : phase switch
+        {
+            PeerPhase.Connected => T("已直连", "Direct"),
+            PeerPhase.SummaryOnly => T("仅摘要", "Summaries only"),
+            _ => T("对端待确认", "Peer unconfirmed")
+        };
+        if (!active)
+        {
+            var selection = FollowApp.IsChecked == true
+                ? T("更换应用前先关闭跟随。", "Turn off auto-start to change apps.")
+                : T("需要应用数据时，请在开始前刷新并选择。", "Refresh and select an app before starting to include it.");
+            return T("网络与整机性能", "Network and system performance") + " · " + peer + " · " + selection +
+                T("自动保存不会启动采样。进程流量需另开。",
+                    " Auto-save does not start sampling. Start process capture separately while sampling.");
+        }
+
+        var app = _samplingWithApp
+            ? T("观察应用已锁定", "App locked")
+            : T("未选应用，采样期间已锁定", "No app, selection locked");
+        var traffic = Traffic.Running ? T("进程流量采集中", "Process capture active")
+            : T("进程流量未在采集", "No process capture");
+        var mark = MarkChannel?.Ready == true && EnableKey.IsChecked == true
+            ? T("按钮仅标记本机，快捷键可请求对端标记。", "Buttons mark locally. The hotkey can request a peer mark.")
+            : T("按钮仅标记本机。", "Buttons mark locally only.");
+        return T("网络与整机性能", "Network and system performance") + $" · {app} · {traffic} · {peer}\n{mark}";
+    }
+
     private void Render()
     {
         var active = _monitor != null;
@@ -306,10 +338,11 @@ public partial class PeerDiagnosticsView
         Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");
         Monitor.IsEnabled = active || !connected;
         Stutter.IsEnabled = OtherEvent.IsEnabled = Mark.IsEnabled = ready;
-        Stutter.Visibility = Show(active);
-        ReviewHistory.Visibility = Show(!active);
+        Stutter.Visibility = OtherEvent.Visibility = Mark.Visibility = Mini.Visibility = Show(active);
+        GoToClips.Visibility = ReviewHistory.Visibility = Show(!active);
         Stutter.Content = _clip == null ? T("刚才卡了", "Stutter") : T("标记现在", "Mark now");
-        Mark.ToolTip = T("按当前时间标记所选事件", "Mark the chosen event at the current time");
+        Stutter.ToolTip = Mark.ToolTip = T("按当前时间在本机标记。联动请求请使用已授权的快捷键。",
+            "Mark locally at the current time. Use the authorized hotkey to request a peer mark.");
         ReplayTraffic.Visibility = ReplayMark.Visibility = Show(_replayRows != null);
         PeakTraffic.Visibility = StreamHere.Visibility = Show(_replayRows != null);
         PeakTraffic.IsEnabled = Traffic.Peak != null;
@@ -338,6 +371,8 @@ public partial class PeerDiagnosticsView
         Apps.IsEnabled = Refresh.IsEnabled = !active && FollowApp.IsChecked != true;
         FollowDuration.IsEnabled = FollowApp.IsChecked != true;
         FollowApp.IsEnabled = FollowApp.IsChecked == true || !active && !connected;
+        GoToFollow.IsEnabled = FollowApp.IsEnabled;
+        SamplingScope.Text = SamplingSummary(active, connected, status.Phase);
         Rolling.IsEnabled = latest != null;
         Setup.Visibility = Show(!connected);
         Pairing.Visibility = Show(connected);
@@ -534,13 +569,14 @@ public partial class PeerDiagnosticsView
             AppState.Responsive => T("窗口响应", "Responsive"), AppState.Hung => T("无响应", "Hung"),
             AppState.Exited => T("已退出", "Exited"), AppState.AbnormalExit => T("异常退出", "Nonzero exit"), _ => T("窗口 —", "Window —")
         };
-        static string Rate(long? v) => v.HasValue ? $"{v.Value / 1024d:F1}" : "—";
+        static string Rate(long? bytes) => bytes is { } value
+            ? $"{value * 8d / 1_000_000:F2} Mbps ({value / 1024d:F1} KiB/s)" : "—";
         var cpu = r.Cpu.HasValue ? $"{r.Cpu}%" : "—";
         var route = r.Route > 0 ? $" #{r.Route}" : "";
         var signal = r.Signal.HasValue ? $"  {r.Signal}%" : "";
         return $"{exit}{route}{signal}    " + T("网关 ", "GW ") + Latency(r.Gateway) +
             "\n" + T("公网 ", "Public ") + "A / B   " + Public(r) +
-            $"\n↓ {Rate(r.Down)}   ↑ {Rate(r.Up)} KiB/s" +
+            $"\n↓ {Rate(r.Down)}   ↑ {Rate(r.Up)}" +
             "\n" + T("整机 CPU ", "System CPU ") + cpu + "    " + T("调度 ", "Lag ") + Latency(r.Delay) + "    " + app;
     }
 }

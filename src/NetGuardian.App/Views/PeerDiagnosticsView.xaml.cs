@@ -231,11 +231,26 @@ public partial class PeerDiagnosticsView : UserControl
         }
     }
 
+    private void GoToFollowClick(object sender, RoutedEventArgs e)
+    {
+        FollowApp.BringIntoView();
+        FollowApp.Focus();
+    }
+
+    private void GoToClipsClick(object sender, RoutedEventArgs e)
+    {
+        HistoryTitle.BringIntoView();
+        if (Rolling.IsEnabled) Rolling.Focus();
+        else History.Focus();
+    }
+
     private void MonitorClick(object sender, RoutedEventArgs e)
     {
         if (_monitor == null) StartMonitoring();
         else StopMonitoring(announce: true);
     }
+
+    private bool _samplingWithApp;
 
     private async void StartMonitoring(AppInstance? automatic = null)
     {
@@ -255,7 +270,9 @@ public partial class PeerDiagnosticsView : UserControl
         var token = lifetime.Token;
         _writer = _journal == null ? null : new JournalWriter(_journal);
         PublishProgress();
-        var sampler = new PeerSampler(_wifi, automatic ?? (Apps.SelectedItem as Choice<AppInstance?>)?.Value) { SpeedTests = SpeedTests, Protocols = new() };
+        var app = automatic ?? (Apps.SelectedItem as Choice<AppInstance?>)?.Value;
+        _samplingWithApp = app.HasValue;
+        var sampler = new PeerSampler(_wifi, app) { SpeedTests = SpeedTests, Protocols = new() };
         _refresh.Start();
         Render();
         try
@@ -306,6 +323,7 @@ public partial class PeerDiagnosticsView : UserControl
             _drained = Task.WhenAll(_drained, _writer.StopAsync());
         _monitor?.Cancel();
         _monitor = null;
+        _samplingWithApp = false;
         PublishProgress();
         _latest = null;
         _refresh.Stop();
