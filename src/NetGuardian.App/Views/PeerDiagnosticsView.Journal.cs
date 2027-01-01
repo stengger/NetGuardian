@@ -43,7 +43,8 @@ public partial class PeerDiagnosticsView
         PastTen.Content = T("补标 10 秒前", "Mark 10 s ago");
         PastThirty.Content = T("补标 30 秒前", "Mark 30 s ago");
         SavePast.Content = T("补标指定时间", "Mark entered time");
-        ChooseTime.Content = SpecifyTime.Content = T("改用指定时间…", "Enter a time…");
+        ChooseTime.Content = T("指定本轮时间…", "Enter playback time…");
+        SpecifyTime.Content = T("按所选记录补标或补记串流…", "Mark or log stream in selected session…");
         UsePosition.Content = T("改用播放位置", "Use playback position");
         AutomationProperties.SetName(MarkTime, T("本地卡顿时间", "Local stutter time"));
         AutomationProperties.SetName(Sessions, T("选择采样记录", "Select sampling session"));
@@ -72,11 +73,30 @@ public partial class PeerDiagnosticsView
         Pause();
         _enteringTime = true;
         ReplayFeedback.Text = "";
+        var opening = !JournalPanel.IsExpanded;
         JournalPanel.IsExpanded = true;
         UpdateMarkButtons();
-        JournalPanel.BringIntoView();
-        if (MarkTime.IsEnabled) MarkTime.Focus();
-        else Sessions.Focus();
+        if (opening || !RefreshSessions.IsEnabled)
+        {
+            FocusReplayField(JournalPanel, JournalPanel, JournalPanel);
+            return;
+        }
+        FocusTimeEntry(sender == ChooseTime);
+    }
+
+    private void FocusTimeEntry(bool fromPlayback)
+    {
+        if (fromPlayback && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } point)
+        {
+            Sessions.SelectedItem = Sessions.Items.Cast<Choice<JournalSession>>()
+                .FirstOrDefault(item => item.Value.Id == point.Session);
+            if (SelectedSession != null)
+                MarkTime.Text = point.Frame.Local.At.ToLocalTime().ToString(TimeFormat, CultureInfo.InvariantCulture);
+            else if (Sessions.Items.Count > 0)
+                JournalInfo.Text = T("原采样记录不可用，请先选择其他记录。", "Session unavailable. Select another session.");
+        }
+        FocusReplayField(JournalPanel, JournalPanel, MarkTime.IsEnabled ? MarkTime : Sessions);
+        if (MarkTime.IsEnabled) MarkTime.SelectAll();
     }
 
     private void UsePositionClick(object sender, RoutedEventArgs e)
@@ -101,7 +121,9 @@ public partial class PeerDiagnosticsView
         EnteredTimeActions.Visibility = Show(!playback);
         ReplayMark.Visibility = ChooseTime.Visibility = SpecifyTime.Visibility = Show(playback);
         UsePosition.Visibility = Show(_replayRows != null && !playback);
-        ChooseTime.IsEnabled = SpecifyTime.IsEnabled = UsePosition.IsEnabled = !_savingPast;
+        ChooseTime.IsEnabled = !_savingPast && (!JournalPanel.IsExpanded || RefreshSessions.IsEnabled);
+        SpecifyTime.IsEnabled = !_savingPast && session != null;
+        UsePosition.IsEnabled = !_savingPast;
         if (playback && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } current)
         {
             var time = current.Frame.Local.At.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
@@ -115,7 +137,23 @@ public partial class PeerDiagnosticsView
         _markClock.IsEnabled = IsVisible && !_closed && !IsSamplingActive && (JournalPanel.IsExpanded || _replayRows != null);
     }
 
-    private async void JournalExpanded(object sender, RoutedEventArgs e) => await LoadSessionsAsync();
+    private async void JournalExpanded(object sender, RoutedEventArgs e)
+    {
+        var entering = _enteringTime;
+        var rows = _replayRows;
+        var load = LoadSessionsAsync();
+        var generation = _queryGeneration;
+        await load;
+        if (!entering || !CurrentQuery(generation)) return;
+        // 展开前列表还不可见。布局完成且焦点仍在展开标题时才接续，避免抢走其他控件的焦点。
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (CurrentQuery(generation) && _enteringTime && rows == _replayRows && RefreshSessions.IsEnabled &&
+                Sessions.Items.Count > 0 && Window.GetWindow(this) is { } owner &&
+                System.Windows.Input.FocusManager.GetFocusedElement(owner) == JournalPanel)
+                FocusTimeEntry(fromPlayback: true);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
     private async void RefreshJournal(object sender, RoutedEventArgs e) => await LoadSessionsAsync();
     private void JournalCollapsed(object sender, RoutedEventArgs e)
     {
@@ -171,7 +209,7 @@ public partial class PeerDiagnosticsView
         }
         finally
         {
-            if (CurrentQuery(generation)) RefreshSessions.IsEnabled = true;
+            if (CurrentQuery(generation)) { RefreshSessions.IsEnabled = true; UpdateMarkButtons(); }
         }
     }
 

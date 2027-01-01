@@ -185,6 +185,8 @@ public sealed class PeerFollowTests
                     _ = view.PollFollowAsync();
                     Assert.True(UiTransitionWait.UntilFrame(() => !view.FollowBusy, 3500));
                     Assert.False(view.IsSamplingActive);
+                    Assert.Contains("test.exe", view.AppIdentity.Text);
+                    Assert.DoesNotContain("PID", view.AppIdentity.Text);
                     active = [other];
                     _ = view.PollFollowAsync();
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Owner == SamplingOwner.Application,3500));

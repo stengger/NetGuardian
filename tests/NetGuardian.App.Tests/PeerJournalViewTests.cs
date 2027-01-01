@@ -71,6 +71,7 @@ public sealed class PeerJournalViewTests
                     var mini = Assert.IsType<PeerMiniWindow>(opened);
                     UiTransitionWait.Settle(mini);
                     DesktopFixture.Save(mini, $"journal-mini-{theme}.png");
+                    Assert.Contains("标记本机", mini.Mark.Content.ToString());
                     Assert.Contains("对端采样与保存未确认", mini.Details.Text);
                     Assert.Single(mini.Details.Text.Split('\n'), s => s.Contains("采样中"));
                     Assert.DoesNotContain("未建立直连或摘要通道", mini.Details.Text);
@@ -201,6 +202,10 @@ public sealed class PeerJournalViewTests
                     Assert.InRange(bottom, view.EventRows.ActualHeight, view.Scroll.ViewportHeight);
                     DesktopFixture.Save(window, $"events-{theme}-{english}.png");
                     Assert.False(view.MarkTime.IsVisible);
+                    view.Sessions.SelectedIndex = 0;
+                    Click(view.ChooseTime);
+                    Assert.Equal(1, view.Sessions.SelectedIndex);
+                    Click(view.UsePosition);
                     Click(view.SpecifyTime);
                     Assert.True(view.MarkTime.IsVisible);
                     Assert.False(view.ReplayMark.IsVisible);
@@ -228,6 +233,12 @@ public sealed class PeerJournalViewTests
                     Assert.Equal(1, view.Sessions.SelectedIndex);
                     Assert.False(replayMark.IsVisible);
                     Assert.True(view.SavePast.IsVisible);
+                    UiTransitionWait.Settle(window);
+                    var focused = System.Windows.Input.FocusManager.GetFocusedElement(window);
+                    Assert.True(view.MarkTime.IsKeyboardFocusWithin || focused == view.MarkTime,
+                        $"逻辑焦点：{(focused as FrameworkElement)?.Name}，时间选区：{view.MarkTime.SelectionLength}");
+                    Assert.Equal(view.MarkTime.Text, view.MarkTime.SelectedText);
+                    Assert.Contains(at.ToLocalTime().ToString("HH:mm:ss.fff"), view.MarkTime.Text);
                     view.MarkTime.Text = at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
                     view.MarkTime.BringIntoView();
                     UiTransitionWait.Settle(window);

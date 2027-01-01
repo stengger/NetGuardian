@@ -45,9 +45,9 @@
                 </WrapPanel>
                 <TextBlock x:Name="AppIdentity" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,8,4"/>
                 <TextBlock x:Name="SamplingScope" Style="{StaticResource Hint}" Margin="0,0,8,8"/>
-                <TextBlock x:Name="WriteOutcome" Style="{StaticResource OptionalNote}" AutomationProperties.LiveSetting="Polite"/>
-                <TextBlock x:Name="SaveWarning" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
-                <TextBlock x:Name="Notice" Style="{StaticResource OptionalNote}" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="WriteOutcome" Margin="0,0,0,6" Style="{StaticResource OptionalNote}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="SaveWarning" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="Notice" Margin="0,0,0,6" Style="{StaticResource OptionalNote}" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <Border Style="{DynamicResource SectionBorderStyle}" Background="{DynamicResource DashboardHeroBrush}" Padding="{DynamicResource WifiSummaryPadding}">
                     <StackPanel>
                         <DockPanel>
@@ -144,7 +144,7 @@
                             <Button x:Name="PeakTraffic" Click="ReplayTrafficClick" Visibility="Collapsed" Margin="0,8,8,0"/>
                             <Button x:Name="StreamHere" Click="RecordStreamClick" Visibility="Collapsed" Margin="0,8,0,0"/>
                         </WrapPanel>
-                        <TextBlock x:Name="ReplayFeedback" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="ReplayFeedback" Margin="0,6,0,0" Style="{StaticResource OptionalNote}" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </Border>
                 <views:PeerInsightsView x:Name="Insights"/>

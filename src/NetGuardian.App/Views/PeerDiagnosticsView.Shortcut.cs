@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.PeerDiagnostics;
@@ -129,14 +130,32 @@ public partial class PeerDiagnosticsView
         }
     }
 
-    private void ClipWritten(Clip clip, bool verified)
+    private int _verifiedClips, _partialClips, _unverifiedClips, _olderClips;
+
+    private void ShowWriteOutcome()
     {
-        WriteOutcome.Text = $"{clip.At.ToLocalTime():HH:mm:ss} · " +
-            (!verified ? T("已写入，核对未通过", "Written, verification failed") :
-                clip.Complete ? T("已保存并核对 1 个片段", "1 clip saved and verified") :
-                    T("已保存并核对 1 个片段，片段不完整", "1 partial clip saved and verified"));
-        if (!verified)
-            Notice.Text = T("片段已写入，但未能核对内容。", "The clip was written but could not be verified.");
+        var total = _verifiedClips + _unverifiedClips;
+        WriteOutcome.Text = total == 0 ? "" :
+            T($"累计写入 {total} 个片段 · 已核对 {_verifiedClips} 个", $"Clips written: {total} · Verified: {_verifiedClips}") +
+            (_partialClips > 0 ? T($"（含 {_partialClips} 个不完整片段）", $" ({_partialClips} partial)") : "") +
+            (_unverifiedClips > 0 ? T($" · 未能核对 {_unverifiedClips} 个", $" · Unverified: {_unverifiedClips}") : "") +
+            (_olderClips > 0 ? T($" · 含先前采样 {_olderClips} 个", $" · Earlier sessions: {_olderClips}") : "");
+        WriteOutcome.SetResourceReference(TextBlock.ForegroundProperty, _unverifiedClips > 0
+            ? "StatusWarningBrush" : "TextFillColorSecondaryBrush");
+    }
+
+    private void ClipWritten(Clip clip, int generation, bool verified)
+    {
+        // 旧轮次积压的片段也要核对并计数，但不能触发当前轮次的快捷键或对端回执。
+        if (verified)
+        {
+            _verifiedClips++;
+            if (!clip.Complete) _partialClips++;
+        }
+        else _unverifiedClips++;
+        if (generation != _samplingGeneration) _olderClips++;
+        ShowWriteOutcome();
+        if (generation != _samplingGeneration) return;
         if (clip.Kind == Marker.PeerStutter && _remoteMarks.Remove(clip.At, out var request) &&
             MarkChannel == request.Channel)
             request.Channel.Confirm(request.Id, verified);

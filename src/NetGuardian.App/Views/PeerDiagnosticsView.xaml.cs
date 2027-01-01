@@ -95,7 +95,7 @@ public partial class PeerDiagnosticsView : UserControl
             if (!Dispatcher.HasShutdownStarted)
                 Dispatcher.InvokeAsync(() =>
                 {
-                    if (!_closed && generation == _samplingGeneration) ClipWritten(clip, verified);
+                    if (!_closed) ClipWritten(clip, generation, verified);
                 });
         });
         InitializeComponent();
@@ -234,11 +234,8 @@ public partial class PeerDiagnosticsView : UserControl
 
     private void GoToPairClick(object sender, RoutedEventArgs e)
     {
-        Connection.BringIntoView();
-        if (Setup.IsVisible) FocusReplayField(Connection, Connection, Addresses);
-        else if (Accept.IsVisible) Accept.Focus();
-        else if (Output.IsVisible) Output.Focus();
-        else Disconnect.Focus();
+        UIElement field = Setup.IsVisible ? Addresses : Accept.IsVisible ? Accept : Output.IsVisible ? Output : Disconnect;
+        FocusReplayField(Connection, Connection, field);
     }
 
     private void GoToFollowClick(object sender, RoutedEventArgs e)
@@ -268,7 +265,8 @@ public partial class PeerDiagnosticsView : UserControl
         if (_monitor != null || _closed) return;
         Notice.Text = "";
         _samplingGeneration++;
-        WriteOutcome.Text = "";
+        _verifiedClips = _partialClips = _unverifiedClips = _olderClips = 0;
+        ShowWriteOutcome();
         ClearLinkedMarks();
         _applicationOwned = automatic.HasValue;
         _recorder = new();

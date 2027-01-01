@@ -225,6 +225,16 @@ public sealed class PeerShortcutTests
                     if (restart) Assert.Empty(view.KeyNotice.Text);
                     else Assert.Contains("已保存并核对", view.KeyNotice.Text);
                     Assert.Equal(2, Directory.GetFiles(path).Length);
+                    Assert.Contains("已核对 2 个", view.WriteOutcome.Text);
+                    Assert.Equal(restart, view.WriteOutcome.Text.Contains("先前采样"));
+                    view.Scroll.ScrollToTop();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"write-confirmed-{theme}.png");
+                    view.SetLanguage(true);
+                    Assert.Contains("Verified: 2", view.WriteOutcome.Text);
+                    if (restart) Toggle();
+                    Toggle();
+                    Assert.Empty(view.WriteOutcome.Text);
                 }
                 finally { view.Shutdown(); }
                 Assert.Equal(1, released);

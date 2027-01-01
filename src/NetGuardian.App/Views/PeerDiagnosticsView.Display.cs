@@ -16,6 +16,7 @@ public partial class PeerDiagnosticsView
     internal void SetLanguage(bool english)
     {
         _english = english;
+        ShowWriteOutcome();
         Traffic.SetLanguage(english);
         JournalLabels();
         ShortcutLabels();
@@ -302,9 +303,11 @@ public partial class PeerDiagnosticsView
     private void DescribeSampling()
     {
         var selected = Apps.SelectedItem as Choice<AppInstance?>;
-        var label = IsSamplingActive ? _samplingLabel : selected?.Value is null ? null : selected.Label;
+        var label = IsSamplingActive ? _samplingLabel :
+            FollowApp.IsChecked == true ? System.IO.Path.GetFileName(_targetPath) :
+            selected?.Value is null ? null : selected.Label;
         AppIdentity.Text = label == null ? "" : T("本机应用 · ", "Local app · ") + label;
-        AppIdentity.Visibility = Show(label != null);
+        AppIdentity.Visibility = Show(!string.IsNullOrEmpty(label));
         Apps.Visibility = Refresh.Visibility = ProcessLabel.Visibility = Show(Apps.IsEnabled);
         SamplingScope.Text = SamplingSummary(IsSamplingActive, _connection != null, ActiveStatus.Phase);
     }
@@ -441,11 +444,11 @@ public partial class PeerDiagnosticsView
         Source.SetResourceReference(TextBlock.ForegroundProperty, sourceBrush);
         var liveStatus = _clip == null && connected ? status : null;
         Summary.Text = Finding(frame);
-        if (active && _clip == null && !connected)
+        if (active && _clip == null)
         {
             var unknown = T("当前证据不足以判断远控故障", "Remote-control cause undetermined");
             if (frame == null) Summary.Text = T("正在采样 · 等待首条读数", "Sampling · Awaiting first reading");
-            else if (Summary.Text == unknown)
+            else if (!connected && Summary.Text == unknown)
             {
                 Summary.Text = T("采样中 · 卡顿时标记本机", "Sampling · Mark a stutter when it happens");
                 Source.Text += " · " + unknown;
@@ -485,14 +488,15 @@ public partial class PeerDiagnosticsView
         if (_mini != null)
         {
             _mini.Title = T("双端诊断 · 实时", "Peer diagnostics · Live");
-            _mini.Mark.Content = T("刚才卡了", "Stutter");
+            _mini.Mark.Content = T("刚才卡了 · 标记本机", "Stutter · Mark locally");
             _mini.Mark.IsEnabled = ready;
-            _mini.Details.Text = active ? Finding(liveFrame) +
+            _mini.Details.Text = active ? (liveFrame == null ? T("等待首条读数", "Awaiting first reading") : Finding(liveFrame)) +
                 (connected ? "\n" + PathText(liveFrame?.Direct, liveStatus: status) : "") + "\n" +
                 T("本机公网 ", "Local ") + Public(liveFrame?.Local) + "   ·   " + T("对端 ", "Peer ") + Public(liveFrame?.Direct?.Peer) +
-                "\n" + LocalStatus(compact: true) + "\n" + PeerStatus(liveLink, status.Observation, compact: true) +
-                (_unsaved.Count > 0 || _recorder.Pending > 0 ? "\n" + Progress.Text : "") :
+                "\n" + LocalStatus(compact: true) + "\n" + PeerStatus(liveLink, status.Observation, compact: true) :
                 LocalStatus(compact: true) + "\n" + PeerStatus(null, null, compact: true);
+            if (pendingClips > 0) _mini.Details.Text += "\n" + Progress.Text;
+            if (_unverifiedClips > 0) _mini.Details.Text += "\n" + WriteOutcome.Text;
         }
     }
 
