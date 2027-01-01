@@ -99,6 +99,7 @@ public partial class PeerDiagnosticsView : UserControl
                 });
         });
         InitializeComponent();
+        Apps.SelectionChanged += (_, _) => DescribeSampling();
         SetLanguage(false);
         _markClock.Tick += (_, _) => UpdateMarkButtons();
         _followTimer.Tick += async (_, _) => await PollFollowAsync();
@@ -231,6 +232,15 @@ public partial class PeerDiagnosticsView : UserControl
         }
     }
 
+    private void GoToPairClick(object sender, RoutedEventArgs e)
+    {
+        Connection.BringIntoView();
+        if (Setup.IsVisible) FocusReplayField(Connection, Connection, Addresses);
+        else if (Accept.IsVisible) Accept.Focus();
+        else if (Output.IsVisible) Output.Focus();
+        else Disconnect.Focus();
+    }
+
     private void GoToFollowClick(object sender, RoutedEventArgs e)
     {
         FollowApp.BringIntoView();
@@ -250,13 +260,15 @@ public partial class PeerDiagnosticsView : UserControl
         else StopMonitoring(announce: true);
     }
 
-    private bool _samplingWithApp;
+    private AppInstance? _samplingApp;
+    private string? _samplingLabel;
 
     private async void StartMonitoring(AppInstance? automatic = null)
     {
         if (_monitor != null || _closed) return;
         Notice.Text = "";
         _samplingGeneration++;
+        WriteOutcome.Text = "";
         ClearLinkedMarks();
         _applicationOwned = automatic.HasValue;
         _recorder = new();
@@ -271,7 +283,11 @@ public partial class PeerDiagnosticsView : UserControl
         _writer = _journal == null ? null : new JournalWriter(_journal);
         PublishProgress();
         var app = automatic ?? (Apps.SelectedItem as Choice<AppInstance?>)?.Value;
-        _samplingWithApp = app.HasValue;
+        _samplingApp = app;
+        _samplingLabel = app is { } instance
+            ? Apps.Items.Cast<Choice<AppInstance?>>().FirstOrDefault(item => item.Value == instance)?.Label
+                ?? $"{Path.GetFileName(_targetPath)} · PID {instance.Pid}"
+            : null;
         var sampler = new PeerSampler(_wifi, app) { SpeedTests = SpeedTests, Protocols = new() };
         _refresh.Start();
         Render();
@@ -323,7 +339,8 @@ public partial class PeerDiagnosticsView : UserControl
             _drained = Task.WhenAll(_drained, _writer.StopAsync());
         _monitor?.Cancel();
         _monitor = null;
-        _samplingWithApp = false;
+        _samplingApp = null;
+        _samplingLabel = null;
         PublishProgress();
         _latest = null;
         _refresh.Stop();
@@ -421,7 +438,7 @@ public partial class PeerDiagnosticsView : UserControl
                 try
                 {
                     if (process.MainWindowHandle != IntPtr.Zero && process.Id != Environment.ProcessId)
-                        choices.Add(($"{process.ProcessName} · {process.Id}", new AppInstance(process.Id, process.StartTime.ToUniversalTime().Ticks)));
+                        choices.Add(($"{process.ProcessName} · PID {process.Id}", new AppInstance(process.Id, process.StartTime.ToUniversalTime().Ticks)));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
@@ -758,6 +775,7 @@ public partial class PeerDiagnosticsView : UserControl
         ReplayFeedback.Text = "";
         _clip = clip;
         _replayRows = journalRows;
+        _enteringTime = false;
         Traffic.SetPeak(journalRows == null ? null : TrafficPeak.Find(journalRows));
         BindInsights();
         _compared = compared;

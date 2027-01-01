@@ -99,6 +99,7 @@ public sealed class PeerInsightsViewStreamTests
             Assert.Contains(english?"earlier":"峰值窗在前",edit.PreviewText.Text);
             Assert.Contains(english?"Local adapter <15 Mbps":"本机对应窗口上传 <15 Mbps",edit.PreviewText.Text);
             Assert.Contains("≥75 Mbps",edit.PreviewText.Text);
+            Press(view.SpecifyTime);
             view.MarkTime.Text = rows[0].Frame.Local.At.AddSeconds(-5).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff",
                 CultureInfo.InvariantCulture);
             Press(view.StreamPast);

@@ -131,6 +131,10 @@ public partial class PeerDiagnosticsView
 
     private void ClipWritten(Clip clip, bool verified)
     {
+        WriteOutcome.Text = $"{clip.At.ToLocalTime():HH:mm:ss} · " +
+            (!verified ? T("已写入，核对未通过", "Written, verification failed") :
+                clip.Complete ? T("已保存并核对 1 个片段", "1 clip saved and verified") :
+                    T("已保存并核对 1 个片段，片段不完整", "1 partial clip saved and verified"));
         if (!verified)
             Notice.Text = T("片段已写入，但未能核对内容。", "The clip was written but could not be verified.");
         if (clip.Kind == Marker.PeerStutter && _remoteMarks.Remove(clip.At, out var request) &&

@@ -12,14 +12,21 @@
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
+        <Style x:Key="OptionalNote" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <WrapPanel>
+            <Button x:Name="Stutter" Style="{DynamicResource PrimaryButtonStyle}" Click="MarkClick" Margin="0,0,8,6" />
             <Button x:Name="Monitor" Style="{DynamicResource PrimaryButtonStyle}" Click="MonitorClick" Margin="0,0,8,6" />
+            <Button x:Name="GoToPair" Click="GoToPairClick" Margin="0,0,8,6"/>
             <Button x:Name="ReviewHistory" Click="ReviewHistoryClick" Margin="0,0,8,6" />
             <Button x:Name="GoToClips" Click="GoToClipsClick" Margin="0,0,8,6"/>
-            <Button x:Name="Stutter" Click="MarkClick" Margin="0,0,8,6" />
+
             <ComboBox x:Name="OtherEvent" MinWidth="132" Margin="0,0,8,6"/>
             <Button x:Name="Mark" Click="MarkClick" Margin="0,0,8,6" />
             <Button x:Name="Mini" Click="MiniClick" Margin="0,0,8,6"/>
@@ -36,9 +43,11 @@
                     <Button x:Name="Refresh" Click="RefreshClick" Margin="0,0,8,6"/>
                     <Button x:Name="GoToFollow" Click="GoToFollowClick" Margin="0,0,8,6"/>
                 </WrapPanel>
+                <TextBlock x:Name="AppIdentity" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,8,4"/>
                 <TextBlock x:Name="SamplingScope" Style="{StaticResource Hint}" Margin="0,0,8,8"/>
+                <TextBlock x:Name="WriteOutcome" Style="{StaticResource OptionalNote}" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock x:Name="SaveWarning" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
-                <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="Notice" Style="{StaticResource OptionalNote}" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource StatusWarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <Border Style="{DynamicResource SectionBorderStyle}" Background="{DynamicResource DashboardHeroBrush}" Padding="{DynamicResource WifiSummaryPadding}">
                     <StackPanel>
                         <DockPanel>
@@ -121,12 +130,16 @@
                         </Expander>
                         <DockPanel x:Name="Playback" Margin="0,10,0,0">
                             <Button x:Name="Play" Click="PlayClick" />
-                            <Button x:Name="ReplayMark" Click="SavePastClick" Margin="8,0,0,0"/>
+
                             <Button x:Name="ReplayTraffic" Click="ReplayTrafficClick" Margin="8,0,0,0" Visibility="Collapsed"/>
                             <TextBlock x:Name="Position" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0"/>
                             <Slider x:Name="Seek" Margin="12,0,0,0" VerticalAlignment="Center" TickFrequency="1" IsSnapToTickEnabled="True"
                                     IsMoveToPointEnabled="True" ValueChanged="SeekChanged"/>
                         </DockPanel>
+                        <WrapPanel>
+                            <Button x:Name="ReplayMark" Click="SavePastClick" Margin="0,8,8,0"/>
+                            <Button x:Name="ChooseTime" Click="ChooseTimeClick" Margin="0,8,8,0"/>
+                        </WrapPanel>
                         <WrapPanel>
                             <Button x:Name="PeakTraffic" Click="ReplayTrafficClick" Visibility="Collapsed" Margin="0,8,8,0"/>
                             <Button x:Name="StreamHere" Click="RecordStreamClick" Visibility="Collapsed" Margin="0,8,0,0"/>
@@ -145,6 +158,10 @@
                         </WrapPanel>
                         <TextBlock x:Name="JournalInfo" Style="{StaticResource Hint}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
                         <WrapPanel>
+                            <Button x:Name="UsePosition" Click="UsePositionClick" Margin="0,0,8,6"/>
+                            <Button x:Name="SpecifyTime" Click="ChooseTimeClick" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <WrapPanel x:Name="EnteredTimeActions">
                             <Button x:Name="PastTen" Click="SavePastClick" Margin="0,0,8,6"/>
                             <Button x:Name="PastThirty" Click="SavePastClick" Margin="0,0,8,6"/>
                             <TextBox x:Name="MarkTime" Width="206" Margin="0,0,8,6" VerticalContentAlignment="Center"/>

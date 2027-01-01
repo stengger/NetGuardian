@@ -200,6 +200,10 @@ public sealed class PeerJournalViewTests
                     var bottom = view.EventRows.TranslatePoint(new Point(0, view.EventRows.ActualHeight), view.Scroll).Y;
                     Assert.InRange(bottom, view.EventRows.ActualHeight, view.Scroll.ViewportHeight);
                     DesktopFixture.Save(window, $"events-{theme}-{english}.png");
+                    Assert.False(view.MarkTime.IsVisible);
+                    Click(view.SpecifyTime);
+                    Assert.True(view.MarkTime.IsVisible);
+                    Assert.False(view.ReplayMark.IsVisible);
                     view.MarkTime.Text = "25:60:00";
                     Click(view.SavePast);
                     Assert.Empty(view.History.Items);
@@ -209,6 +213,7 @@ public sealed class PeerJournalViewTests
                     view.JournalPanel.IsExpanded = false;
                     var replayMark = Assert.IsType<Button>(view.FindName("ReplayMark"));
                     Assert.True(replayMark.IsVisible && replayMark.IsEnabled);
+                    Assert.Contains(at.ToLocalTime().ToString("HH:mm:ss.fff"), replayMark.Content.ToString());
                     view.Playback.BringIntoView();
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"replay-mark-{theme}-{english}.png");
@@ -218,10 +223,15 @@ public sealed class PeerJournalViewTests
                     Assert.Equal(at, savedPosition.At);
                     Assert.True(savedPosition.Complete);
                     Assert.Equal(20, view.Seek.Value);
-                    view.JournalPanel.IsExpanded = true;
+                    Click(view.ChooseTime);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Sessions.Items.Count == 2, 5000));
-                    view.Sessions.SelectedIndex = 1;
+                    Assert.Equal(1, view.Sessions.SelectedIndex);
+                    Assert.False(replayMark.IsVisible);
+                    Assert.True(view.SavePast.IsVisible);
                     view.MarkTime.Text = at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
+                    view.MarkTime.BringIntoView();
+                    UiTransitionWait.Settle(window);
+                    DesktopFixture.Save(window, $"specified-{theme}-{english}.png");
                     Click(view.SavePast);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 2, 4000), view.JournalInfo.Text);
                     Assert.False(replayMark.IsVisible);

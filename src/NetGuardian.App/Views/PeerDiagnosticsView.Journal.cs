@@ -18,6 +18,8 @@ public partial class PeerDiagnosticsView
     private DateTimeOffset _eventsThrough;
     private int _queryGeneration;
     private bool _savingPast;
+    private bool _enteringTime;
+    private bool MarkPlayback => _replayRows != null && !_enteringTime;
     private bool _limitedHistory, _damagedHistory;
     private DateTimeOffset? _peerAt;
     private long _peerSeen;
@@ -38,9 +40,11 @@ public partial class PeerDiagnosticsView
         StreamHere.Content = T("记录此刻串流","Note stream here");
         StreamPast.ToolTip = T("使用填写的本地时间打开实验记录。不会另存卡顿片段。",
             "Open the experiment at the entered local time. No stutter clip will be created.");
-        PastTen.Content = T("距今 10 秒", "10 s ago");
-        PastThirty.Content = T("距今 30 秒", "30 s ago");
-        SavePast.Content = T("补标卡顿", "Mark stutter");
+        PastTen.Content = T("补标 10 秒前", "Mark 10 s ago");
+        PastThirty.Content = T("补标 30 秒前", "Mark 30 s ago");
+        SavePast.Content = T("补标指定时间", "Mark entered time");
+        ChooseTime.Content = SpecifyTime.Content = T("改用指定时间…", "Enter a time…");
+        UsePosition.Content = T("改用播放位置", "Use playback position");
         AutomationProperties.SetName(MarkTime, T("本地卡顿时间", "Local stutter time"));
         AutomationProperties.SetName(Sessions, T("选择采样记录", "Select sampling session"));
         JournalHelp.Text = T("选择一轮记录，输入本地时间（年-月-日 时:分:秒）或在回放进度条旁补标。仅保留前 20 秒、后 10 秒内已有的数据。",
@@ -62,6 +66,28 @@ public partial class PeerDiagnosticsView
         if (!_closed && _experiments != null && _journal != null) Insights.OpenBaselines();
     }
 
+    private void ChooseTimeClick(object sender, RoutedEventArgs e)
+    {
+        if (_savingPast || _replayRows == null) return;
+        Pause();
+        _enteringTime = true;
+        ReplayFeedback.Text = "";
+        JournalPanel.IsExpanded = true;
+        UpdateMarkButtons();
+        JournalPanel.BringIntoView();
+        if (MarkTime.IsEnabled) MarkTime.Focus();
+        else Sessions.Focus();
+    }
+
+    private void UsePositionClick(object sender, RoutedEventArgs e)
+    {
+        if (_savingPast || _replayRows == null) return;
+        _enteringTime = false;
+        UpdateMarkButtons();
+        ReplayMark.BringIntoView();
+        ReplayMark.Focus();
+    }
+
     private void UpdateMarkButtons()
     {
         var now = DateTimeOffset.UtcNow;
@@ -70,6 +96,17 @@ public partial class PeerDiagnosticsView
         var first = session?.First.Frame.Local.At ?? (active ? _liveRow?.Started : null);
         var last = active ? _liveRow?.Frame.Local.At ?? session?.Last.Frame.Local.At : session?.Last.Frame.Local.At;
         bool CanMark(DateTimeOffset at) => !_savingPast && at >= first && at <= last;
+        var playback = MarkPlayback;
+        Play.IsEnabled = Seek.IsEnabled = !_savingPast && Seek.Maximum > 0;
+        EnteredTimeActions.Visibility = Show(!playback);
+        ReplayMark.Visibility = ChooseTime.Visibility = SpecifyTime.Visibility = Show(playback);
+        UsePosition.Visibility = Show(_replayRows != null && !playback);
+        ChooseTime.IsEnabled = SpecifyTime.IsEnabled = UsePosition.IsEnabled = !_savingPast;
+        if (playback && _replayRows?.ElementAtOrDefault((int)Seek.Value) is { } current)
+        {
+            var time = current.Frame.Local.At.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            ReplayMark.Content = T($"补标播放位置 · {time}", $"Mark playback · {time}");
+        }
         PastTen.IsEnabled = CanMark(now.AddSeconds(-10));
         PastThirty.IsEnabled = CanMark(now.AddSeconds(-30));
         StreamPast.IsEnabled = !_savingPast && session != null;
@@ -83,6 +120,7 @@ public partial class PeerDiagnosticsView
     private void JournalCollapsed(object sender, RoutedEventArgs e)
     {
         _queryGeneration++;
+        _enteringTime = false;
         Sessions.ItemsSource = null;
         UpdateMarkButtons();
     }
@@ -97,7 +135,7 @@ public partial class PeerDiagnosticsView
     {
         if (_journal is not { } journal || _closed || _savingPast) return;
         int generation = ++_queryGeneration;
-        var selected = SelectedSession?.Id;
+        var selected = SelectedSession?.Id ?? _replayRows?.FirstOrDefault()?.Session;
         var events = SystemEvents;
         var token = _shutdown.Token;
         Sessions.ItemsSource = null;
@@ -120,9 +158,11 @@ public partial class PeerDiagnosticsView
             _limitedHistory = result.Limited;
             Sessions.ItemsSource = result.Sessions.Select(s => new Choice<JournalSession>(
                 $"{s.First.Frame.Local.At.ToLocalTime():MM-dd HH:mm:ss} – {s.Last.Frame.Local.At.ToLocalTime():HH:mm:ss}  ·  {s.Rows.Length}", s)).ToArray();
-            Sessions.SelectedIndex = result.Sessions.Length == 0 ? -1 :
-                Math.Max(0, Array.FindIndex(result.Sessions, s => s.Id == selected));
+            var index = Array.FindIndex(result.Sessions, s => s.Id == selected);
+            var missing = _enteringTime && selected != null && index < 0 && result.Sessions.Length > 0;
+            Sessions.SelectedIndex = result.Sessions.Length == 0 || missing ? -1 : Math.Max(0, index);
             DescribeSession();
+            if (missing) JournalInfo.Text = T("原采样记录不可用，请先选择其他记录。", "Session unavailable. Select another session.");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) when (HistoryError(e))
@@ -283,6 +323,7 @@ public partial class PeerDiagnosticsView
         if (_closed || _savingPast || _history is not { } history || _journal is not { } journal) return;
         var now = DateTimeOffset.UtcNow;
         var replay = sender == ReplayMark;
+        if (replay != MarkPlayback || !replay && !JournalPanel.IsExpanded) return;
         var rows = replay ? _replayRows : null;
         var point = rows?.ElementAtOrDefault((int)Seek.Value);
         if (replay && point == null) return;
@@ -336,7 +377,8 @@ public partial class PeerDiagnosticsView
         var id = target ?? _writer!.Session;
         _savingPast = true;
         UpdateMarkButtons();
-        Sessions.IsEnabled = RefreshSessions.IsEnabled = SavePast.IsEnabled = PastTen.IsEnabled = PastThirty.IsEnabled = false;
+        Sessions.IsEnabled = RefreshSessions.IsEnabled = SavePast.IsEnabled = MarkTime.IsEnabled =
+            ReplaySession.IsEnabled = PastTen.IsEnabled = PastThirty.IsEnabled = false;
         feedback.Text = T("正在保存并核对片段…", "Saving and checking the clip…");
         try
         {
@@ -368,6 +410,7 @@ public partial class PeerDiagnosticsView
             LoadHistory(false);
             feedback.Text = confirmed.Complete ? T("已保存并核对卡顿片段。", "Stutter clip saved and checked.") :
                 T("已保存并核对，片段不完整。", "Saved and checked. Partial clip.");
+            feedback.Text += $" · {at.ToLocalTime():HH:mm:ss.fff}";
             if (replay) BindInsights();
             else ShowClip(confirmed);
         }
@@ -381,7 +424,7 @@ public partial class PeerDiagnosticsView
             if (!_closed)
             {
                 Sessions.IsEnabled = RefreshSessions.IsEnabled = true;
-                SavePast.IsEnabled = SelectedSession != null;
+                SavePast.IsEnabled = MarkTime.IsEnabled = ReplaySession.IsEnabled = SelectedSession != null;
                 UpdateMarkButtons();
                 if (generation != _queryGeneration && JournalPanel.IsExpanded && IsVisible) await LoadSessionsAsync();
             }

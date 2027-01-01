@@ -64,6 +64,12 @@ public sealed class PeerPreparationTests
                     view.SetApplicationChoices([(appName, app), ("Other", new AppInstance(456, 102))]);
                     Assert.Equal(2, view.Apps.SelectedIndex);
                     Assert.Equal(appName, view.Apps.ToolTip);
+                    Assert.Contains(appName, view.AppIdentity.Text);
+                    Assert.DoesNotContain(english ? "Refresh and select" : "请在开始前刷新", scope.Text);
+                    view.GoToPair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    UiTransitionWait.Settle(window);
+                    Assert.InRange(view.Addresses.TranslatePoint(new Point(), view.Scroll).Y, -1, view.Scroll.ViewportHeight - view.Addresses.ActualHeight);
+                    DesktopFixture.Save(window, $"pair-entry-{theme}-{english}.png");
                     view.GoToFollow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     UiTransitionWait.Settle(window);
                     Assert.InRange(view.FollowApp.TranslatePoint(new Point(), view.Scroll).Y, -1, view.Scroll.ViewportHeight);
@@ -75,6 +81,12 @@ public sealed class PeerPreparationTests
                     Assert.True(UiTransitionWait.UntilFrame(() => view.Stutter.IsEnabled, 3500));
                     Assert.False(view.Apps.IsEnabled);
                     Assert.False(view.Refresh.IsEnabled);
+                    Assert.False(view.GoToFollow.IsVisible);
+                    Assert.True(view.AppIdentity.IsVisible);
+                    Assert.Contains(appName, view.AppIdentity.Text);
+                    Assert.Same(view.FindResource("PrimaryButtonStyle"), view.Stutter.Style);
+                    Assert.Same(view.FindResource("SecondaryButtonStyle"), view.Monitor.Style);
+                    Assert.Contains(english ? "Sampling" : "采样中", view.Summary.Text);
                     Assert.Contains(english ? "local" : "本机", scope.Text);
                     Assert.Contains(english ? "locked" : "已锁定", scope.Text);
                     Assert.Contains("1.00 Mbps", view.LocalText.Text);

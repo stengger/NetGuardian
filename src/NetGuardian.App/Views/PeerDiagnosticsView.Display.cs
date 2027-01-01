@@ -11,6 +11,8 @@ namespace NetGuardian.App.Views;
 
 public partial class PeerDiagnosticsView
 {
+    private string? _monitorStyle;
+
     internal void SetLanguage(bool english)
     {
         _english = english;
@@ -30,7 +32,7 @@ public partial class PeerDiagnosticsView
         GoToClips.Content = T("本轮与已存片段", "Session & clips");
         GoToClips.ToolTip = T("本轮内存保留最近 30 分钟，已保存片段另列。", "Last 30 minutes in memory and separately saved clips.");
         GoToFollow.Content = T("跟随设置", "Auto-start");
-        ReplayMark.Content = T("补标这一刻", "Mark here");
+        GoToPair.Content = T("配对另一台设备", "Pair a device");
         ReplayTraffic.Content = T("本秒排行", "Rank here");
         ReplayTraffic.ToolTip = T("暂停回放，查看选中这一秒的本机进程收发排行。",
             "Pause replay and show local process traffic for this second.");
@@ -297,6 +299,16 @@ public partial class PeerDiagnosticsView
         _ => T("正在重试", "retrying")
     };
 
+    private void DescribeSampling()
+    {
+        var selected = Apps.SelectedItem as Choice<AppInstance?>;
+        var label = IsSamplingActive ? _samplingLabel : selected?.Value is null ? null : selected.Label;
+        AppIdentity.Text = label == null ? "" : T("本机应用 · ", "Local app · ") + label;
+        AppIdentity.Visibility = Show(label != null);
+        Apps.Visibility = Refresh.Visibility = ProcessLabel.Visibility = Show(Apps.IsEnabled);
+        SamplingScope.Text = SamplingSummary(IsSamplingActive, _connection != null, ActiveStatus.Phase);
+    }
+
     private string SamplingSummary(bool active, bool connected, PeerPhase phase)
     {
         var peer = !connected ? T("对端未连接", "No peer connected") : phase switch
@@ -309,13 +321,15 @@ public partial class PeerDiagnosticsView
         {
             var selection = FollowApp.IsChecked == true
                 ? T("更换应用前先关闭跟随。", "Turn off auto-start to change apps.")
-                : T("需要应用数据时，请在开始前刷新并选择。", "Refresh and select an app before starting to include it.");
+                : Apps.SelectedItem is Choice<AppInstance?> { Value: not null }
+                    ? T("将同时记录所选应用。", "Selected app included.")
+                    : T("需要应用数据时，请在开始前刷新并选择。", "Refresh and select an app before starting to include it.");
             return T("网络与整机性能", "Network and system performance") + " · " + peer + " · " + selection +
                 T("自动保存不会启动采样。进程流量需另开。",
                     " Auto-save does not start sampling. Start process capture separately while sampling.");
         }
 
-        var app = _samplingWithApp
+        var app = _samplingApp.HasValue
             ? T("观察应用已锁定", "App locked")
             : T("未选应用，采样期间已锁定", "No app, selection locked");
         var traffic = Traffic.Running ? T("进程流量采集中", "Process capture active")
@@ -335,15 +349,23 @@ public partial class PeerDiagnosticsView
         Traffic.Refresh(active && !_closed ? _writer?.Session : null);
         var latest = _recorder.Latest;
         var ready = active && latest != null;
-        Monitor.Content = active ? T("停止诊断", "Stop") : T("独立监测", "Start locally");
+        var style = active || connected ? "SecondaryButtonStyle" : "PrimaryButtonStyle";
+        if (_monitorStyle != style)
+        {
+            _monitorStyle = style;
+            Monitor.SetResourceReference(StyleProperty, style);
+        }
+        Monitor.Content = active ? T("停止采样", "Stop sampling") : T("开始本机采样", "Start local sampling");
+        GoToPair.Visibility = Show(!active || connected);
+        GoToPair.Content = connected ? T("查看配对", "Pairing") : T("配对另一台设备", "Pair a device");
         Monitor.IsEnabled = active || !connected;
         Stutter.IsEnabled = OtherEvent.IsEnabled = Mark.IsEnabled = ready;
         Stutter.Visibility = OtherEvent.Visibility = Mark.Visibility = Mini.Visibility = Show(active);
         GoToClips.Visibility = ReviewHistory.Visibility = Show(!active);
-        Stutter.Content = _clip == null ? T("刚才卡了", "Stutter") : T("标记现在", "Mark now");
+        Stutter.Content = _clip == null ? T("刚才卡了 · 标记本机", "Stutter · Mark locally") : T("标记本机现在", "Mark live local time");
         Stutter.ToolTip = Mark.ToolTip = T("按当前时间在本机标记。联动请求请使用已授权的快捷键。",
             "Mark locally at the current time. Use the authorized hotkey to request a peer mark.");
-        ReplayTraffic.Visibility = ReplayMark.Visibility = Show(_replayRows != null);
+        ReplayTraffic.Visibility = Show(_replayRows != null);
         PeakTraffic.Visibility = StreamHere.Visibility = Show(_replayRows != null);
         PeakTraffic.IsEnabled = Traffic.Peak != null;
         PeakTraffic.Content = Traffic.Peak is { } peak
@@ -362,8 +384,9 @@ public partial class PeerDiagnosticsView
                 ? T("旧片段暂时无法清理，请检查文件占用或目录权限。", "Cannot clean up older clips. Check file locks and folder access.")
                 : "";
         SaveWarning.Visibility = Show(!string.IsNullOrEmpty(SaveWarning.Text));
-        Progress.Text = _unsaved.Failed ? T("写入失败 · 待保存 ", "Write failed · Pending ") + _unsaved.Count :
-            _unsaved.Count > 0 ? T("正在写入 ", "Saving ") + _unsaved.Count :
+        var pendingClips = _unsaved.Count + _recorder.Pending;
+        Progress.Text = _unsaved.Failed ? T("写入失败 · 待保存 ", "Write failed · Pending ") + pendingClips :
+            _unsaved.Count > 0 ? T("写入中 · 待保存 ", "Saving · Pending ") + pendingClips :
             _recorder.Pending > 0 ? T("采集中 · 待保存 ", "Capturing · Pending ") + _recorder.Pending :
             Owner == SamplingOwner.Application ? T("应用跟随采样中", "App sampling") :
             _mcpOwner != null ? T("AI 独立采样中", "AI sampling") :
@@ -371,8 +394,9 @@ public partial class PeerDiagnosticsView
         Apps.IsEnabled = Refresh.IsEnabled = !active && FollowApp.IsChecked != true;
         FollowDuration.IsEnabled = FollowApp.IsChecked != true;
         FollowApp.IsEnabled = FollowApp.IsChecked == true || !active && !connected;
+        GoToFollow.Visibility = Show(!active || FollowApp.IsChecked == true);
         GoToFollow.IsEnabled = FollowApp.IsEnabled;
-        SamplingScope.Text = SamplingSummary(active, connected, status.Phase);
+        DescribeSampling();
         Rolling.IsEnabled = latest != null;
         Setup.Visibility = Show(!connected);
         Pairing.Visibility = Show(connected);
@@ -389,14 +413,13 @@ public partial class PeerDiagnosticsView
         CheckCode.Text = status.Code ?? "";
         CheckCode.Visibility = Accept.Visibility = Reject.Visibility = Show(confirm);
         Live.Visibility = Playback.Visibility = Show(_clip != null);
-        Play.IsEnabled = Seek.IsEnabled = Seek.Maximum > 0;
         // 实时视图由同一份 ActiveStatus 派生唯一链路快照，确保主区、状态栏与置顶小窗在状态切换时完全一致，绝不混显旧 RTT。
         var liveLink = connected && status.Phase is PeerPhase.Connected or PeerPhase.SummaryOnly ? status.Link : null;
         var liveFrame = !active ? null : latest != null ? new Frame(latest.Local, liveLink) : null;
         var frame = _clip == null ? liveFrame : CurrentReplayFrame();
         var link = frame?.Direct;
         var peer = link?.Peer;
-        Source.Text = _clip == null ? (connected ? Phase(status) : active ? T("独立监测 · 未知", "Local monitoring · Unknown") : T("双端诊断", "Peer diagnostics"))
+        Source.Text = _clip == null ? (connected ? Phase(status) : active ? LocalStatus(compact: true) : T("双端诊断", "Peer diagnostics"))
             : (_clip.Trigger is { } trigger ? TriggerLabel(trigger) :
                 (_clip.Kind is Marker.Rolling or Marker.AiStutter or Marker.PeerStutter ? "" : T("用户标记 · ", "Reported · ")) + EventLabel(_clip.Kind)) +
               (_clip.Kind != Marker.Rolling && !_clip.Complete ? T(" · 片段不完整", " · Partial") : "") +
@@ -418,6 +441,16 @@ public partial class PeerDiagnosticsView
         Source.SetResourceReference(TextBlock.ForegroundProperty, sourceBrush);
         var liveStatus = _clip == null && connected ? status : null;
         Summary.Text = Finding(frame);
+        if (active && _clip == null && !connected)
+        {
+            var unknown = T("当前证据不足以判断远控故障", "Remote-control cause undetermined");
+            if (frame == null) Summary.Text = T("正在采样 · 等待首条读数", "Sampling · Awaiting first reading");
+            else if (Summary.Text == unknown)
+            {
+                Summary.Text = T("采样中 · 卡顿时标记本机", "Sampling · Mark a stutter when it happens");
+                Source.Text += " · " + unknown;
+            }
+        }
         Transport.Text = PathText(link, _compared, liveStatus);
         LocalTitle.Text = T("本机", "Local") + Clock(frame?.Local);
         // 旧摘要仅在租约有效且距上次收到不超过 30 秒时作历史参考展示，绝不进入实时故障判断或回放记录。
@@ -446,7 +479,7 @@ public partial class PeerDiagnosticsView
         {
             var offset = (frame.Local.At - _clip.At).TotalSeconds;
             Position.Text = _replayRows == null ? $"{offset:+0;-0;0} s   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}" :
-                $"{frame.Local.At.ToLocalTime():HH:mm:ss}   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}";
+                $"{frame.Local.At.ToLocalTime():HH:mm:ss.fff}   ·   {Seek.Value + 1:0} / {_clip.Frames.Length}";
         }
         if (_witness != null) RenderWitness();
         if (_mini != null)
