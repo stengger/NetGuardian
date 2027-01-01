@@ -14,8 +14,13 @@ internal static class TrayMonitorPresenter
         if (tray.Text != text) tray.Text = text;
         menu.StatusText = state.ActivityText;
         AutomationProperties.SetHelpText(menu, state.Hint);
-        foreach (var key in new[] { "ShowWindow", "CheckNow", "StartMonitor", "Stop", "Exit" })
+        foreach (var key in new[] { "ShowWindow", "CheckNow", "StartMonitor", "Stop" })
             menu.GetCommand(key).Header = localizer.T(key);
+        var exit = menu.GetCommand("Exit");
+        exit.Header = localizer.T("TrayExitApp");
+        exit.ToolTip = localizer.T(state.ManageBackground ? "TrayExitBackground" :
+            state.CanStop ? "TrayExitForeground" : "TrayExitScope");
+        AutomationProperties.SetHelpText(exit, (string)exit.ToolTip);
         var start = menu.GetCommand("StartMonitor");
         start.IsEnabled = state.CanStart;
         start.ToolTip = state.Hint;

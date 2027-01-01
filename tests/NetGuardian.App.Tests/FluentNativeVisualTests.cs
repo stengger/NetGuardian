@@ -29,6 +29,9 @@ public sealed class FluentNativeVisualTests
             var subtitle = (TextBlock)window.FindName("SidebarBrandSubtitle");
             var navigation = (PanelNavigationView)window.FindName("RootNavigation");
             Assert.True(navigation.IsPaneOpen);
+            Assert.False(subtitle.IsVisible);
+            DesktopFixture.Layout(window, 960, 660);
+            UiTransitionWait.Settle(window);
             Assert.Equal("Network guardian", subtitle.Text);
             Assert.Equal(TextTrimming.CharacterEllipsis, subtitle.TextTrimming);
             Assert.Equal(subtitle.Text, subtitle.ToolTip);

@@ -2466,6 +2466,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             SidebarDownloadSpeedText.Text = SidebarUploadSpeedText.Text = "—";
             SidebarDownloadUnitText.Text = SidebarUploadUnitText.Text = "";
             SidebarCompactDownloadText.Text = SidebarCompactUploadText.Text = "—";
+            ShortUpload.Text = "↑ —";
+            ShortDownload.Text = "↓ —";
             SetTrafficTooltips($"{_localizer.T("TrafficAwaitingSample")}\n{scope}");
             DrawSidebarSpeedLines();
             return;
@@ -2479,13 +2481,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SetRateText(SidebarUploadSpeedText, SidebarUploadUnitText, uploadBytesPerSecond);
         SidebarCompactDownloadText.Text = FormatRateCompact(downloadBytesPerSecond);
         SidebarCompactUploadText.Text = FormatRateCompact(uploadBytesPerSecond);
+        ShortUpload.Text = $"↑ {FormatRate(uploadBytesPerSecond)}";
+        ShortDownload.Text = $"↓ {FormatRate(downloadBytesPerSecond)}";
         SetTrafficTooltips($"↑ {FormatRate(uploadBytesPerSecond)}   ↓ {FormatRate(downloadBytesPerSecond)}\n{string.Format(_localizer.T("TrafficSampledInterfaces"), rate.SampledInterfaces, rate.CurrentInterfaces)}\n{scope}");
         DrawSidebarSpeedLines();
     }
 
     private void SetTrafficTooltips(string text)
     {
-        foreach (var card in new[] { SidebarSpeedCard, SidebarSpeedCompact })
+        foreach (var card in new[] { SidebarSpeedCard, SidebarSpeedCompact, ShortTraffic })
         {
             if (card.ToolTip is ToolTip { Content: TextBlock content }) content.Text = text;
             else card.ToolTip = new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 320 } };

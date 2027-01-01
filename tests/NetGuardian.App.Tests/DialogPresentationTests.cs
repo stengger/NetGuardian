@@ -48,6 +48,7 @@ public sealed class DialogPresentationTests
                     dialog.UpdateLayout();
                     Assert.Equal(((SolidColorBrush)owner.FindResource("DisabledTextBrush")).Color, ((SolidColorBrush)primary.Foreground).Color);
                     var chrome = (Border)primary.Template.FindName("Chrome", primary);
+                    Assert.Equal(((SolidColorBrush)owner.FindResource("CardStrokeColorDefaultBrush")).Color, ((SolidColorBrush)chrome.BorderBrush).Color);
                     Assert.Equal(((SolidColorBrush)owner.FindResource("DisabledControlBrush")).Color, ((SolidColorBrush)chrome.Background).Color);
                     DesktopFixture.Save(dialog, $"{(dialog == form ? "form" : "confirmation")}-{theme}-disabled.png");
                 }

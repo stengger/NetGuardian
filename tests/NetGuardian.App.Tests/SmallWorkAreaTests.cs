@@ -75,6 +75,55 @@ public sealed class SmallWorkAreaTests
         });
     }
 
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light, "en-US")]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark, "zh-CN")]
+    public void 短窗全部入口和设置同时可见且恢复高度还原流量卡(Wpf.Ui.Appearance.ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            var text = new Localizer();
+            text.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, text);
+            PanelNavigationPresenter.Show(window, "PolicyPanel", text);
+            var nav = (PanelNavigationView)window.FindName("RootNavigation");
+            foreach (var direction in new[] { "Upload", "Download" })
+            {
+                ((TextBlock)window.FindName($"Sidebar{direction}SpeedText")).Text = "999.9";
+                ((TextBlock)window.FindName($"Sidebar{direction}UnitText")).Text = "MiB/s";
+            }
+            ((TextBlock)window.FindName("SidebarCompactUploadText")).Text = "999Mi";
+            ((TextBlock)window.FindName("SidebarCompactDownloadText")).Text = "999Mi";
+            ((TextBlock)window.FindName("ShortUpload")).Text = "↑ 999.9 MiB/s";
+            ((TextBlock)window.FindName("ShortDownload")).Text = "↓ 999.9 MiB/s";
+            ((Button)window.FindName("PauseRecoveryButton")).Content = text.T("PauseRecoveryOneHourButton");
+            ((TextBlock)window.FindName("PauseRecoveryStatusText")).Text = text.T("PauseRecoveryStatusNone");
+            foreach (var expanded in new[] { true, false })
+            {
+                nav.IsPaneOpen = expanded;
+                DesktopFixture.Layout(window, 960, 500);
+                UiTransitionWait.Settle(window);
+                DesktopFixture.Save(window, $"short-{theme}-{expanded}.png");
+                var traffic = (FrameworkElement)window.FindName(expanded ? "ShortTraffic" : "SidebarSpeedCompact");
+                Assert.True(traffic.IsVisible);
+                var top = traffic.TranslatePoint(new Point(), window).Y;
+                foreach (var item in nav.MenuItems.OfType<PanelNavigationItem>())
+                {
+                    var y = item.TranslatePoint(new Point(), window).Y;
+                    Assert.InRange(y, 72, top - item.ActualHeight + 1);
+                }
+                Assert.True(((FrameworkElement)window.FindName("SettingsNavButton")).IsVisible);
+            }
+            nav.IsPaneOpen = true;
+            DesktopFixture.Layout(window, 1180, 760);
+            UiTransitionWait.Settle(window);
+            Assert.True(((FrameworkElement)window.FindName("SidebarSpeedCard")).IsVisible);
+            Assert.False(((FrameworkElement)window.FindName("ShortTraffic")).IsVisible);
+        }, theme);
+    }
+
     [Fact]
     public void 短窗口的流量区不覆盖滚动后的导航项()
     {
@@ -86,7 +135,9 @@ public sealed class SmallWorkAreaTests
             DesktopFixture.Layout(window, 960, 500);
             var item = (FrameworkElement)window.FindName("WifiNavButton");
             item.BringIntoView(); window.UpdateLayout();
-            var card = (FrameworkElement)window.FindName("SidebarSpeedCard");
+            var card = (FrameworkElement)window.FindName("ShortTraffic");
+            Assert.True(card.IsVisible);
+            Assert.False(((FrameworkElement)window.FindName("SidebarSpeedCard")).IsVisible);
             var itemBounds = item.TransformToAncestor(window).TransformBounds(new Rect(item.RenderSize));
             var cardBounds = card.TransformToAncestor(window).TransformBounds(new Rect(card.RenderSize));
             Assert.False(itemBounds.IntersectsWith(cardBounds), $"导航 {itemBounds} 与流量 {cardBounds} 重叠");

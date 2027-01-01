@@ -12,8 +12,19 @@ namespace NetGuardian.App.Presentation;
 // 保留 NavigationView 的视觉与键盘行为，只为现有面板维护选择，不实例化 Page。
 public sealed class PanelNavigationView : NavigationView
 {
+    public static readonly DependencyProperty IsShortPaneProperty = DependencyProperty.Register(
+        nameof(IsShortPane), typeof(bool), typeof(PanelNavigationView));
+
+    public bool IsShortPane => (bool)GetValue(IsShortPaneProperty);
+
     public PanelNavigationView()
     {
+        SizeChanged += (_, args) =>
+        {
+            var compact = args.NewSize.Height < 600;
+            if (compact != IsShortPane) SetValue(IsShortPaneProperty, compact);
+            if (args.HeightChanged && SelectedItem is PanelNavigationItem item) RevealSelected(item);
+        };
         SetResourceReference(StyleProperty, typeof(NavigationView));
         Loaded += (_, _) =>
         {
@@ -48,7 +59,16 @@ public sealed class PanelNavigationView : NavigationView
         previous?.NotifySelection(false);
         item.NotifySelection(true);
         OnSelectionChanged();
+        RevealSelected(item);
         return true;
+    }
+
+    private void RevealSelected(PanelNavigationItem item)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (item.IsVisible && ReferenceEquals(SelectedItem, item)) item.BringIntoView();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new PanelNavigationPeer(this);

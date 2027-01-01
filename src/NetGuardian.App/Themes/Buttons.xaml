@@ -47,6 +47,7 @@
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="InteractionLayer" Property="Opacity" Value="0" />
                                 <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource DisabledControlBrush}" />
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>

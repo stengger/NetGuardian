@@ -166,6 +166,9 @@ public sealed class GuardianHandoffTests
             DesktopFixture.Layout(window, width, height);
             UiTransitionWait.Settle(window);
             Assert.True(startup.IsVisible && startup.ActualHeight > 0 && startup.ActualWidth > 100);
+            Assert.False(((FrameworkElement)window.FindName("PolicyEditor")).IsEnabled);
+            Assert.True(button.IsEnabled);
+            Assert.InRange(button.TranslatePoint(new Point(0, button.ActualHeight), window).Y, 1, height - 50);
             DesktopFixture.Save(window, $"handoff-{theme}-{language}.png");
             var scroll = DesktopFixture.Descendants((Border)window.FindName("PolicyPanel")).OfType<ScrollViewer>().First();
             // 与手动滚动一致，让整行进入视区，等页面布局和滚动动画都稳定后再测量。

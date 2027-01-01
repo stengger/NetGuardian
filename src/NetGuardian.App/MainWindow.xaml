@@ -42,7 +42,7 @@
             <Grid Grid.Column="0">
                 <presentation:PanelNavigationView x:Name="RootNavigation" AutomationProperties.Name="NetGuardian" PaneDisplayMode="Left" IsPaneOpen="True" CompactPaneLength="56" OpenPaneLength="216" BorderBrush="Transparent" BorderThickness="0" SelectionChanged="RootNavigation_SelectionChanged" IsBackButtonVisible="Collapsed">
                     <presentation:PanelNavigationView.PaneHeader>
-                        <Grid x:Name="SidebarBrand">
+                        <Grid x:Name="SidebarBrand" Visibility="{Binding IsShortPane, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource InverseVisibility}, FallbackValue=Visible}">
                             <Grid.Style>
                                 <Style TargetType="Grid">
                                     <Setter Property="HorizontalAlignment" Value="Center" />
@@ -76,6 +76,16 @@
                         <GroupBox x:Name="SidebarTrafficHost" BorderThickness="0" Padding="0" AutomationProperties.Name="{Binding Text, ElementName=SidebarSpeedTitle}">
                             <GroupBox.Template><ControlTemplate TargetType="GroupBox"><ContentPresenter /></ControlTemplate></GroupBox.Template>
                             <Grid>
+                                <Grid Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
+                                <Border x:Name="ShortTraffic" MaxWidth="192" Visibility="{Binding IsShortPane, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="ShortUpload" Text="↑ —" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource SpeedUploadBrush}" Margin="2,0"/>
+                                            <TextBlock x:Name="ShortDownload" Text="↓ —" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource SpeedDownloadBrush}" Margin="2,0"/>
+                                        </StackPanel>
+                                    </Viewbox>
+                                </Border>
+                                <Grid Visibility="{Binding IsShortPane, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource InverseVisibility}, FallbackValue=Visible}">
                                 <Border x:Name="SidebarSpeedCard" Width="184" HorizontalAlignment="Center" Margin="0,4,0,8" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource CardStrokeBrush}" BorderThickness="{DynamicResource StrokeControlThickness}" CornerRadius="{DynamicResource CornerCard}" Padding="10,8" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
                                     <StackPanel>
                                         <TextBlock x:Name="SidebarSpeedTitle" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -104,9 +114,11 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border x:Name="SidebarSpeedCompact" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource InverseVisibility}, FallbackValue=Collapsed}" MaxWidth="56" HorizontalAlignment="Stretch" Margin="{DynamicResource SpacingEmptyCaption}" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
+                                </Grid>
+                                </Grid>
+                                <Border x:Name="SidebarSpeedCompact" Visibility="{Binding IsPaneOpen, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}, Converter={StaticResource InverseVisibility}, FallbackValue=Collapsed}" MaxWidth="56" HorizontalAlignment="Stretch" Margin="0" Background="Transparent" BorderThickness="0" Padding="{DynamicResource SpacingThinHorizontal}">
                                     <StackPanel>
-                                        <Grid Height="21">
+                                        <Grid Height="17">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="10" />
                                                 <ColumnDefinition Width="*" />
@@ -114,7 +126,7 @@
                                             <ui:SymbolIcon Symbol="ArrowUp16" Foreground="{DynamicResource SpeedUploadBrush}" FontSize="10" VerticalAlignment="Center" />
                                             <Viewbox Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock x:Name="SidebarCompactUploadText" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="{DynamicResource FontCaption}" FontWeight="SemiBold" VerticalAlignment="Center" /></Viewbox>
                                         </Grid>
-                                        <Grid Height="21">
+                                        <Grid Height="17">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="10" />
                                                 <ColumnDefinition Width="*" />
@@ -144,6 +156,10 @@
                                                 <Setter Property="Padding" Value="0,4" />
                                                 <Setter Property="Background" Value="Transparent" />
                                                 <Setter Property="HorizontalAlignment" Value="Center" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsShortPane, RelativeSource={RelativeSource AncestorType=presentation:PanelNavigationView}}" Value="True">
+                                                <Setter Property="Margin" Value="4,0,4,2" />
+                                                <Setter Property="Padding" Value="4,2" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -838,8 +854,13 @@
                                         </DockPanel>
                                         <ui:ToggleSwitch x:Name="ScheduledStartupCheckBox" MinHeight="{DynamicResource ToolbarControlHeight}" ContentTemplate="{StaticResource FormToggleLabelTemplate}" Checked="ScheduledStartup_Changed" Unchecked="ScheduledStartup_Changed" AutomationProperties.HelpText="{Binding Text, ElementName=ScheduledStartupStatusText}" />
                                         <TextBlock x:Name="ScheduledStartupStatusText" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" Margin="{DynamicResource SettingsHelpInset}" />
+                                        <DockPanel Margin="{DynamicResource SpacingBlockStart}">
+                                            <Button x:Name="PauseRecoveryButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Click="PauseRecovery_Click" Margin="{DynamicResource SpacingLeadingGap}" />
+                                            <TextBlock x:Name="PauseRecoveryStatusText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
+                                <StackPanel x:Name="PolicyEditor" IsEnabled="{Binding IsEnabled, ElementName=SavePolicyButton}">
                                 <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingFieldGap}">
                                     <StackPanel>
                                         <DockPanel Margin="{DynamicResource SpacingFieldGap}">
@@ -963,13 +984,10 @@
                                                 <ui:NumberBox x:Name="PrimaryFailbackIntervalBox" Minimum="5" Maximum="1440" ClearButtonEnabled="False" SpinButtonPlacementMode="Compact" AutomationProperties.LabeledBy="{Binding ElementName=PrimaryFailbackIntervalLabel}" />
                                             </StackPanel>
                                         </Grid>
-                                        <DockPanel Margin="{DynamicResource SpacingBlockStart}">
-                                            <Button x:Name="PauseRecoveryButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Click="PauseRecovery_Click" Margin="{DynamicResource SpacingLeadingGap}" />
-                                            <TextBlock x:Name="PauseRecoveryStatusText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        </DockPanel>
                                         <TextBlock x:Name="PolicyOpsTipText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="{DynamicResource FontCaption}" TextWrapping="Wrap" Margin="{DynamicResource SpacingBlockStart}" />
                                     </StackPanel>
                                 </Border>
+                                </StackPanel>
                                 <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingFieldGap}">
                                     <StackPanel>
                                         <DockPanel>

@@ -6,6 +6,10 @@ public sealed class Localizer
     {
         ["zh-CN"] = new()
         {
+            ["TrayExitScope"] = "关闭管理程序，不更改后台守护任务。",
+            ["TrayExitForeground"] = "退出将停止本窗口的前台监控。",
+            ["TrayExitBackground"] = "后台守护独立运行，退出管理程序不会停止它。",
+            ["TrayExitApp"] = "退出管理程序",
             ["ConfigDiffStale"] = "快照已变更，本次操作未执行。请核对刷新后的列表。",
             ["ConfigDiffRollPrompt"] = "历史已满，记录新快照将移除最早一份（{0}），无法恢复。继续记录？",
             ["ConfigDiffClearPrompt"] = "删除全部 {0} 份历史快照？固定基准不受影响。删除后无法恢复。",
@@ -1486,6 +1490,10 @@ public sealed class Localizer
         },
         ["en-US"] = new()
         {
+            ["TrayExitScope"] = "Closes this app without changing background tasks.",
+            ["TrayExitForeground"] = "Exiting stops monitoring in this app.",
+            ["TrayExitBackground"] = "The background guardian runs independently and will not be stopped.",
+            ["TrayExitApp"] = "Exit management app",
             ["ConfigDiffStale"] = "Snapshots changed. Nothing was written. Review the refreshed list.",
             ["ConfigDiffRollPrompt"] = "History is full. Recording will permanently remove the oldest snapshot ({0}). Continue?",
             ["ConfigDiffClearPrompt"] = "Delete all {0} history snapshots? The pinned baseline is unaffected. This cannot be undone.",

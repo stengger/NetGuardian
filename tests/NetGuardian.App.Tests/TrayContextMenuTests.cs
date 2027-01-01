@@ -40,6 +40,8 @@ public sealed class TrayContextMenuTests
             Assert.Equal(state.ActivityText, menu.StatusText);
             Assert.False(menu.GetCommand("StartMonitor").IsEnabled);
             Assert.Contains(state.Hint, menu.GetCommand("Stop").ToolTip!.ToString());
+            Assert.Equal(localizer.T("TrayExitApp"), menu.GetCommand("Exit").Header);
+            Assert.Equal(localizer.T("TrayExitBackground"), menu.GetCommand("Exit").ToolTip);
             Assert.Equal(localizer.T("ShowWindow"), menu.GetCommand("ShowWindow").Header);
             Assert.InRange(menu.ActualWidth, 220, 320);
             var surface = (Border)menu.Template.FindName("MenuSurface", menu);
