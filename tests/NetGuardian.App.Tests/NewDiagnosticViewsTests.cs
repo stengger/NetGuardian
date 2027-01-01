@@ -295,6 +295,7 @@ public sealed class NewDiagnosticViewsTests
             diffView.SetSnapshots(new() { PinnedBaseline = baseSnap,
                 History = Enumerable.Range(0, 10).Select(i => curSnap with { SnapshotId = i.ToString() }).ToList() }, localizer);
             diffView.ManageSnapshots.IsExpanded = true;
+            UiTransitionWait.Settle(window);
             DesktopFixture.Layout(window, 960, 500);
             Assert.True(diffView.ReplaceBaselineButton.IsVisible);
             Assert.False(diffView.SaveBaselineButton.IsVisible);
@@ -304,6 +305,10 @@ public sealed class NewDiagnosticViewsTests
             Assert.False(diffView.ClearHistoryButton.IsEnabled);
             Assert.False(diffView.ReplaceBaselineButton.IsEnabled);
             diffView.SetBusy(false);
+            diffView.SetSnapshots(new() { History = [curSnap] }, localizer);
+            Assert.Same(diffView.FindResource("SecondaryButtonStyle"), diffView.SaveBaselineButton.Style);
+            UiTransitionWait.Settle(window);
+            SaveAuditPng(window, auditDir, $"config-history-{theme}.png");
             window.MinWidth = minWidth;
             window.MinHeight = minHeight;
             DesktopFixture.Layout(window, 1180, 760);

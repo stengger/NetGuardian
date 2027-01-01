@@ -38,6 +38,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private readonly Func<PortalAuthConfig, PortalCredential?, Uri?, CancellationToken, Task<PortalTestFeedback>>? _testHandler;
 
     private readonly TextBlock _statusBanner = new() { TextWrapping = TextWrapping.Wrap };
+    private CancellationTokenSource? _operation;
     private readonly ComboBox _modeBox = new() { Name = "PortalModeInput" };
     private readonly ComboBox _strategyBox = new() { Name = "PortalStrategyInput" };
     private readonly TextBox _originBox = new() { Name = "PortalOriginInput" };
@@ -78,6 +79,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _ssid = ssid;
         _scope = machineScope is null ? "" : localizer.T(machineScope.Value ? "PortalShared" : "PortalPersonal");
         _initialConfig = existingConfig;
+        Closed += (_, _) => _operation?.Cancel();
         _hasExistingCredential = hasExistingCredential;
         _existingAccount = existingAccount;
         _detectHandler = detectHandler;
@@ -107,7 +109,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         if (needsCredentials) summary.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarningBrush");
         root.Children.Add(summary);
         var options = new StackPanel();
-        var modeRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 6) };
+        var modeRow = new Grid { Margin = new Thickness(0, 8, 0, 6) };
 
         _detectButton = new Wpf.Ui.Controls.Button
         {
@@ -119,9 +121,12 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _detectButton.SetResourceReference(StyleProperty, "DialogButtonStyle");
         _detectButton.IsEnabled = detectHandler is not null;
         _detectButton.Click += async (_, _) => await DetectAsync();
-        DockPanel.SetDock(_detectButton, Dock.Right);
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_modeBox, 1);
+        Grid.SetColumn(_detectButton, 2);
         _detectButton.Margin = new Thickness(8, 0, 0, 0);
-        modeRow.Children.Add(_detectButton);
 
         _modeBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalModeCredentials"), Tag = PortalAuthMode.CredentialsForm });
         _modeBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalModeConsent"), Tag = PortalAuthMode.OneClickConsent });
@@ -133,6 +138,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         AutomationProperties.SetLabeledBy(_modeBox, modeLabel);
         modeRow.Children.Add(modeLabel);
         modeRow.Children.Add(_modeBox);
+        modeRow.Children.Add(_detectButton);
         root.Children.Add(modeRow);
 
         _strategyBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalFillPlaceholder"), Tag = PortalFillStrategy.PlaceholderSubstitution });
@@ -272,9 +278,10 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         SetBusy(true, _localizer.T("PortalDetecting"), isError: false);
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var cts = _operation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var feedback = await _detectHandler(cts.Token);
             if (!IsVisible) return;
+            cts.Token.ThrowIfCancellationRequested();
             if (feedback.DiscoveredEntryUri is not null) _discoveredEntryUri = feedback.DiscoveredEntryUri;
 
             if (!feedback.Found || feedback.Inspection is null)
@@ -288,7 +295,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
             if (!string.IsNullOrWhiteSpace(info.LoginPath)) _loginPathBox.Text = info.LoginPath;
             if (!string.IsNullOrWhiteSpace(info.SubmitPath)) _submitPathBox.Text = info.SubmitPath;
             // 发现明文门户不能代替用户对明文传输的授权。
-            if (!info.IsHttps) _allowHttpCheck.IsChecked = false;
+            if (!info.IsHttps && !string.Equals(info.Origin, _initialConfig?.AllowedOrigin, StringComparison.OrdinalIgnoreCase))
+                _allowHttpCheck.IsChecked = false;
 
             _userSelectorBox.ItemsSource = info.UsernameCandidates.Select(c => c.Selector).ToArray();
             _passSelectorBox.ItemsSource = info.PasswordCandidates.Select(c => c.Selector).ToArray();
@@ -319,10 +327,12 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         }
         catch (Exception ex)
         {
+            if (!IsVisible) return;
             ShowBanner(ex.Message, isError: true);
         }
         finally
         {
+            _operation = null;
             SetBusy(false, null, isError: false);
         }
     }
@@ -347,7 +357,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
         if (!PortalAuthConfig.TryNormalizeOrigin(originText, allowHttp: true, out var parsedOrigin))
         {
-            ShowBanner(_localizer.T("PortalValidationFieldsRequired"), isError: true);
+            ShowBanner(_localizer.T("PortalOriginInvalid"), isError: true);
+            _originBox.Focus();
             return false;
         }
 
@@ -366,7 +377,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
             if (string.IsNullOrWhiteSpace(account))
             {
-                ShowBanner(_localizer.T("PortalValidationFieldsRequired"), isError: true);
+                ShowBanner(_localizer.T("PortalNeedAccount"), isError: true);
+                _accountBox.Focus();
                 return false;
             }
 
@@ -375,7 +387,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
                 if (!_hasExistingCredential || !PortalAuthConfig.IsValidCredentialId(credId)
                     || !string.Equals(account, _existingAccount, StringComparison.Ordinal))
                 {
-                    ShowBanner(_localizer.T("PortalValidationFieldsRequired"), isError: true);
+                    ShowBanner(_localizer.T("PortalNeedPassword"), isError: true);
+                    _passwordBox.Focus();
                     return false;
                 }
             }
@@ -417,10 +430,19 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
         if (!built.IsConfigurationValid())
         {
-            ShowBanner(_localizer.T("PortalValidationFieldsRequired"), isError: true);
+            _advanced.IsExpanded = true;
+            ShowBanner(_localizer.T("PortalAdvancedInvalid"), isError: true);
+            var selector = mode == PortalAuthMode.CredentialsForm && string.IsNullOrWhiteSpace(_userSelectorBox.Text) ? _userSelectorBox :
+                mode == PortalAuthMode.CredentialsForm && string.IsNullOrWhiteSpace(_passSelectorBox.Text) ? _passSelectorBox : _submitSelectorBox;
+            selector.Focus();
             return false;
         }
 
+        if (mode == PortalAuthMode.OneClickConsent && _initialConfig?.CredentialId is { Length: > 0 } &&
+            DialogPresentation.Show(this, _localizer.T("PortalModeConsent"),
+                string.Format(_localizer.T("PortalDropCredentials"), _ssid), _localizer.T("PortalModeConsent"),
+                _localizer.T("Cancel"), dangerous: true, defaultCancel: true) != Wpf.Ui.Controls.MessageBoxResult.Primary)
+            return false;
         config = built;
         return true;
     }
@@ -433,9 +455,10 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         SetBusy(true, _localizer.T("PortalTestingStatus"), isError: false);
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var cts = _operation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             var result = await _testHandler(draft, credential, _discoveredEntryUri, cts.Token);
             if (!IsVisible) return;
+            cts.Token.ThrowIfCancellationRequested();
             if (!result.Success)
             {
                 ShowBanner(string.Format(_localizer.T("PortalTestFailed"), result.Message), isError: true);
@@ -451,10 +474,12 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         }
         catch (Exception ex)
         {
+            if (!IsVisible) return;
             ShowBanner(string.Format(_localizer.T("PortalTestFailed"), ex.Message), isError: true);
         }
         finally
         {
+            _operation = null;
             SetBusy(false, null, isError: false);
         }
     }
@@ -471,7 +496,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private void ClearSetup()
     {
         if (_isBusy) return;
-        var message = string.Format(_localizer.T("PortalClearConfirm"), _ssid, _scope.Length > 0 ? $"（{_scope}）" : "");
+        var message = string.Format(_localizer.T("PortalClearConfirm"), _ssid, _scope.Length > 0 ? string.Format(_localizer.T("PortalScopeSuffix"), _scope) : "");
         if (DialogPresentation.Show(this, _localizer.T("PortalClearButton"), message,
                 _localizer.T("PortalClearButton"), _localizer.T("Cancel"), dangerous: true, defaultCancel: true)
             != Wpf.Ui.Controls.MessageBoxResult.Primary) return;

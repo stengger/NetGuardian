@@ -11,6 +11,28 @@ namespace NetGuardian.App.Tests;
 [Collection("WPF 桌面")]
 public sealed class ActionScopeTests
 {
+    [Fact]
+    public void 关闭门户窗口取消未完成的检测()
+    {
+        DesktopFixture.Run(owner =>
+        {
+            CancellationToken request = default;
+            var response = new TaskCompletionSource<PortalDetectionFeedback>();
+            var dialog = new PortalAuthDialog(new Localizer(), "Demo",
+                detectHandler: token => { request = token; return response.Task; })
+                { Owner = owner, Left = -20000, WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
+            foreach (var d in owner.Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(d);
+            TestDesktopWindow.Show(dialog);
+            DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalDetectButton")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dialog.Close();
+            Assert.True(request.IsCancellationRequested);
+            response.TrySetCanceled(request);
+            UiTransitionWait.Settle(owner);
+            Assert.Null(dialog.ResultConfig);
+        });
+    }
+
     [Theory]
     [InlineData(ApplicationTheme.Dark, "zh-CN", true)]
     [InlineData(ApplicationTheme.Light, "zh-CN", false)]
@@ -24,8 +46,9 @@ public sealed class ActionScopeTests
             text.SetLanguage(language);
             var response = new TaskCompletionSource<(bool, string?)>();
             var calls = new List<string>();
+            CancellationToken sent = default;
             var service = new AlertNotificationService(System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N")),
-                transport: (url, payload, _, _) => { calls.Add(url); return response.Task; });
+                transport: (url, payload, _, token) => { sent = token; calls.Add(url); return response.Task; });
             var dialog = new NotificationSettingsDialog(new NotificationSettings
             {
                 Channel = NotificationChannelType.WeCom, Enabled = true, WebhookSecretUnreadable = true,
@@ -41,7 +64,12 @@ public sealed class ActionScopeTests
                 DesktopFixture.Save(dialog, $"unreadable-{theme}-{language}.png");
                 dialog.WebhookUrlTextBox.Text = "https://a.invalid/alpha";
                 dialog.TestSendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (late) dialog.ChannelComboBox.SelectedIndex = 2;
+                if (late)
+                {
+                    dialog.ChannelComboBox.SelectedIndex = 2;
+                    Assert.True(sent.IsCancellationRequested);
+                    Assert.True(dialog.TestSendButton.IsEnabled);
+                }
                 response.SetResult((true, null));
                 UiTransitionWait.Settle(dialog);
                 if (!late)

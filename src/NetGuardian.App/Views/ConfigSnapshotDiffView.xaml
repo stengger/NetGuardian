@@ -120,10 +120,10 @@
                 </ItemsControl>
             </ScrollViewer>
             <ScrollViewer x:Name="EmptyState" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Border Style="{StaticResource EmptyStateStyle}" VerticalAlignment="Center">
+                <Border Style="{StaticResource EmptyStateStyle}" Padding="8,0" VerticalAlignment="Center">
                 <StackPanel>
                     <ui:SymbolIcon Symbol="History24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
-                    <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
+                    <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
                 </StackPanel>
                 </Border>
             </ScrollViewer>

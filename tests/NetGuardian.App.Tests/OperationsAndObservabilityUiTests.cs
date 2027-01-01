@@ -104,7 +104,7 @@ public sealed class OperationsAndObservabilityUiTests
             // 无法解密历史 Webhook 密文时，弹窗应展示明确提示，用户重新输入保存后清除不可读状态。
             var unreadable = new NotificationSettings
             {
-                Enabled = true,
+                Enabled = false,
                 Channel = NotificationChannelType.WeCom,
                 WebhookUrl = string.Empty,
                 WebhookSecretUnreadable = true,
@@ -137,6 +137,7 @@ public sealed class OperationsAndObservabilityUiTests
                             var buttons = DesktopFixture.Descendants(confirm).OfType<Button>().ToList();
                             Assert.True(buttons.Single(b => b.IsCancel).IsDefault);
                             Assert.Contains(DesktopFixture.Descendants(confirm).OfType<TextBlock>(), b => b.Text.Contains("0 条"));
+                            Assert.Contains(DesktopFixture.Descendants(confirm).OfType<TextBlock>(), b => b.Text.Contains("替换原接收目标"));
                             DesktopFixture.Save(confirm, "alert-replace.png");
                             buttons.Single(b => Equals(b.Content, localizer.T("AlertReplace")))
                                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

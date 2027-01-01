@@ -117,6 +117,8 @@ public partial class ConfigSnapshotDiffView : UserControl
         if (!IsInitialized || BaselineComboBox is null) return;
         var selectedId = (BaselineComboBox.SelectedItem as SnapshotOptionItem)?.Snapshot.SnapshotId;
         ManageSnapshots.Header = string.Format(_localizer.T("ConfigDiffManage"), _collection.History.Count, NetworkConfigSnapshotStore.MaxHistoryCount);
+        SaveBaselineButton.SetResourceReference(StyleProperty,
+            _collection.History.Count == 0 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         SaveBaselineButton.Visibility = _collection.PinnedBaseline is null ? Visibility.Visible : Visibility.Collapsed;
         ReplaceBaselineButton.Visibility = _collection.PinnedBaseline is null ? Visibility.Collapsed : Visibility.Visible;
         _options.Clear();
