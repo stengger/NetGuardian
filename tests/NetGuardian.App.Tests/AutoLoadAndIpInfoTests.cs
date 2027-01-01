@@ -448,10 +448,16 @@ public sealed class AutoLoadAndIpInfoTests
             moreMenu.StaysOpen = true;
             try
             {
-                moreMenu.IsOpen = true;
-                UiTransitionWait.Settle(window);
-                Assert.Contains("Wifi-Lab-ABCDEF-0123456789", ((TextBlock)((MenuItem)moreMenu.Items[0]).Header).Text);
+                // 菜单在独立的弹出窗口中，主窗口布局稳定不能证明菜单项已呈现。
                 var addItem = (MenuItem)moreMenu.Items[2];
+                using var frames = new UiTransitionWait.FrameRequests(window);
+                moreMenu.IsOpen = true;
+                Assert.True(UiTransitionWait.UntilFrame(() =>
+                    moreMenu.IsOpen && moreMenu.IsVisible && moreMenu.IsArrangeValid &&
+                    addItem.IsVisible && addItem.ActualHeight > 0 &&
+                    autoScanItem.IsVisible && autoScanItem.ActualHeight > 0, 3000),
+                    $"菜单打开={moreMenu.IsOpen}，添加项可见={addItem.IsVisible}，自动扫描可见={autoScanItem.IsVisible}");
+                Assert.Contains("Wifi-Lab-ABCDEF-0123456789", ((TextBlock)((MenuItem)moreMenu.Items[0]).Header).Text);
                 Assert.True(addItem.IsVisible);
                 Assert.Equal(labels.T("AddSelected"), addItem.Header);
                 Assert.True(autoScanItem.IsVisible);

@@ -1064,6 +1064,9 @@ public sealed class PeerCoordinatorTests : IDisposable
         host.Now = DateTimeOffset.UtcNow.AddSeconds(-57);
         using var shortAdmin = new CoordinatorHttpClient(host.Url, host.CertPin) { Clock = () => host.Now };
         var expiringInvite = await shortAdmin.CreateInvitationAsync(host.AdminToken, 60, CancellationToken.None);
+        // 创建时回拨 57 秒仅为缩短邀请余期。轮询时固定在到期前 3 秒，
+        // 避免本地到期与请求的 60 秒时钟偏差限制同时触发。
+        host.Now = expiringInvite.ExpiresAtUtc.AddSeconds(-3);
         var expStore = new DeviceStore(Path.Combine(_dir.FullName, "localExp"));
         var expSess = new CoordinatedSession(expStore, () => null)
         {
@@ -1073,6 +1076,7 @@ public sealed class PeerCoordinatorTests : IDisposable
         };
         var expEx = await Assert.ThrowsAsync<AuthenticationException>(() => expSess.RunAsync(expiringInvite.Invitation, null, CancellationToken.None));
         Assert.Equal(CoordinatorFailureKind.InviteExpired, CoordinatorFailureClassifier.Classify(expEx).Kind);
+        Assert.True(host.Now < expiringInvite.ExpiresAtUtc);
         Assert.Empty(expStore.List());
     }
 
