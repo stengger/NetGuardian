@@ -145,8 +145,7 @@ public sealed class AutoLoadAndIpInfoTests
             publicGrid.ItemsSource = Array.Empty<Row>();
             status.Text = $"{labels.T("DiagnosticFailed")} All public IP providers failed.";
             var retry = (Button)window.FindName("IpInfoRetryButton");
-            retry.Content = labels.T("RetryIp");
-            retry.Visibility = Visibility.Visible;
+            MainWindow.ApplyDiagnosticRetry(retry, labels.T("RetryIp"), DiagnosticPhase.Failed);
             DesktopFixture.Layout(window, width, height);
             UiTransitionWait.Settle(window);
             Assert.True(localCard.IsVisible && localGrid.IsVisible && localGrid.Items.Count == 7);

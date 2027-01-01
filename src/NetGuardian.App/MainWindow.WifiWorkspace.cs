@@ -66,9 +66,7 @@ public partial class MainWindow
     private void WifiInfo_Click(object sender, RoutedEventArgs e)
     {
         var selection = sender == WifiSelectionInfoButton;
-        var title = selection ? WifiActionTarget.Text : PriorityListTitle.Text;
-        var message = selection ? CurrentWifiSelectionText.Text : DragHintText.Text;
-        new FluentConfirmationDialog(this, title, message, _localizer.T("Close"), null, null, false, false).ShowDialog();
+        WifiWorkspacePresentation.CreateHelp(this, _localizer, selection).ShowDialog();
     }
 
     private void WifiMenu_Click(object sender, RoutedEventArgs e)

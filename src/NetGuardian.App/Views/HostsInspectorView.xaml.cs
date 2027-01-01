@@ -78,7 +78,7 @@ public partial class HostsInspectorView : UserControl
     {
         if (!IsInitialized || EntriesGrid is null || EmptyState is null) return;
         _rows.Clear();
-        ClearFilterButton.IsEnabled = !string.IsNullOrEmpty(SearchTextBox.Text) || FilterComboBox.SelectedItem != FilterAllItem;
+        ClearFilterButton.IsEnabled = false;
         if (_report is null)
         {
             SummaryText.Text = _localizer.T("HostsNotLoaded");
@@ -213,6 +213,7 @@ public partial class HostsInspectorView : UserControl
 
         var total = _report.ActiveEntries.Count + _report.CommentedEntries.Count +
             _report.Anomalies.Count(item => item.Kind == HostsAnomalyKind.MalformedLine);
+        ClearFilterButton.IsEnabled = !string.IsNullOrEmpty(SearchTextBox.Text) || _rows.Count < total || mode == "anomalies";
         SummaryText.Text = string.Format(_localizer.T("HostsRowCounts"), total, _rows.Count) + "\n" + summary;
         RedactedSummary = BuildRedactedSummary(_report, summary);
     }

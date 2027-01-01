@@ -20,6 +20,17 @@ internal static class WifiWorkspacePresentation
             labels.T(replacing is null ? "WifiVerifySave" : "WifiConfirmReplace"), labels.T("Cancel"), defaultCancel: true);
     }
 
+    internal static FluentConfirmationDialog CreateHelp(Window owner, Localizer text, bool selection)
+    {
+        var target = (TextBlock)owner.FindName("WifiActionTarget");
+        var unselected = selection && target.Visibility != Visibility.Visible;
+        var title = unselected ? text.T("WifiSelectionTitle")
+            : selection ? target.Text : ((TextBlock)owner.FindName("PriorityListTitle")).Text;
+        var message = unselected ? text.T("SelectWifiFirst")
+            : ((TextBlock)owner.FindName(selection ? "CurrentWifiSelectionText" : "DragHintText")).Text;
+        return new(owner, title, message, text.T("Close"), null, null, false, false);
+    }
+
     internal static void DisplayTarget(FrameworkElement root, Localizer labels, string? name, bool nearby)
     {
         var target = (TextBlock)root.FindName("WifiActionTarget");

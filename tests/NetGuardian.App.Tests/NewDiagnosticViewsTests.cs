@@ -37,6 +37,7 @@ public sealed class NewDiagnosticViewsTests
             Assert.Equal(Visibility.Collapsed, ((UIElement)window.FindName("AdapterTargetSelectorHost")).Visibility);
             var hostsView = Assert.IsType<HostsInspectorView>(window.FindName("HostsInspectorView"));
             hostsView.ApplyLocalization(localizer);
+            Assert.False(hostsView.ClearFilterButton.IsEnabled);
             hostsView.SetReport(new HostsInspectionReport(
                 @"C:\Windows\System32\drivers\etc\hosts", true, DateTimeOffset.UtcNow, 128, false, "abcdef123456",
                 [new HostsEntry(1, "127.0.0.1", "github.com", "override", false, true, false)],
@@ -210,11 +211,19 @@ public sealed class NewDiagnosticViewsTests
             Assert.True(optimization.RunButton.IsVisible);
             Assert.True(optimization.RequirementsText.IsVisible);
             SaveAuditPng(window, auditDir, $"optimization-start-{theme}.png");
+            optimization.SetResults(null, new OptimizationSnapshots(Baseline: new OptimizationSnapshot(DateTimeOffset.UtcNow)));
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.True(optimization.RetestMenuItem.IsEnabled);
+            Assert.False(optimization.ExportMenuItem.IsEnabled);
+            Assert.True(optimization.RequirementsText.IsVisible);
+            Assert.Equal(localizer.T("OptimizationNeedsReport"), optimization.RequirementsText.Text);
+            SaveAuditPng(window, auditDir, $"optimization-baseline-{theme}.png");
 
             // 2. HOSTS 只读检查（含正常条目、关键域名覆盖、重复域名与长 IPv6）
             PanelNavigationPresenter.Show(window, "HostsConfigTab", localizer);
             var hostsView = Assert.IsType<HostsInspectorView>(window.FindName("HostsInspectorView"));
             hostsView.ApplyLocalization(localizer);
+            Assert.False(hostsView.ClearFilterButton.IsEnabled);
             hostsView.SetReport(new HostsInspectionReport(
                 @"C:\Windows\System32\drivers\etc\hosts", true, DateTimeOffset.UtcNow, 512, false, "e3b0c44298fc1c14",
                 [
@@ -230,6 +239,7 @@ public sealed class NewDiagnosticViewsTests
                 ]), localizer);
             DesktopFixture.Layout(window, 1180, 760);
 
+            Assert.False(hostsView.ClearFilterButton.IsEnabled);
             var hostsGrid = Assert.Single(DesktopFixture.Descendants(hostsView).OfType<DataGrid>());
             Assert.Equal(DataGridHeadersVisibility.Column, hostsGrid.HeadersVisibility);
             AssertDataGridHeadersMatchTheme(hostsGrid, expectedHeaderBg, expectedHeaderFg, $"Hosts-{theme}");
@@ -287,6 +297,14 @@ public sealed class NewDiagnosticViewsTests
             Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryUnknownCount")).Text);
             Assert.Equal(new[] { "Danger", "Warning", "Muted", "Healthy" },
                 healthView.ResultsList.Items.Cast<HealthDisplayRow>().Select(row => row.Tone).ToArray());
+            var summary = healthView.RedactedSummary.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(2).ToArray();
+            var rows = healthView.ResultsList.Items.Cast<HealthDisplayRow>().ToArray();
+            Assert.Equal(rows.Length, summary.Length);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                Assert.StartsWith($"- [{rows[i].SeverityText}]", summary[i]);
+                Assert.Contains(rows[i].TitleText, summary[i]);
+            }
             SaveAuditPng(window, auditDir, $"v182-UnattendedHealth-{theme}.png");
 
             // 4. 配置快照对比（对比卡片，确认无 DataGrid 且新旧值清晰呈现）

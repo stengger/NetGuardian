@@ -144,6 +144,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _speedTester = speedTester;
 
         InitializeComponent();
+        BindWebsiteRetry(WebsiteUrlTextBox, WebsiteRetryButton);
         PeerView.SystemEvents = PeerSystemEvents.Windows;
         PeerView.Initialize(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "NetGuardian", "PeerDiagnostics"), _wifi, _fileLog);
@@ -694,7 +695,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private async void WebsiteRun_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiActionAsync(() => RunWebsiteTestAsync(_localizer.T("CustomWebsite"), WebsiteUrlTextBox.Text));
+        var url = WebsiteUrlTextBox.Text.Trim();
+        var label = WebsiteLabel(url, _localizer, WebsiteAppleButton, WebsiteGitHubButton, WebsiteGoogleButton, WebsiteYouTubeButton);
+        await RunUiActionAsync(() => RunWebsiteTestAsync(label, url));
     }
 
     private async void WebsitePreset_Click(object sender, RoutedEventArgs e)

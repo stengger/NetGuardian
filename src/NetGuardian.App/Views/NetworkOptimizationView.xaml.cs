@@ -149,9 +149,9 @@ public partial class NetworkOptimizationView : UserControl
         SummaryCards.Visibility = GatewaySection.Visibility = Shown(measured);
         SpectrumSection.Visibility = AdviceSection.Visibility = Shown(_assessment != null);
         DnsSection.Visibility = Shown(_assessment != null || _canRestoreDns);
-        RequirementsText.Text = T(!measured ? "NeedsCheck" :
-            _snapshots.Baseline == null ? "NeedsBaseline" : "NeedsReport");
-        RequirementsText.Visibility = Shown(!Busy && (!measured || _snapshots.Baseline == null || !HasReport));
+        var hasBaseline = _snapshots.Baseline != null;
+        RequirementsText.Text = T(hasBaseline ? "NeedsReport" : measured ? "NeedsBaseline" : "NeedsCheck");
+        RequirementsText.Visibility = Shown(!Busy && (!hasBaseline || !HasReport));
         UpdatePhaseTwoActions();
     }
 

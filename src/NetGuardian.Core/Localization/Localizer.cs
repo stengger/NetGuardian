@@ -6,6 +6,7 @@ public sealed class Localizer
     {
         ["zh-CN"] = new()
         {
+            ["WifiSelectionTitle"] = "当前操作对象",
             ["MultiTargetPendingBusy"] = "此目标未加入本轮。检测结束后请添加目标，再重新检测。",
             ["SpeedRateHint"] = "测速服务暂时限制请求，请稍后重试。",
             ["SpeedRateLimited"] = "服务限流 (HTTP 429)",
@@ -13,9 +14,9 @@ public sealed class Localizer
             ["RetryWebsite"] = "重测输入网址",
             ["ReportPassedProbes"] = "已测 {0} 项均通过",
             ["ReportFailedProbes"] = "探测失败 {0}/{1}",
-            ["OptimizationNeedsReport"] = "重新体检或完成漫游测试后可导出报告。",
-            ["OptimizationNeedsBaseline"] = "先保存基准，才能复测对比或清除基准。",
-            ["OptimizationNeedsCheck"] = "完成体检后可保存基准并导出体检报告。保存基准后可复测对比。",
+            ["OptimizationNeedsReport"] = "已有基线，可直接复测对比。完成体检或漫游测试后可导出报告。",
+            ["OptimizationNeedsBaseline"] = "先保存基线，才能复测对比或清除基线。",
+            ["OptimizationNeedsCheck"] = "完成体检后可保存基线并导出体检报告。保存基线后可复测对比。",
             ["MetricCurrent"] = "本轮",
             ["MultiTargetPending"] = "此目标尚未加入。请按 Enter 或点击「添加目标」，下次检测才会包含它。",
             ["LogExportWithCrashes"] = " + 崩溃日志",
@@ -1519,6 +1520,7 @@ public sealed class Localizer
         },
         ["en-US"] = new()
         {
+            ["WifiSelectionTitle"] = "Current Wi-Fi selection",
             ["MultiTargetPendingBusy"] = "This target is not in the current run. Add it when the run ends, then test again.",
             ["SpeedRateHint"] = "The test service is limiting requests. Retry later.",
             ["SpeedRateLimited"] = "Rate limited (HTTP 429)",
@@ -1526,7 +1528,7 @@ public sealed class Localizer
             ["RetryWebsite"] = "Retest URL",
             ["ReportPassedProbes"] = "All {0} probes passed",
             ["ReportFailedProbes"] = "Failed probes {0}/{1}",
-            ["OptimizationNeedsReport"] = "Run a new check or finish a roaming test to export a report.",
+            ["OptimizationNeedsReport"] = "Baseline saved. Retest to compare. Run a check or roaming test to export a report.",
             ["OptimizationNeedsBaseline"] = "Save a baseline before comparing a retest or clearing it.",
             ["OptimizationNeedsCheck"] = "Run a check to export results or save a baseline. Save a baseline to compare a retest.",
             ["MetricCurrent"] = "Current",

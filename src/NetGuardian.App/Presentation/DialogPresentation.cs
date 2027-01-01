@@ -69,9 +69,14 @@ internal sealed class FluentConfirmationDialog : FluentDialogWindow
         body.Children.Add(heading);
         body.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
         Body.Content = body;
-        AddButton(primary, dangerous ? ControlAppearance.Danger : ControlAppearance.Primary, MessageBoxResult.Primary, !defaultCancel);
+        var primaryButton = AddButton(primary, dangerous ? ControlAppearance.Danger : ControlAppearance.Primary, MessageBoxResult.Primary, !defaultCancel);
         if (secondary is not null) AddButton(secondary, ControlAppearance.Secondary, MessageBoxResult.Secondary, false);
-        if (cancel is null) return;
+        if (cancel is null)
+        {
+            // 单按钮说明窗允许 Esc 关闭，不能把 Esc 映射到有副作用的确认操作。
+            if (secondary is null && !dangerous) primaryButton.IsCancel = true;
+            return;
+        }
         var cancelButton = AddButton(cancel, ControlAppearance.Secondary, MessageBoxResult.None, defaultCancel);
         cancelButton.IsCancel = true;
         Loaded += (_, _) =>

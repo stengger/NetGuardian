@@ -111,11 +111,18 @@ public class ReportEvidenceTests
             ((Button)window.FindName("WebsiteCancelButton")).Visibility = Visibility.Collapsed;
             foreach (var name in new[] { "Apple", "GitHub", "Google", "YouTube" })
                 ((Button)window.FindName("Website" + name + "Button")).Content = name;
-            ((TextBox)window.FindName("WebsiteUrlTextBox")).Text = "https://lab.invalid/";
+            var input = (TextBox)window.FindName("WebsiteUrlTextBox");
             ((TextBlock)window.FindName("WebsiteStatusText")).Text = text.T("DiagnosticFailed");
             var retry = (Button)window.FindName("WebsiteRetryButton");
-            retry.Content = text.T("RetryWebsite");
-            retry.Visibility = Visibility.Visible;
+            MainWindow.BindWebsiteRetry(input, retry);
+            input.Text = "  ";
+            Assert.False(retry.IsEnabled);
+            input.Text = "https://lab.invalid/";
+            Assert.True(retry.IsEnabled);
+            var apple = (Button)window.FindName("WebsiteAppleButton");
+            Assert.Equal("Apple", MainWindow.WebsiteLabel("https://www.apple.com/", text, apple));
+            Assert.Equal(text.T("CustomWebsite"), MainWindow.WebsiteLabel(input.Text, text, apple));
+            MainWindow.ApplyDiagnosticRetry(retry, text.T("RetryWebsite"), DiagnosticPhase.Complete, failedResult: true);
             DesktopFixture.Layout(window, 960, 500);
             Assert.True(retry.IsVisible && retry.ActualHeight > 0);
             DesktopFixture.Save(window, $"retry-site-{theme}.png");
@@ -129,17 +136,26 @@ public class ReportEvidenceTests
             Assert.True(speed.StatusText.IsVisible);
             Assert.Contains(text.T("SpeedRateLimited"), speed.StatusText.Text);
             DesktopFixture.Save(window, $"speed-limited-{theme}.png");
-            var dialog = new FluentConfirmationDialog(window, text.T("NearbyPriorityList"),
-                text.T("DoubleClickWifiHint"), text.T("Close"), null, null, false, false)
-                { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
-            TestDesktopWindow.Show(dialog);
-            try
+            WifiWorkspacePresentation.DisplayTarget(window, text, null, false);
+            ((TextBlock)window.FindName("PriorityListTitle")).Text = text.T("NearbyPriorityList");
+            ((TextBlock)window.FindName("DragHintText")).Text = text.T("DoubleClickWifiHint");
+            foreach (var selection in new[] { false, true })
             {
-                UiTransitionWait.Settle(dialog);
-                Assert.Single(DesktopFixture.Descendants(dialog).OfType<Button>(), button => Equals(button.Content, text.T("Close")));
-                DesktopFixture.Save(dialog, $"wifi-help-{theme}.png");
+                var dialog = WifiWorkspacePresentation.CreateHelp(window, text, selection);
+                dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+                dialog.Left = -20000;
+                TestDesktopWindow.Show(dialog);
+                try
+                {
+                    UiTransitionWait.Settle(dialog);
+                    Assert.Equal(text.T(selection ? "WifiSelectionTitle" : "NearbyPriorityList"), dialog.Title);
+                    var close = Assert.Single(DesktopFixture.Descendants(dialog).OfType<Button>(),
+                        button => Equals(button.Content, text.T("Close")));
+                    Assert.True(close.IsCancel && close.IsDefault);
+                    DesktopFixture.Save(dialog, $"wifi-{(selection ? "unselected" : "help")}-{theme}.png");
+                }
+                finally { dialog.Close(); }
             }
-            finally { dialog.Close(); }
         }, theme);
     }
 

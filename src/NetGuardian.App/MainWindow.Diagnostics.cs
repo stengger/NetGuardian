@@ -30,6 +30,17 @@ public partial class MainWindow
     private DateTimeOffset? _publicIpLastFailedAt;
     private long _publicIpFailedGeneration = -1;
 
+    internal static void BindWebsiteRetry(TextBox input, Button retry)
+    {
+        void Refresh() => retry.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
+        input.TextChanged += (_, _) => Refresh();
+        Refresh();
+    }
+
+    internal static string WebsiteLabel(string url, Localizer text, params Button[] presets) =>
+        presets.FirstOrDefault(button => button.Tag is string preset && preset == url)?.Content?.ToString()
+            ?? text.T("CustomWebsite");
+
     private async Task RunWebsiteTestAsync(string name, string url)
     {
         if (_resourcesCleaned || _websiteSession.IsBusy) return;
@@ -175,15 +186,21 @@ public partial class MainWindow
         _ => string.Empty
     };
 
+    internal static void ApplyDiagnosticRetry(Button retry, string label, DiagnosticPhase phase, bool failedResult = false)
+    {
+        retry.Content = label;
+        retry.Visibility = phase == DiagnosticPhase.Failed || phase == DiagnosticPhase.Complete && failedResult
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void RefreshWebsiteUi()
     {
         if (_resourcesCleaned) return;
         foreach (var button in new[] { WebsiteRunButton, WebsiteAppleButton, WebsiteGitHubButton, WebsiteGoogleButton, WebsiteYouTubeButton })
             button.IsEnabled = !_websiteSession.IsBusy;
         WebsiteUrlTextBox.IsEnabled = !_websiteSession.IsBusy;
-        WebsiteRetryButton.Content = _localizer.T("RetryWebsite");
-        WebsiteRetryButton.Visibility = _websiteSession.Phase == DiagnosticPhase.Failed || _websiteSession.Result is { Success: false }
-            ? Visibility.Visible : Visibility.Collapsed;
+        ApplyDiagnosticRetry(WebsiteRetryButton, _localizer.T("RetryWebsite"), _websiteSession.Phase,
+            _websiteSession.Result is { Success: false });
         WebsiteTimeColumn.Header = _localizer.T("LogTime");
         WebsiteHistoryHintText.Text = _localizer.T("WebsiteHistoryHint");
         _websiteRows.Clear();
@@ -263,8 +280,7 @@ public partial class MainWindow
     {
         if (_resourcesCleaned) return;
         IpInfoRefreshButton.IsEnabled = !_ipSession.IsBusy;
-        IpInfoRetryButton.Content = _localizer.T("RetryIp");
-        IpInfoRetryButton.Visibility = _ipSession.Phase == DiagnosticPhase.Failed ? Visibility.Visible : Visibility.Collapsed;
+        ApplyDiagnosticRetry(IpInfoRetryButton, _localizer.T("RetryIp"), _ipSession.Phase);
         SetDiagnosticActivity(IpInfoCancelButton, IpInfoActivity, _ipSession.IsBusy, _ipSession.Phase == DiagnosticPhase.Running);
         RenderLocalIpSection();
 

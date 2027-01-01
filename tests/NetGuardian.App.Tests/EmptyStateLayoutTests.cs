@@ -105,6 +105,7 @@ public sealed class EmptyStateLayoutTests
             var labels = new Localizer();
             var session = new DiagnosticSession<string>();
             var status = (TextBlock)window.FindName(prefix + "StatusText");
+            var retry = prefix is "Website" or "IpInfo" ? Assert.IsType<Button>(window.FindName(prefix + "RetryButton")) : null;
             var original = (Button)window.FindName(prefix == "IpInfo" ? "IpInfoRefreshButton" : prefix + "RunButton");
             var guide = (Button)window.FindName(prefix + "EmptyAction");
             window.MinWidth = 960;
@@ -134,7 +135,12 @@ public sealed class EmptyStateLayoutTests
                 }
                 DesktopFixture.Layout(window, 960, 500);
                 Assert.False(status.IsVisible);
-                if (prefix != "Quality") Assert.Equal(Visibility.Collapsed, ((ScrollViewer)status.Parent).Visibility);
+                if (prefix != "Quality")
+                {
+                    var host = Assert.IsType<ScrollViewer>(window.FindName(prefix + "StatusHost"));
+                    Assert.Equal(Visibility.Collapsed, host.Visibility);
+                    if (retry != null) Assert.Equal(Visibility.Collapsed, retry.Visibility);
+                }
                 Assert.True(guide.IsVisible && guide.Focusable && guide.ActualHeight >= 32);
                 Assert.Equal(original.Content, guide.Content);
                 Assert.InRange(guide.TranslatePoint(new(), window).Y + guide.ActualHeight, 0, window.ActualHeight);
@@ -154,10 +160,19 @@ public sealed class EmptyStateLayoutTests
             void Refresh()
             {
                 status.Text = session.Result ?? MainWindow.DiagnosticStatus(session, labels);
+                if (retry != null)
+                    MainWindow.ApplyDiagnosticRetry(retry, labels.T(prefix == "Website" ? "RetryWebsite" : "RetryIp"), session.Phase);
                 activity.Visibility = session.IsBusy ? Visibility.Visible : Visibility.Collapsed;
                 if (session.Result != null) grid.ItemsSource = new[] { new { Name = "DNS" } };
                 DesktopFixture.Layout(window, 960, 500);
                 Assert.True(status.IsVisible && status.ActualHeight > 0);
+                var host = Assert.IsType<ScrollViewer>(window.FindName(prefix + "StatusHost"));
+                Assert.True(host.IsVisible && host.IsAncestorOf(status));
+                if (retry != null)
+                {
+                    Assert.Equal(session.Phase == DiagnosticPhase.Failed, retry.IsVisible);
+                    if (retry.IsVisible) Assert.True(retry.Focusable && retry.IsEnabled && host.IsAncestorOf(retry));
+                }
                 Assert.Equal(session.IsBusy, activity.IsVisible);
                 Assert.Equal(session.Result != null, grid.IsVisible);
                 Assert.False(guide.IsVisible);

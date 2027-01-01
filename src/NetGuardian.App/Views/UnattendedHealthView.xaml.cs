@@ -182,13 +182,14 @@ public partial class UnattendedHealthView : UserControl
             _localizer.T(_report.IsMachineMode ? "HealthModeMachine" : "HealthModeUser"));
 
         var recPrefix = _localizer.T("HealthColRecommendation");
-        foreach (var item in _report.Items.OrderBy(check => check.Severity switch
+        var ordered = _report.Items.OrderBy(check => check.Severity switch
         {
             HealthCheckSeverity.Error => 0,
             HealthCheckSeverity.Warning => 1,
             HealthCheckSeverity.Healthy => 3,
             _ => 2
-        }))
+        }).ToArray();
+        foreach (var item in ordered)
         {
             _rows.Add(new HealthDisplayRow(
                 SeverityLabel(item.Severity),
@@ -203,15 +204,15 @@ public partial class UnattendedHealthView : UserControl
         ResultsList.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = _localizer.T("HealthEmpty");
-        RedactedSummary = BuildRedactedSummary(_report);
+        RedactedSummary = BuildRedactedSummary(ordered);
     }
 
-    private string BuildRedactedSummary(UnattendedHealthReport report)
+    private string BuildRedactedSummary(IEnumerable<UnattendedHealthItem> ordered)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"NetGuardian · {_localizer.T("HealthTab")}");
         sb.AppendLine($"{StatusText.Text} | {IdentityContextText.Text}");
-        foreach (var item in report.Items)
+        foreach (var item in ordered)
         {
             sb.AppendLine($"- [{SeverityLabel(item.Severity)}][{ScopeLabel(item.IdentityScope)}] {_localizer.T(item.TitleKey)}: {item.FormatRedactedSummary(_localizer)}");
         }
