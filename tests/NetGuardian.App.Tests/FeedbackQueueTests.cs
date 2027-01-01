@@ -32,6 +32,21 @@ public sealed class FeedbackQueueTests
     }
 
     [Fact]
+    public void 短窗优先错误和撤销且队列中的普通消息不消耗时间()
+    {
+        var queue = new FeedbackQueue(3, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(8));
+        var info = queue.Enqueue("结果", "已保存", "Success", null, null, null);
+        var error = queue.Enqueue("错误", "保存失败", "Error", null, null, null);
+        var undo = queue.Enqueue("已移除", "备用", "Info", "撤销", () => { }, "备用");
+        queue.SetCompact(true);
+        Assert.Equal(new[] { error, undo }, queue.Visible);
+        queue.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(TimeSpan.FromSeconds(5), info.Remaining);
+        queue.SetCompact(false);
+        Assert.Equal(new[] { info, error, undo }, queue.Visible);
+    }
+
+    [Fact]
     public void 重复提示重置时间并且关闭后下条接替()
     {
         var queue = new FeedbackQueue(1, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(6));

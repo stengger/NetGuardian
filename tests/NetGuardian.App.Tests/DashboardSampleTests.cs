@@ -131,8 +131,10 @@ public class DashboardSampleTests
         });
     }
 
-    [Fact]
-    public void 诊断卡片呈现实测时间跳过过期和失败()
+    [Theory]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light)]
+    [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+    public void 诊断卡片呈现实测时间跳过过期和失败(Wpf.Ui.Appearance.ApplicationTheme theme)
     {
         DesktopFixture.Run(window =>
         {
@@ -154,10 +156,17 @@ public class DashboardSampleTests
             selection.TryAccept(Sample(0, "A", false), ConnectivityReportOrigin.Manual);
             Render(0);
             Assert.Same(window.FindResource("StatusHealthyBrush"), arc.Stroke);
+            Assert.StartsWith("本轮", caption.Text);
+            DesktopFixture.ShowPage(window, "StatusPanel");
+            DesktopFixture.Layout(window, 1040, 660);
+            DesktopFixture.Save(window, $"metric-now-{theme}.png");
             selection.TryAccept(Sample(1, "A", true), ConnectivityReportOrigin.Foreground);
             Render(1);
             Assert.Contains("12 ms", value.Text);
             Assert.Contains("跳过", caption.Text);
+            Assert.Same(window.FindResource("TextFillColorSecondaryBrush"), value.Foreground);
+            DesktopFixture.Layout(window, 1040, 660);
+            DesktopFixture.Save(window, $"metric-skipped-{theme}.png");
             Assert.Same(window.FindResource("StatusWarningBrush"), arc.Stroke);
             Render(5);
             Assert.Contains("过期", caption.Text);
@@ -170,6 +179,6 @@ public class DashboardSampleTests
             Assert.Same(window.FindResource("StatusDangerBrush"), arc.Stroke);
             Assert.Contains("失败", value.Text);
             Assert.Contains("12 ms", caption.Text);
-        });
+        }, theme);
     }
 }

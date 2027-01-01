@@ -36,6 +36,7 @@
                     </WrapPanel>
                     <ui:ToggleSwitch x:Name="AwdlToggle" Margin="0,2" />
                     <TextBlock x:Name="StatusText" Style="{StaticResource OptimizationCaption}" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="RequirementsText" Style="{StaticResource OptimizationCaption}" TextWrapping="Wrap" />
                     <TextBlock x:Name="BaselineText" Style="{StaticResource OptimizationCaption}" />
                 </StackPanel>
             </Border>
@@ -69,7 +70,7 @@
                     </StackPanel>
                 </Border>
             </UniformGrid>
-            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+            <Border x:Name="SpectrumSection" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
                     <DockPanel LastChildFill="True">
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
@@ -86,7 +87,7 @@
                             AutomationProperties.Name="{Binding Text, ElementName=SpectrumHeading}" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+            <Border x:Name="GatewaySection" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
                     <TextBlock x:Name="GatewayHeading" Style="{DynamicResource SectionTitleStyle}" />
                     <WrapPanel x:Name="GatewayLegend" Margin="0,6,0,4" />
@@ -99,14 +100,14 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+            <Border x:Name="AdviceSection" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
                     <TextBlock x:Name="RecommendationsHeading" Style="{DynamicResource SectionTitleStyle}" />
                     <TextBlock x:Name="RecommendationsEmpty" Style="{StaticResource OptimizationCaption}" />
                     <StackPanel x:Name="RecommendationRows" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
+            <Border x:Name="DnsSection" Style="{DynamicResource SectionBorderStyle}" Margin="{DynamicResource SpacingGroupGap}">
                 <StackPanel>
                     <DockPanel LastChildFill="True">
                         <Button x:Name="RestoreDnsButton" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingActionGap}" DockPanel.Dock="Right" Click="RestoreDns_Click" />

@@ -9,7 +9,20 @@ internal sealed class FeedbackQueue(int capacity, TimeSpan normalTimeout, TimeSp
 {
     private readonly List<FeedbackMessage> _messages = [];
     internal event Action? Changed;
-    internal IReadOnlyList<FeedbackMessage> Visible => _messages.Take(capacity).ToArray();
+    private bool _compact;
+    internal int Limit => _compact ? Math.Min(capacity, 2) : capacity;
+    internal IReadOnlyList<FeedbackMessage> Visible => !_compact || _messages.Count <= Limit
+        ? _messages.Take(Limit).ToArray()
+        : _messages.OrderByDescending(m => m.Paused)
+            .ThenByDescending(m => m.Severity is "Danger" or "Error" || m.Action != null)
+            .ThenByDescending(m => m.Severity == "Warning").Take(Limit).ToArray();
+
+    internal void SetCompact(bool compact)
+    {
+        if (_compact == compact) return;
+        _compact = compact;
+        Changed?.Invoke();
+    }
 
     internal FeedbackMessage Enqueue(string title, string body, string severity, string? actionText, Action? action, string? identity)
     {

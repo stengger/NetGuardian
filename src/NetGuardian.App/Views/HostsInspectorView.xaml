@@ -39,7 +39,9 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <Button Grid.Column="2" x:Name="ClearFilterButton" Click="ClearFilter_Click" Margin="{DynamicResource SpacingLeadingGap}" />
                     <ui:TextBox x:Name="SearchTextBox" TextChanged="Filter_Changed" Margin="{DynamicResource SpacingInlineGap}" />
                     <ComboBox x:Name="FilterComboBox" Grid.Column="1" MinWidth="170" SelectedIndex="0" SelectionChanged="Filter_Changed">
                         <ComboBoxItem x:Name="FilterActiveItem" Tag="active" />

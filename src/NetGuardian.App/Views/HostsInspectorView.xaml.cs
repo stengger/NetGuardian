@@ -46,7 +46,8 @@ public partial class HostsInspectorView : UserControl
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(localizer.Language);
         IntroText.Text = localizer.T("HostsViewIntro");
         RefreshButton.Content = localizer.T("Refresh");
-        CopyButton.Content = localizer.T("CopyRedactedSummary");
+        CopyButton.Content = localizer.T("HostsCopyAll");
+        ClearFilterButton.Content = localizer.T("HostsClearFilter");
         LocateFileButton.Content = localizer.T("HostsLocateFile");
         SearchTextBox.PlaceholderText = localizer.T("HostsSearchPlaceholder");
         AutomationProperties.SetName(SearchTextBox, localizer.T("HostsSearchPlaceholder"));
@@ -77,6 +78,7 @@ public partial class HostsInspectorView : UserControl
     {
         if (!IsInitialized || EntriesGrid is null || EmptyState is null) return;
         _rows.Clear();
+        ClearFilterButton.IsEnabled = !string.IsNullOrEmpty(SearchTextBox.Text) || FilterComboBox.SelectedItem != FilterAllItem;
         if (_report is null)
         {
             SummaryText.Text = _localizer.T("HostsNotLoaded");
@@ -103,7 +105,7 @@ public partial class HostsInspectorView : UserControl
 
         CopyButton.IsEnabled = true;
         var hashShort = string.IsNullOrWhiteSpace(_report.EffectiveSha256) ? "-" : _report.EffectiveSha256[..Math.Min(12, _report.EffectiveSha256.Length)];
-        SummaryText.Text = string.Format(
+        var summary = string.Format(
             _localizer.T("HostsSummaryFormat"),
             _report.CustomActiveCount,
             _report.ActiveEntries.Count,
@@ -112,7 +114,7 @@ public partial class HostsInspectorView : UserControl
             hashShort);
         if (_report.Truncated)
         {
-            SummaryText.Text += " · " + _localizer.T("HostsTruncatedHint");
+            summary += " · " + _localizer.T("HostsTruncatedHint");
         }
 
         if (_report.Anomalies.Count > 0)
@@ -209,14 +211,17 @@ public partial class HostsInspectorView : UserControl
                 ? _localizer.T("HostsEmptyNoAnomalies")
                 : _localizer.T("HostsEmptyActive");
 
-        RedactedSummary = BuildRedactedSummary(_report);
+        var total = _report.ActiveEntries.Count + _report.CommentedEntries.Count +
+            _report.Anomalies.Count(item => item.Kind == HostsAnomalyKind.MalformedLine);
+        SummaryText.Text = string.Format(_localizer.T("HostsRowCounts"), total, _rows.Count) + "\n" + summary;
+        RedactedSummary = BuildRedactedSummary(_report, summary);
     }
 
-    private string BuildRedactedSummary(HostsInspectionReport report)
+    private string BuildRedactedSummary(HostsInspectionReport report, string summary)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"NetGuardian · {_localizer.T("HostsTab")}");
-        sb.AppendLine(SummaryText.Text);
+        sb.AppendLine(summary);
         if (report.Anomalies.Count > 0)
         {
             sb.AppendLine(_localizer.T("HostsAnomalyListHeader"));
@@ -242,6 +247,13 @@ public partial class HostsInspectorView : UserControl
         HostsAnomalyKind.MalformedLine => _localizer.T("HostsAnomalyMalformed"),
         _ => kind.ToString()
     };
+
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        FilterComboBox.SelectedItem = FilterAllItem;
+        SearchTextBox.Clear();
+        SearchTextBox.Focus();
+    }
 
     private void Filter_Changed(object sender, EventArgs e) => RenderCurrent();
     private void Refresh_Click(object sender, RoutedEventArgs e) => RefreshRequested?.Invoke(this, EventArgs.Empty);

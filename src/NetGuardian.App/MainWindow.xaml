@@ -200,8 +200,8 @@
                     <TextBlock x:Name="PageSubtitleText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingValidationGap}" />
                 </StackPanel>
                 <StackPanel x:Name="HomeMonitorActions" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="{DynamicResource SpacingFieldGap}">
-                    <Button x:Name="CheckNowButton" Style="{StaticResource PrimaryButtonStyle}" Click="CheckNow_Click" />
-                    <Button x:Name="MonitorToggleButton" Click="MonitorToggle_Click" Margin="{DynamicResource SpacingLeadingGap}" />
+                    <Button x:Name="CheckNowButton" MinWidth="112" Style="{StaticResource PrimaryButtonStyle}" Click="CheckNow_Click" />
+                    <Button x:Name="MonitorToggleButton" MinWidth="152" Click="MonitorToggle_Click" Margin="{DynamicResource SpacingLeadingGap}" />
 
                 </StackPanel>
 
@@ -231,6 +231,10 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="WifiMoreButton" Click="WifiMenu_Click" Style="{StaticResource ToolbarButtonStyle}">
                                         <Button.ContextMenu><ContextMenu>
+                                            <MenuItem x:Name="WifiTargetMenuItem" IsEnabled="False">
+                                                <MenuItem.Header><TextBlock x:Name="WifiMenuTarget" MaxWidth="280" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontWeight="SemiBold"/></MenuItem.Header>
+                                            </MenuItem>
+                                            <Separator />
                                             <MenuItem x:Name="AddSelectedMenuItem" ToolTipService.ShowOnDisabled="True" Click="AddSelected_Click" />
                                             <MenuItem x:Name="SetPasswordMenuItem" ToolTipService.ShowOnDisabled="True" Click="SetPassword_Click" />
                                             <MenuItem x:Name="ImportPasswordMenuItem" Click="ImportPassword_Click" />
@@ -243,7 +247,7 @@
                                             <MenuItem x:Name="AutoScanWifiMenuItem" IsCheckable="True" Click="AutoScanWifi_Click" />
                                         </ContextMenu></Button.ContextMenu>
                                     </Button>
-                                    <Button x:Name="WifiSelectionInfoButton" Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" ToolTip="{Binding Text, ElementName=CurrentWifiSelectionText}" AutomationProperties.Name="{Binding Text, ElementName=CurrentWifiSelectionText}" />
+                                    <Button x:Name="WifiSelectionInfoButton" Click="WifiInfo_Click" Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" ToolTip="{Binding Text, ElementName=CurrentWifiSelectionText}" AutomationProperties.Name="{Binding Text, ElementName=CurrentWifiSelectionText}" />
                                 </StackPanel>
                             </Border>
                         </WrapPanel>
@@ -258,6 +262,10 @@
                 <WrapPanel x:Name="DnsPageActions" Visibility="Collapsed">
                     <Button x:Name="DnsRefreshButton" Click="DnsRefresh_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                     <Button x:Name="DnsFlushButton" Click="ToolsFlushDns_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
+                    <TextBlock x:Name="DnsActionTarget" Text="{Binding SelectedItem.Name, ElementName=AdapterTargetComboBox}" MaxWidth="116"
+                               TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center" Margin="{DynamicResource SpacingHeaderCommand}"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"
+                               Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" />
                     <Button x:Name="DnsApplyButton" Style="{StaticResource PrimaryButtonStyle}" Click="DnsApply_Click" Margin="{DynamicResource SpacingHeaderCommand}" />
                 </WrapPanel>
                 <WrapPanel x:Name="NetworkPageActions" Visibility="Collapsed">
@@ -441,6 +449,8 @@
                                 <StackPanel>
                                     <TextBlock x:Name="OperationsBundleStatusText" TextWrapping="Wrap" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="{DynamicResource SpacingValidationGap}"
                                                Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" />
+                                    <TextBlock x:Name="ReportConclusion" FontWeight="SemiBold" FontSize="{DynamicResource FontSection}" TextWrapping="Wrap"
+                                               Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyContentVisibilityConverter}}" AutomationProperties.LiveSetting="Polite" />
                                     <ScrollViewer x:Name="ReportStatusHost" Visibility="{Binding Text, ElementName=ReportStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <TextBlock x:Name="ReportStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
                                     </ScrollViewer>
@@ -482,8 +492,8 @@
   <WrapPanel x:Name="HomeViewSwitcher" Margin="0,0,0,12">
    <Border Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" Padding="3">
     <StackPanel Orientation="Horizontal">
-     <Button x:Name="HomeViewStandardButton" Tag="standard" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
-     <Button x:Name="HomeViewMinimalButton" Tag="minimal" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
+     <Button x:Name="HomeViewStandardButton" MinWidth="86" Tag="standard" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
+     <Button x:Name="HomeViewMinimalButton" MinWidth="86" Tag="minimal" Style="{StaticResource WorkspaceLinkStyle}" Padding="12,4" />
     </StackPanel>
    </Border>
    <Button x:Name="HomeDiagnosticsButton" Click="OpenDiagnostics_Click" Style="{StaticResource WorkspaceLinkStyle}" Margin="12,0,0,0" VerticalAlignment="Center" />
@@ -673,7 +683,9 @@
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <TextBlock x:Name="WifiActionTarget" Grid.Row="2" Grid.ColumnSpan="2" FontWeight="SemiBold" Margin="0,2,0,4" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/>
                             <Border x:Name="CurrentWifiCard" Grid.ColumnSpan="2" Style="{StaticResource WifiSummaryCardStyle}" Margin="{DynamicResource SpacingNone}">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -766,7 +778,7 @@
                                         <Border Style="{StaticResource SectionCountBadgeStyle}"><TextBlock Text="{Binding Items.Count, ElementName=ProfileGrid}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></Border>
                                         <Button x:Name="FocusPriorityList" Visibility="Collapsed"
                                                 Style="{StaticResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" />
-                                    </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="EditSelectedPortalButton" Click="ConfigurePortalAuth_Click" Style="{StaticResource ToolbarButtonStyle}" IsEnabled="{Binding IsEnabled, ElementName=ConfigurePortalAuthMenuItem}" Content="{Binding Header, ElementName=ConfigurePortalAuthMenuItem}" Margin="{DynamicResource SpacingInlineGap}"/><Button Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" ToolTip="{Binding Text, ElementName=DragHintText}" AutomationProperties.Name="{Binding Text, ElementName=DragHintText}" /></StackPanel></views:ListSectionHeader.Auxiliary>
+                                    </DockPanel></views:ListSectionHeader.Heading><views:ListSectionHeader.Auxiliary><StackPanel Orientation="Horizontal"><Button x:Name="EditSelectedPortalButton" Click="ConfigurePortalAuth_Click" Style="{StaticResource ToolbarButtonStyle}" IsEnabled="{Binding IsEnabled, ElementName=ConfigurePortalAuthMenuItem}" Content="{Binding Header, ElementName=ConfigurePortalAuthMenuItem}" Margin="{DynamicResource SpacingInlineGap}"/><Button x:Name="WifiPriorityInfoButton" Click="WifiInfo_Click" Content="{ui:SymbolIcon Info16}" Style="{StaticResource ToolbarIconButtonStyle}" ToolTip="{Binding Text, ElementName=DragHintText}" AutomationProperties.Name="{Binding Text, ElementName=DragHintText}" /></StackPanel></views:ListSectionHeader.Auxiliary>
                                     <views:ListSectionHeader.Tools>                                    <Border x:Name="WifiSelectionBar" MinHeight="{DynamicResource ToolbarControlHeight}" Padding="{DynamicResource ToolbarControlPadding}" CornerRadius="{DynamicResource CornerControl}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -1133,7 +1145,10 @@
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Grid.Row="2">
-                                        <ScrollViewer x:Name="WebsiteStatusHost" Visibility="{Binding Text, ElementName=WebsiteStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="WebsiteStatusText" Margin="{DynamicResource SpacingBlockGap}" TextWrapping="Wrap" /></ScrollViewer>
+                                        <ScrollViewer x:Name="WebsiteStatusHost" Visibility="{Binding Text, ElementName=WebsiteStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><DockPanel>
+                                                    <Button x:Name="WebsiteRetryButton" DockPanel.Dock="Right" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" Visibility="Collapsed" Click="WebsiteRun_Click" />
+                                                    <TextBlock x:Name="WebsiteStatusText" Margin="{DynamicResource SpacingBlockGap}" TextWrapping="Wrap" />
+                                                </DockPanel></ScrollViewer>
                                         <ProgressBar x:Name="WebsiteActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" /></StackPanel>
                                     <Grid Grid.Row="3"><DataGrid x:Name="WebsiteGrid" Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}" presentation:ResultTablePresentation.CompactColumns="0,3,4,6,7" presentation:ResultTablePresentation.AutoHideRowHeader="True" AutomationProperties.Name="{Binding Header, ElementName=WebsiteToolsTab}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" RowStyle="{StaticResource GridRowStyle}" ColumnHeaderStyle="{StaticResource GridHeaderStyle}" ColumnHeaderHeight="{DynamicResource GridHeaderHeight}">
                                         <DataGrid.Columns>
@@ -1185,7 +1200,10 @@
                                                     <TextBlock x:Name="PublicIpSectionTitle" Style="{DynamicResource SectionTitleStyle}" Margin="0" VerticalAlignment="Center" />
                                                 </DockPanel>
                                                 <ScrollViewer x:Name="IpInfoStatusHost" Visibility="{Binding Text, ElementName=IpInfoStatusText, Converter={StaticResource NonEmptyContentVisibilityConverter}}" MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                    <DockPanel>
+                                                    <Button x:Name="IpInfoRetryButton" DockPanel.Dock="Right" Style="{DynamicResource ToolbarButtonStyle}" Margin="{DynamicResource SpacingLeadingGap}" Visibility="Collapsed" Click="IpInfoRefresh_Click" />
                                                     <TextBlock x:Name="IpInfoStatusText" Margin="{DynamicResource SpacingStatusBody}" TextWrapping="Wrap" />
+                                                </DockPanel>
                                                 </ScrollViewer>
                                                 <ProgressBar x:Name="IpInfoActivity" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="{DynamicResource SpacingBlockGap}" />
                                                 <Grid>

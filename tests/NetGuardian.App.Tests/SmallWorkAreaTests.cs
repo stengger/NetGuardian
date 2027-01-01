@@ -239,7 +239,7 @@ public sealed class SmallWorkAreaTests
             var more = (Button)window.FindName("WifiMoreButton");
             Assert.True(more.IsVisible);
             Assert.Null(window.FindName("AddSelectedButton"));
-            Assert.Equal(8, more.ContextMenu.Items.OfType<MenuItem>().Count());
+            Assert.Equal(9, more.ContextMenu.Items.OfType<MenuItem>().Count());
             Assert.True(more.ContextMenu.Items.OfType<MenuItem>().Last().IsCheckable);
             actions.ScrollToRightEnd(); window.UpdateLayout();
             var connect = (FrameworkElement)window.FindName("ConnectButton");

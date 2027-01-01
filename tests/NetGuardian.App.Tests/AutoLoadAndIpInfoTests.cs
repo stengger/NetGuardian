@@ -144,6 +144,9 @@ public sealed class AutoLoadAndIpInfoTests
             // 模拟公网查询失败：公网表清空并提示失败，但本机内网 IP 与默认网关（路由器）卡片必须保持完整可见
             publicGrid.ItemsSource = Array.Empty<Row>();
             status.Text = $"{labels.T("DiagnosticFailed")} All public IP providers failed.";
+            var retry = (Button)window.FindName("IpInfoRetryButton");
+            retry.Content = labels.T("RetryIp");
+            retry.Visibility = Visibility.Visible;
             DesktopFixture.Layout(window, width, height);
             UiTransitionWait.Settle(window);
             Assert.True(localCard.IsVisible && localGrid.IsVisible && localGrid.Items.Count == 7);
@@ -440,6 +443,7 @@ public sealed class AutoLoadAndIpInfoTests
             // 1b. 展开「更多」菜单并验证收口后的“验证并加入恢复列表”与“进入页面自动扫描”均完整可见且主栏无“添加选中”按钮
             Assert.Null(window.FindName("AddSelectedButton"));
             var moreButton = (Button)window.FindName("WifiMoreButton");
+            WifiWorkspacePresentation.DisplayTarget(window, labels, "Wifi-Lab-ABCDEF-0123456789", false);
             var moreMenu = moreButton.ContextMenu!;
             moreMenu.PlacementTarget = moreButton;
             moreMenu.StaysOpen = true;
@@ -447,7 +451,8 @@ public sealed class AutoLoadAndIpInfoTests
             {
                 moreMenu.IsOpen = true;
                 UiTransitionWait.Settle(window);
-                var addItem = (MenuItem)moreMenu.Items[0];
+                Assert.Contains("Wifi-Lab-ABCDEF-0123456789", ((TextBlock)((MenuItem)moreMenu.Items[0]).Header).Text);
+                var addItem = (MenuItem)moreMenu.Items[2];
                 Assert.True(addItem.IsVisible);
                 Assert.Equal(labels.T("AddSelected"), addItem.Header);
                 Assert.True(autoScanItem.IsVisible);

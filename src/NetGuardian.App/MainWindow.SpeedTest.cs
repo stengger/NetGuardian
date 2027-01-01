@@ -68,7 +68,8 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
-            _speedSession.Fail(id, exception.Message);
+            _speedSession.Fail(id, exception.Message,
+                exception is System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests });
             Log(exception.Message, UiLogLevel.Error, UiLogSource.Diagnostic);
         }
         finally

@@ -38,7 +38,9 @@ public sealed class WifiWorkspaceLayoutTests
             var priority = (DataGrid)window.FindName("ProfileGrid");
             Assert.True(a.IsVisible && b.IsVisible);
             Assert.True(a.Focusable && b.Focusable);
-            Assert.Equal(labels.T("WifiFocusList"), a.Content);
+            Assert.Equal(labels.T("WifiShowBoth"), a.Content);
+            Assert.False(priority.IsVisible);
+            Assert.True(CompleteRows(nearby) >= 3);
             void Toggle(Button button)
             {
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -47,9 +49,13 @@ public sealed class WifiWorkspaceLayoutTests
                 Assert.Equal(0, ((ScrollViewer)window.FindName("WifiContentScrollViewer")).ScrollableHeight);
             }
             Toggle(a);
+            WifiWorkspaceLayout.Apply(window);
+            Assert.True(priority.IsVisible && nearby.IsVisible);
+            Toggle(a);
             Assert.False(priority.IsVisible);
             Assert.True(CompleteRows(nearby) >= 3);
             nearby.SelectedIndex = 20;
+            WifiWorkspacePresentation.DisplayTarget(window, labels, "实验室网络-21-长名称012345678901234567890", true);
             nearby.ScrollIntoView(nearby.SelectedItem);
             UiTransitionWait.Settle(window);
             var offset = WifiSectionLayoutTests.Scroll(nearby).VerticalOffset;
@@ -57,8 +63,11 @@ public sealed class WifiWorkspaceLayoutTests
             DesktopFixture.Save(window, $"wifi-nearby-{theme}-{language}.png");
             Toggle(b);
             Assert.False(nearby.IsVisible);
+            DesktopFixture.Save(window, $"wifi-priority-before-select-{theme}-{language}.png");
             Assert.True(CompleteRows(priority) >= 3);
             priority.SelectedIndex = 1;
+            WifiWorkspacePresentation.DisplayTarget(window, labels, ((WifiProfile)priority.SelectedItem).Ssid, false);
+            UiTransitionWait.Settle(window);
             DesktopFixture.Save(window, $"wifi-priority-{theme}-{language}.png");
             Toggle(a);
             Assert.Equal(20, nearby.SelectedIndex);
@@ -72,6 +81,7 @@ public sealed class WifiWorkspaceLayoutTests
             Assert.False(a.IsVisible || b.IsVisible);
             Assert.Equal(preferences, WifiWorkspaceLayout.Snapshot(window));
             DesktopFixture.Layout(window, 960, 500);
+            Assert.False(nearby.IsVisible);
             Toggle(a);
             ((Expander)window.FindName("PriorityNetworksExpander")).IsExpanded = true;
             UiTransitionWait.Settle(window);
@@ -208,18 +218,19 @@ public sealed class WifiWorkspaceLayoutTests
             var button = (Button)window.FindName("WifiMoreButton");
             var menu = button.ContextMenu;
             menu.PlacementTarget = button; menu.IsOpen = true; window.UpdateLayout();
-            var addItem = (MenuItem)menu.Items[0];
+            Assert.False(((MenuItem)menu.Items[0]).IsEnabled);
+            var addItem = (MenuItem)menu.Items[2];
             Assert.Null(window.FindName("AddSelectedButton"));
             Assert.Same(window.FindName("AddSelectedMenuItem"), addItem);
             Assert.False(string.IsNullOrWhiteSpace(addItem.Header?.ToString()));
             addItem.IsEnabled = false; window.UpdateLayout(); Assert.False(addItem.IsEnabled);
             addItem.IsEnabled = true; window.UpdateLayout(); Assert.True(addItem.IsEnabled);
-            var item = (MenuItem)menu.Items[1];
+            var item = (MenuItem)menu.Items[3];
             Assert.Same(window.FindName("SetPasswordMenuItem"), item);
             Assert.False(string.IsNullOrWhiteSpace(item.Header?.ToString()));
             item.IsEnabled = false; window.UpdateLayout(); Assert.False(item.IsEnabled);
             item.IsEnabled = true; window.UpdateLayout(); Assert.True(item.IsEnabled);
-            Assert.Equal(8, menu.Items.OfType<MenuItem>().Count());
+            Assert.Equal(9, menu.Items.OfType<MenuItem>().Count());
             var forget = (MenuItem)window.FindName("ForgetWifiMenuItem");
             Assert.Contains(forget, menu.Items.OfType<MenuItem>());
             Assert.False(forget.IsEnabled);

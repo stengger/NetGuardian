@@ -139,6 +139,28 @@ public sealed class SpeedTestViewTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 仅明确的服务限流显示限流且下一轮清除(bool light)
+    {
+        RunSta(() =>
+        {
+            var view = CreateView(light);
+            var text = new Localizer();
+            text.SetLanguage(light ? "zh-CN" : "en-US");
+            var session = new SpeedTestSession();
+            session.Fail(session.Begin(), "429", true);
+            view.Update(session, text, TimeSpan.FromSeconds(1));
+            Layout(view, 746);
+            Assert.Contains(text.T("SpeedRateLimited"), view.StatusText.Text);
+            SavePreview(view, $"throttled-{light}.png");
+            session.Fail(session.Begin(), "429 ms");
+            view.Update(session, text, TimeSpan.FromSeconds(2));
+            Assert.DoesNotContain(text.T("SpeedRateLimited"), view.StatusText.Text);
+        });
+    }
+
     private static SpeedTestView CreateView(bool light = false)
     {
         var view = new SpeedTestView();

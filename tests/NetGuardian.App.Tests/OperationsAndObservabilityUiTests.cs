@@ -225,12 +225,17 @@ public sealed class OperationsAndObservabilityUiTests
             Update(0, 0);
             Assert.Equal(english ? "Insufficient data" : "暂无足够数据", view.Obs7dValue.Text);
             Update(36, 0.0014);
+            Assert.Equal(english ? "Low coverage" : "观测不足", view.Obs7dValue.Text);
+            Assert.Contains("100.00%", coverage.Text);
             Assert.Contains(english ? "36 s" : "36 秒", coverage.Text);
             Assert.Contains("<0.01%", thirty.Text);
             Assert.Contains(english ? "Limited" : "样本有限", thirty.Text);
             Update(7200, 1.19);
+            Assert.Contains("100.00%", coverage.Text);
             Assert.Contains(english ? "2 h" : "2 小时", coverage.Text);
             Assert.Contains(english ? "Limited" : "样本有限", coverage.Text);
+            Update(30240, 5);
+            Assert.Equal("100.00%", view.Obs7dValue.Text);
             Update(604800, 100);
             Assert.Contains(english ? "7 d" : "7 天", coverage.Text);
             Assert.DoesNotContain(english ? "Limited" : "样本有限", coverage.Text);

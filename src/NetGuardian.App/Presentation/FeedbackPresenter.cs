@@ -25,6 +25,9 @@ public sealed class FeedbackPresenter : StackPanel
     private readonly Dictionary<FeedbackMessage, FeedbackCard> _cards = [];
     private readonly DispatcherTimer _timer = new();
     private long _lastTick;
+    private Window? _owner;
+    private void UpdateCapacity(object? sender, SizeChangedEventArgs? args) =>
+        _queue?.SetCompact(_owner is { ActualHeight: > 0 and < 600 });
     public FeedbackPresenter()
     {
         Visibility = Visibility.Collapsed;
@@ -36,8 +39,19 @@ public sealed class FeedbackPresenter : StackPanel
             _queue?.Advance(Stopwatch.GetElapsedTime(_lastTick, now));
             _lastTick = now;
         };
-        Loaded += (_, _) => StartTimer();
-        Unloaded += (_, _) => _timer.Stop();
+        Loaded += (_, _) =>
+        {
+            _owner = Window.GetWindow(this);
+            if (_owner != null) _owner.SizeChanged += UpdateCapacity;
+            UpdateCapacity(null, null);
+            StartTimer();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_owner != null) _owner.SizeChanged -= UpdateCapacity;
+            _owner = null;
+            _timer.Stop();
+        };
     }
     internal void Configure(Localizer localizer) => _localizer = localizer;
 
@@ -48,6 +62,7 @@ public sealed class FeedbackPresenter : StackPanel
         {
             _queue = new FeedbackQueue((int)(double)FindResource("FeedbackVisibleLimit"),
                 (TimeSpan)FindResource("FeedbackNormalTimeout"), (TimeSpan)FindResource("FeedbackWarningTimeout"));
+            UpdateCapacity(null, null);
             _queue.Changed += Synchronize;
         }
         _queue.Enqueue(title, message, severity, actionText, action, identity);
@@ -79,7 +94,7 @@ public sealed class FeedbackPresenter : StackPanel
         foreach (var message in messages)
         {
             if (_cards.TryGetValue(message, out var current)) { current.SetCount(message.Count); continue; }
-            if (Children.Count >= (double)FindResource("FeedbackVisibleLimit")) break;
+            if (Children.Count >= _queue.Limit) break;
             var card = new FeedbackCard(message.Title, message.Body, message.Severity, _localizer, message.ActionText, message.Action);
             card.Dismiss += () => _queue.Dismiss(message);
             _cards.Add(message, card);

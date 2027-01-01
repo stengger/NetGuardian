@@ -37,7 +37,18 @@ internal sealed class LogExportDialog : FluentDialogWindow
         }
         Body.Content = panel;
 
-        var next = new Button { Content = localizer.T("LogExportChoose"), IsDefault = true };
+        var next = new Button { IsDefault = true };
+        void UpdateScope(object? sender, RoutedEventArgs? args)
+        {
+            var range = localizer.T(_all.IsChecked == true ? "IncidentAllLogs" : "UiLastSevenDays");
+            next.Content = string.Format(localizer.T("LogExportChoose"), range,
+                _crashes.IsChecked == true ? localizer.T("LogExportWithCrashes") : "");
+        }
+        _all.Checked += UpdateScope;
+        _all.Unchecked += UpdateScope;
+        _crashes.Checked += UpdateScope;
+        _crashes.Unchecked += UpdateScope;
+        UpdateScope(null, null);
         next.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
         next.SetResourceReference(MarginProperty, "SpacingInlineGap");
         next.Click += (_, _) => DialogResult = true;

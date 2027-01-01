@@ -16,6 +16,21 @@ internal sealed record DiagnosticReportSnapshot(ConnectivityReport Report, Hosts
 
 internal static class DiagnosticReportPresentation
 {
+    internal static string Conclusion(ConnectivityReport report, Localizer text)
+    {
+        var summary = ConnectivityQualitySummary.From(report);
+        var failed = summary.TotalChecks - summary.PassedChecks;
+        var checks = summary.TotalChecks == 0 ? text.T("ReportUntested")
+            : failed > 0 ? string.Format(text.T("ReportFailedProbes"), failed, summary.TotalChecks)
+            : string.Format(text.T("ReportPassedProbes"), summary.TotalChecks);
+        var missing = new List<string>();
+        if (summary.Dns.Attempted == 0) missing.Add("DNS");
+        if (summary.Https.Attempted == 0) missing.Add("HTTPS");
+        if (summary.TotalChecks > 0 && missing.Count > 0)
+            checks += " · " + string.Join(" / ", missing) + " " + text.T("ReportUntested");
+        return text.T(report.State.ToString()) + " · " + checks;
+    }
+
     internal static IReadOnlyList<DiagnosticReportRow> Rows(DiagnosticReportSnapshot snapshot, Localizer text) =>
         Build(snapshot.Report, text, snapshot);
 

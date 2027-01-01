@@ -27,6 +27,7 @@ internal static class DashboardPresentation
         var details = samples.Text;
         var at = sample.Report.CheckedAt.ToLocalTime();
         var caption = at.ToString("HH:mm:ss");
+        if (freshness == MeasurementFreshness.Current) caption = localizer.T("MetricCurrent") + " · " + caption;
         if (sample.Timing.Succeeded == 0)
         {
             value.Text = localizer.T("MetricFailed");
@@ -43,7 +44,11 @@ internal static class DashboardPresentation
             caption = localizer.T("MetricExpired") + " · " + string.Format(localizer.T(key), count);
             AppThemePolicy.BindBrush(value, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         }
-        else if (freshness == MeasurementFreshness.Skipped) caption += " · " + localizer.T("MetricSkipped");
+        else if (freshness == MeasurementFreshness.Skipped)
+        {
+            caption = localizer.T("MetricSkipped") + " · " + caption;
+            AppThemePolicy.BindBrush(value, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
         samples.Text = caption;
         value.ToolTip = samples.ToolTip = $"{at:yyyy-MM-dd HH:mm:ss} · {details}" +
             (freshness == MeasurementFreshness.Current ? "" : " · " + caption);

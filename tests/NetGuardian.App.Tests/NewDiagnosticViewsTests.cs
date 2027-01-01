@@ -191,6 +191,25 @@ public sealed class NewDiagnosticViewsTests
             foreach (var col in multiGrid.Columns.OfType<DataGridTextColumn>())
                 Assert.NotNull(col.ElementStyle);
             SaveAuditPng(window, auditDir, $"v182-MultiTarget-{theme}.png");
+            multiView.CustomTargetTextBox.Text = "lab.invalid";
+            multiView.SetBusy(true, statusOverride: localizer.T("Checking"));
+            Assert.Contains("未加入", multiView.CustomTargetValidationText.Text);
+            DesktopFixture.Layout(window, 1040, 660);
+            SaveAuditPng(window, auditDir, $"multi-pending-{theme}.png");
+            Assert.Contains("本轮", multiView.CustomTargetValidationText.Text);
+            Assert.True(multiView.SamplePresetComboBox.ActualWidth >= 144);
+            multiView.SetBusy(false);
+            Assert.Contains("Enter", multiView.CustomTargetValidationText.Text);
+            multiView.ClearCustomInput();
+            Assert.Equal(Visibility.Collapsed, multiView.CustomTargetValidationText.Visibility);
+            PanelNavigationPresenter.Show(window, "OptimizationPanel", localizer);
+            var optimization = (NetworkOptimizationView)window.FindName("OptimizationPanel");
+            optimization.ApplyLanguage(localizer);
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.False(optimization.SummaryCards.IsVisible);
+            Assert.True(optimization.RunButton.IsVisible);
+            Assert.True(optimization.RequirementsText.IsVisible);
+            SaveAuditPng(window, auditDir, $"optimization-start-{theme}.png");
 
             // 2. HOSTS 只读检查（含正常条目、关键域名覆盖、重复域名与长 IPv6）
             PanelNavigationPresenter.Show(window, "HostsConfigTab", localizer);
@@ -217,6 +236,17 @@ public sealed class NewDiagnosticViewsTests
             foreach (var col in hostsGrid.Columns.OfType<DataGridTextColumn>())
                 Assert.NotNull(col.ElementStyle);
             SaveAuditPng(window, auditDir, $"v182-Hosts-{theme}.png");
+
+            var whole = hostsView.RedactedSummary;
+            hostsView.SearchTextBox.Text = "absent.invalid";
+            DesktopFixture.Layout(window, 1040, 660);
+            Assert.Contains("全部 4 条 · 当前 0 条", hostsView.SummaryText.Text);
+            Assert.Equal(whole, hostsView.RedactedSummary);
+            Assert.True(hostsView.ClearFilterButton.IsEnabled);
+            SaveAuditPng(window, auditDir, $"hosts-empty-{theme}.png");
+            hostsView.ClearFilterButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(4, hostsGrid.Items.Count);
+            Assert.False(hostsView.ClearFilterButton.IsEnabled);
 
             // 3. 无人值守体检（四类状态卡片，确认无 DataGrid 且 Expander 复用 ContentExpanderStyle）
             PanelNavigationPresenter.Show(window, "UnattendedHealthToolsTab", localizer);
@@ -255,6 +285,8 @@ public sealed class NewDiagnosticViewsTests
             Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryWarningCount")).Text);
             Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryErrorCount")).Text);
             Assert.Equal("1", ((TextBlock)healthView.FindName("SummaryUnknownCount")).Text);
+            Assert.Equal(new[] { "Danger", "Warning", "Muted", "Healthy" },
+                healthView.ResultsList.Items.Cast<HealthDisplayRow>().Select(row => row.Tone).ToArray());
             SaveAuditPng(window, auditDir, $"v182-UnattendedHealth-{theme}.png");
 
             // 4. 配置快照对比（对比卡片，确认无 DataGrid 且新旧值清晰呈现）
@@ -351,6 +383,10 @@ public sealed class NewDiagnosticViewsTests
 
             // 6. DNS 设置页：宽窗口隐藏多余 > 行头，显示自动/手动 IPv4 来源；窄窗口自动恢复行头
             PanelNavigationPresenter.Show(window, "DnsPanel", localizer);
+            var picker = (ComboBox)window.FindName("AdapterTargetComboBox");
+            picker.ItemsSource = new[] { new { Name = "WLAN - Lab Wireless" } };
+            picker.DisplayMemberPath = "Name";
+            picker.SelectedIndex = 0;
             var dnsGrid = (DataGrid)window.FindName("DnsGrid");
             dnsGrid.ItemsSource = new[]
             {
@@ -364,6 +400,7 @@ public sealed class NewDiagnosticViewsTests
                 NetworkAdapterPresentation.DnsOriginText(DnsOriginKind.Static, localizer));
             ((UIElement)window.FindName("DnsEmptyText")).Visibility = Visibility.Collapsed;
             DesktopFixture.Layout(window, 1180, 760);
+            Assert.Equal("WLAN - Lab Wireless", ((TextBlock)window.FindName("DnsActionTarget")).Text);
             Assert.Equal(DataGridHeadersVisibility.Column, dnsGrid.HeadersVisibility);
             Assert.Equal(0d, dnsGrid.RowHeaderWidth);
             AssertDataGridHeadersMatchTheme(dnsGrid, expectedHeaderBg, expectedHeaderFg, $"DnsGrid-{theme}");

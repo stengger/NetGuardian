@@ -182,7 +182,13 @@ public partial class UnattendedHealthView : UserControl
             _localizer.T(_report.IsMachineMode ? "HealthModeMachine" : "HealthModeUser"));
 
         var recPrefix = _localizer.T("HealthColRecommendation");
-        foreach (var item in _report.Items)
+        foreach (var item in _report.Items.OrderBy(check => check.Severity switch
+        {
+            HealthCheckSeverity.Error => 0,
+            HealthCheckSeverity.Warning => 1,
+            HealthCheckSeverity.Healthy => 3,
+            _ => 2
+        }))
         {
             _rows.Add(new HealthDisplayRow(
                 SeverityLabel(item.Severity),

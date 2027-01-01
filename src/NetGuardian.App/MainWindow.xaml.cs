@@ -1712,6 +1712,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var profile = ProfileGrid.SelectedItem as WifiProfile;
         var hasNearby = nearby is not null;
         var hasProfile = profile is not null;
+        WifiWorkspacePresentation.DisplayTarget(this, _localizer, hasNearby ? DisplaySsid(nearby!.Ssid) :
+            profile is not null ? DisplaySsid(profile.Ssid) : null, hasNearby);
 
         if (hasNearby)
         {

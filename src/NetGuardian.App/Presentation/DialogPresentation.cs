@@ -44,7 +44,7 @@ internal sealed class FluentConfirmationDialog : FluentDialogWindow
     internal MessageBoxResult Result { get; private set; } = MessageBoxResult.None;
 
     internal FluentConfirmationDialog(Window owner, string title, string message, string primary,
-        string cancel, string? secondary, bool dangerous, bool defaultCancel)
+        string? cancel, string? secondary, bool dangerous, bool defaultCancel)
     {
         Owner = owner;
         // 独立窗口宿主可能只在父窗加载主题，WPF 的 Owner 不参与资源查找。
@@ -71,6 +71,7 @@ internal sealed class FluentConfirmationDialog : FluentDialogWindow
         Body.Content = body;
         AddButton(primary, dangerous ? ControlAppearance.Danger : ControlAppearance.Primary, MessageBoxResult.Primary, !defaultCancel);
         if (secondary is not null) AddButton(secondary, ControlAppearance.Secondary, MessageBoxResult.Secondary, false);
+        if (cancel is null) return;
         var cancelButton = AddButton(cancel, ControlAppearance.Secondary, MessageBoxResult.None, defaultCancel);
         cancelButton.IsCancel = true;
         Loaded += (_, _) =>

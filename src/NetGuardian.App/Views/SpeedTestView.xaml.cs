@@ -73,7 +73,9 @@ public partial class SpeedTestView : UserControl
         var status = cancelling ? T("SpeedCancelling") : session.IsRunning
             ? T("SpeedPhase" + session.Phase)
             : T("SpeedStatus" + session.Status);
-        var hint = session.NetworkChanged ? T("SpeedNetworkChanged")
+        if (session.RateLimited) status += " · " + T("SpeedRateLimited");
+        var hint = session.RateLimited ? T("SpeedRateHint")
+            : session.NetworkChanged ? T("SpeedNetworkChanged")
             : session.IsRunning ? T("SpeedHint" + session.Phase)
             : session.Status == SpeedTestStatus.Partial && session.FailureDetail is null ? T("SpeedResponseMissing")
             : session.Status == SpeedTestStatus.Partial ? string.Format(T("SpeedPartialHint"), T("SpeedPhase" + session.Phase))

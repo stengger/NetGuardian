@@ -27,7 +27,8 @@ public sealed class WifiSectionLayoutTests
             var nearbySection = Assert.IsType<Expander>(window.FindName("NearbyNetworksExpander"));
             var prioritySection = Assert.IsType<Expander>(window.FindName("PriorityNetworksExpander"));
             var region = (FrameworkElement)window.FindName("WifiListsGrid");
-            Assert.True(nearbySection.IsExpanded && prioritySection.IsExpanded);
+            Assert.True(nearbySection.IsExpanded);
+            Assert.Equal(height >= 600, prioritySection.IsExpanded);
             Assert.True(nearbySection.ActualHeight <= region.ActualHeight + 1);
             var title = (FrameworkElement)window.FindName("PriorityListTitle");
             var bounds = title.TransformToAncestor(window).TransformBounds(new Rect(title.RenderSize));

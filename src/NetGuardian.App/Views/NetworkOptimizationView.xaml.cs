@@ -145,6 +145,13 @@ public partial class NetworkOptimizationView : UserControl
         CopyMenuItem.IsEnabled = !Busy && HasReport;
         ExportMenuItem.IsEnabled = !Busy && HasReport;
         RestoreDnsButton.IsEnabled = !Busy && _canRestoreDns;
+        var measured = _assessment != null || _snapshots.Current != null;
+        SummaryCards.Visibility = GatewaySection.Visibility = Shown(measured);
+        SpectrumSection.Visibility = AdviceSection.Visibility = Shown(_assessment != null);
+        DnsSection.Visibility = Shown(_assessment != null || _canRestoreDns);
+        RequirementsText.Text = T(!measured ? "NeedsCheck" :
+            _snapshots.Baseline == null ? "NeedsBaseline" : "NeedsReport");
+        RequirementsText.Visibility = Shown(!Busy && (!measured || _snapshots.Baseline == null || !HasReport));
         UpdatePhaseTwoActions();
     }
 

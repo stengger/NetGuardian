@@ -16,6 +16,7 @@ public sealed class SpeedTestSession
     public DateTimeOffset? StartedAt { get; private set; }
     public DateTimeOffset? FinishedAt { get; private set; }
     public string? FailureDetail { get; private set; }
+    public bool RateLimited { get; private set; }
     public bool NetworkChanged { get; private set; }
     public int LatencySampleCount { get; private set; }
     public bool IsRunning => Status == SpeedTestStatus.Running;
@@ -30,6 +31,7 @@ public sealed class SpeedTestSession
         StartedAt = DateTimeOffset.Now;
         FinishedAt = null;
         FailureDetail = null;
+        RateLimited = false;
         NetworkChanged = false;
         LatencySampleCount = 0;
         return RunId;
@@ -66,10 +68,11 @@ public sealed class SpeedTestSession
         Phase = "Complete";
     }
 
-    public void Fail(int runId, string detail)
+    public void Fail(int runId, string detail, bool rateLimited = false)
     {
         if (!Accepts(runId)) return;
         FailureDetail = detail;
+        RateLimited = rateLimited;
         FinishMetrics(SpeedMetricState.Failed);
         Status = new[] { Download, Upload, Latency }.Any(m => m.State == SpeedMetricState.Complete)
             ? SpeedTestStatus.Partial : SpeedTestStatus.Failed;

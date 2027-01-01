@@ -24,6 +24,9 @@ public class ReportEvidenceTests
         var report = new ConnectivityReport { State = NetworkState.DnsIssue, Probes = [new("DNS test", false)] };
         var rows = DiagnosticReportPresentation.Rows(report, text);
         Assert.Equal(text.T("TryDnsSettings"), rows.Single(r => r.Item == text.T("DnsTools")).Advice);
+        var conclusion = DiagnosticReportPresentation.Conclusion(report, text);
+        Assert.Contains(string.Format(text.T("ReportFailedProbes"), 1, 1), conclusion);
+        Assert.Contains("HTTPS " + text.T("ReportUntested"), conclusion);
         var internet = rows.Single(r => r.Item == text.T("Internet"));
         Assert.NotEqual(text.T("NoActionNeeded"), internet.Advice);
         Assert.Equal(language == "en-US" ? "Not tested" : "未检测", internet.Result);
@@ -50,6 +53,7 @@ public class ReportEvidenceTests
             State = NetworkState.Healthy, Gateway = "192.0.2.1",
             Probes = [new("Gateway ping", false), new("DNS one", true), new("HTTPS one", true)]
         };
+        Assert.Contains("1/3", DiagnosticReportPresentation.Conclusion(full, text));
         Assert.Contains("Ping", Row(full, "Gateway").Advice);
         Assert.Equal(text.T("NoActionNeeded"), Row(full, "HealthState").Advice);
         Assert.Equal(text.T("NoActionNeeded"), Row(full, "Internet").Advice);
@@ -89,6 +93,54 @@ public class ReportEvidenceTests
         await session.RunAsync(_ => { session.Cancel(); return Task.FromResult(other); }, () => { });
         Assert.Equal(DiagnosticPhase.Cancelled, session.Phase);
         Assert.Null(session.Result);
+    }
+
+    [Theory]
+    [InlineData(ApplicationTheme.Light, "zh-CN")]
+    [InlineData(ApplicationTheme.Dark, "en-US")]
+    public void 站点重测与网络说明在短窗可读(ApplicationTheme theme, string language)
+    {
+        DesktopFixture.Run(window =>
+        {
+            var text = new Localizer();
+            text.SetLanguage(language);
+            UiAuditCaptureTests.PopulateLabels(window, text);
+            window.MinWidth = 960;
+            window.MinHeight = 500;
+            PanelNavigationPresenter.Show(window, "WebsiteToolsTab", text);
+            ((Button)window.FindName("WebsiteCancelButton")).Visibility = Visibility.Collapsed;
+            foreach (var name in new[] { "Apple", "GitHub", "Google", "YouTube" })
+                ((Button)window.FindName("Website" + name + "Button")).Content = name;
+            ((TextBox)window.FindName("WebsiteUrlTextBox")).Text = "https://lab.invalid/";
+            ((TextBlock)window.FindName("WebsiteStatusText")).Text = text.T("DiagnosticFailed");
+            var retry = (Button)window.FindName("WebsiteRetryButton");
+            retry.Content = text.T("RetryWebsite");
+            retry.Visibility = Visibility.Visible;
+            DesktopFixture.Layout(window, 960, 500);
+            Assert.True(retry.IsVisible && retry.ActualHeight > 0);
+            DesktopFixture.Save(window, $"retry-site-{theme}.png");
+            var speed = (NetGuardian.App.Views.SpeedTestView)window.FindName("SpeedView");
+            PanelNavigationPresenter.Show(window, "SpeedToolsTab", text);
+            var session = new SpeedTestSession();
+            session.Fail(session.Begin(), "429", true);
+            speed.Update(session, text, TimeSpan.FromSeconds(1));
+            DesktopFixture.Layout(window, 960, 500);
+            UiTransitionWait.SettleWhileRendering(window);
+            Assert.True(speed.StatusText.IsVisible);
+            Assert.Contains(text.T("SpeedRateLimited"), speed.StatusText.Text);
+            DesktopFixture.Save(window, $"speed-limited-{theme}.png");
+            var dialog = new FluentConfirmationDialog(window, text.T("NearbyPriorityList"),
+                text.T("DoubleClickWifiHint"), text.T("Close"), null, null, false, false)
+                { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
+            TestDesktopWindow.Show(dialog);
+            try
+            {
+                UiTransitionWait.Settle(dialog);
+                Assert.Single(DesktopFixture.Descendants(dialog).OfType<Button>(), button => Equals(button.Content, text.T("Close")));
+                DesktopFixture.Save(dialog, $"wifi-help-{theme}.png");
+            }
+            finally { dialog.Close(); }
+        }, theme);
     }
 
     private static DiagnosticReportSnapshot Snapshot() => new(
@@ -154,6 +206,8 @@ public class ReportEvidenceTests
             ((Button)window.FindName("ExportDiagnosticBundleButton")).Content = text.T("ExportDiagnosticBundleButton");
             var grid = (DataGrid)window.FindName("ReportGrid");
             grid.ItemsSource = DiagnosticReportPresentation.Rows(Snapshot(), text);
+            ((TextBlock)window.FindName("ReportConclusion")).Text = DiagnosticReportPresentation.Conclusion(Snapshot().Report, text);
+            ((TextBlock)window.FindName("ReportStatusText")).Text = "2027-01-01 10:00:00 · " + text.T("TryDnsSettings");
             DesktopFixture.Layout(window, 960, 640);
             UiTransitionWait.Settle(window);
             Assert.True(grid.IsVisible);

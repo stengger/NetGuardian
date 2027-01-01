@@ -12,6 +12,8 @@ public sealed class FeedbackOverlayLayoutTests
     [Theory]
     [InlineData(1180, 760, "Dark", false)]
     [InlineData(1040, 660, "Light", true)]
+    [InlineData(960, 500, "Dark", false)]
+    [InlineData(960, 500, "Light", true)]
     [InlineData(960, 500, "HighContrast", false)]
     public void 多条普通提示无需滚动即可读完并操作(double width, double height, string theme, bool english)
     {
@@ -22,7 +24,9 @@ public sealed class FeedbackOverlayLayoutTests
             window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(Enum.Parse<Wpf.Ui.Appearance.ApplicationTheme>(theme)));
             var text = new Localizer();
             text.SetLanguage(english ? "en-US" : "zh-CN");
-            DesktopFixture.SetLabels(window, text);
+            window.Language = System.Windows.Markup.XmlLanguage.GetLanguage(text.Language);
+            UiAuditCaptureTests.PopulateLabels(window, text);
+            HomeViewPresentation.Apply(window, "standard", text);
             PanelNavigationPresenter.Show(window, "StatusPanel", text);
             DesktopFixture.Layout(window, width, height);
             using var frames = new UiTransitionWait.FrameRequests(window);
@@ -38,7 +42,9 @@ public sealed class FeedbackOverlayLayoutTests
             var clicked = false;
             host.ShowMessage(english ? "Removed" : "已移除", english ? "Network removed." : "已移除备用网络。", "Info",
                 english ? "Undo" : "撤销", () => clicked = true);
-            CheckCards(3);
+            if (height < 600) UiTransitionWait.Settle(window, () =>
+                DesktopFixture.Descendants(host).OfType<Button>().Any(b => b.Content is string));
+            CheckCards(height < 600 ? 2 : 3);
             var undo = DesktopFixture.Descendants(host).OfType<Button>().Single(b => b.Content is string);
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(clicked);

@@ -64,14 +64,14 @@ public sealed class SystemWifiHealthViewTests
                     Layout();
                     DesktopFixture.Save(window, $"top-{language}-{theme}.png");
                 }
-                var row = Assert.IsType<HealthDisplayRow>(list.Items[2]);
+                var row = Assert.Single(list.Items.Cast<HealthDisplayRow>(), item => item.TitleText == text.T(wifi.TitleKey));
                 Assert.Equal(wifi.FormatSummary(text), row.Summary);
                 Assert.Contains(row.Summary, view.RedactedSummary);
                 Assert.Contains(report.Items[1].FormatSummary(text), view.RedactedSummary);
                 Assert.DoesNotContain("Private", view.RedactedSummary);
                 Assert.DoesNotContain("HealthWifi", view.RedactedSummary);
                 if (language == "en-US") Assert.DoesNotMatch(@"[\u4e00-\u9fff]", view.RedactedSummary);
-                var item = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(2);
+                var item = (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(row);
                 scroll.ScrollToVerticalOffset(item.TranslatePoint(new Point(), (UIElement)scroll.Content).Y);
                 Layout();
                 Assert.Equal(small ? 500 : 660, window.ActualHeight);

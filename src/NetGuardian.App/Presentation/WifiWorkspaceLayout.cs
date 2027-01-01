@@ -16,7 +16,7 @@ internal static class WifiWorkspaceLayout
     private sealed class State
     {
         internal WifiLayoutPreferences Preferences = new();
-        internal bool Persistent, Horizontal, Applying;
+        internal bool Persistent, Horizontal, Applying, ShortDecision, PendingLayout;
         internal Expander? Focused;
         internal Localizer? Labels;
     }
@@ -43,6 +43,7 @@ internal static class WifiWorkspaceLayout
     {
         var state = GetState(root);
         state.Focused = null;
+        state.ShortDecision = false;
         state.Preferences = preferences with { HorizontalRatio = WifiLayoutPreferences.Normalize(preferences.HorizontalRatio),
             VerticalRatio = WifiLayoutPreferences.Normalize(preferences.VerticalRatio) };
         state.Applying = true;
@@ -68,6 +69,7 @@ internal static class WifiWorkspaceLayout
             control.Click += (_, _) =>
             {
                 if (!control.IsVisible) return;
+                state.ShortDecision = true;
                 state.Focused = state.Focused == list ? null : list;
                 Apply(owner);
             };
@@ -78,6 +80,7 @@ internal static class WifiWorkspaceLayout
         {
             if (state.Applying || !ReferenceEquals(args.OriginalSource, sender)) return;
             state.Focused = null;
+            state.ShortDecision = owner.ActualHeight < 600;
             Remember(owner, state, ratio: false, (Expander)sender);
             Apply(owner);
         }
@@ -87,6 +90,21 @@ internal static class WifiWorkspaceLayout
             if (args.Key is Key.Left or Key.Right or Key.Up or Key.Down) Remember(owner, state, ratio: true);
         };
         var region = (Grid)owner.FindName("WifiListsGrid");
+        // 列表可能在进入短窗以后才异步填入。合并同一轮扫描引起的多次通知。
+        foreach (var name in new[] { "NearbyGrid", "ProfileGrid" })
+        {
+            var table = (DataGrid)owner.FindName(name);
+            ((System.Collections.Specialized.INotifyCollectionChanged)table.Items).CollectionChanged += (_, _) =>
+            {
+                if (state.ShortDecision || state.PendingLayout || owner.ActualHeight >= 600 || table.Items.Count < 2) return;
+                state.PendingLayout = true;
+                owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    state.PendingLayout = false;
+                    Apply(owner);
+                }));
+            };
+        }
         var previousSlotWidth = double.NaN;
         region.LayoutUpdated += (_, _) =>
         {
@@ -149,7 +167,17 @@ internal static class WifiWorkspaceLayout
             var page = (FrameworkElement)root.FindName("WifiPanel");
             var shortViewport = !horizontal && root.ActualHeight < 600;
             var showFocus = shortViewport && a && b;
+            if (shortViewport) gap = new GridLength(6);
+            ((Border)nearby).Padding = ((Border)priority).Padding = shortViewport
+                ? new Thickness(8, 4, 7, 4) : new Thickness(8, 8, 7, 8);
+            if (!shortViewport) state.ShortDecision = false;
             if (!showFocus) state.Focused = null;
+            else if (!state.ShortDecision && root.ActualHeight > 0 && (nearbyTable.Items.Count > 1 || priorityTable.Items.Count > 1))
+            {
+                state.ShortDecision = true;
+                state.Focused = priorityTable.SelectedItem != null || nearbyTable.SelectedItem == null && nearbyTable.Items.Count < 2
+                    ? lastList : firstList;
+            }
             void LayoutFocus(string name, Expander list)
             {
                 var button = (Button)root.FindName(name);

@@ -181,6 +181,9 @@ public partial class MainWindow
         foreach (var button in new[] { WebsiteRunButton, WebsiteAppleButton, WebsiteGitHubButton, WebsiteGoogleButton, WebsiteYouTubeButton })
             button.IsEnabled = !_websiteSession.IsBusy;
         WebsiteUrlTextBox.IsEnabled = !_websiteSession.IsBusy;
+        WebsiteRetryButton.Content = _localizer.T("RetryWebsite");
+        WebsiteRetryButton.Visibility = _websiteSession.Phase == DiagnosticPhase.Failed || _websiteSession.Result is { Success: false }
+            ? Visibility.Visible : Visibility.Collapsed;
         WebsiteTimeColumn.Header = _localizer.T("LogTime");
         WebsiteHistoryHintText.Text = _localizer.T("WebsiteHistoryHint");
         _websiteRows.Clear();
@@ -260,6 +263,8 @@ public partial class MainWindow
     {
         if (_resourcesCleaned) return;
         IpInfoRefreshButton.IsEnabled = !_ipSession.IsBusy;
+        IpInfoRetryButton.Content = _localizer.T("RetryIp");
+        IpInfoRetryButton.Visibility = _ipSession.Phase == DiagnosticPhase.Failed ? Visibility.Visible : Visibility.Collapsed;
         SetDiagnosticActivity(IpInfoCancelButton, IpInfoActivity, _ipSession.IsBusy, _ipSession.Phase == DiagnosticPhase.Running);
         RenderLocalIpSection();
 
@@ -302,6 +307,7 @@ public partial class MainWindow
         SetDiagnosticActivity(ReportCancelButton, ReportActivity, _diagnosticSession.IsBusy, _diagnosticSession.Phase == DiagnosticPhase.Running);
         _reportRows.Clear();
         ReportStatusText.Text = DiagnosticStatus(_diagnosticSession, _localizer);
+        ReportConclusion.Text = "";
         var fullReport = _diagnosticSession.Result;
         var previewReport = WorkspaceAutoLoadPolicy.ShouldAutoPreviewDiagnosticReport(
             fullReport is not null,
@@ -313,11 +319,12 @@ public partial class MainWindow
         var report = fullReport?.Report ?? previewReport;
         if (report is not null)
         {
+            ReportConclusion.Text = DiagnosticReportPresentation.Conclusion(report, _localizer);
             var rows = fullReport is null ? DiagnosticReportPresentation.Rows(report, _localizer)
                 : DiagnosticReportPresentation.Rows(fullReport, _localizer);
             foreach (var row in rows) _reportRows.Add(row);
             ReportStatusText.Text = fullReport is not null
-                ? $"{report.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {StateText(report.State)} - {LocalizeSummary(report.Summary)}"
+                ? $"{report.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {LocalizeSummary(report.Summary)}"
                 : string.Format(_localizer.T("ReportPreviewNotice"), report.CheckedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
         }
         UpdateEmptyStates();

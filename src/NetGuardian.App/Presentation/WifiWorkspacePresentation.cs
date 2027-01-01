@@ -20,6 +20,15 @@ internal static class WifiWorkspacePresentation
             labels.T(replacing is null ? "WifiVerifySave" : "WifiConfirmReplace"), labels.T("Cancel"), defaultCancel: true);
     }
 
+    internal static void DisplayTarget(FrameworkElement root, Localizer labels, string? name, bool nearby)
+    {
+        var target = (TextBlock)root.FindName("WifiActionTarget");
+        target.Text = name is null ? labels.T("NoWifiSelected")
+            : string.Format(labels.T(nearby ? "WifiTargetNearby" : "WifiTargetSaved"), name);
+        target.Visibility = name is null ? Visibility.Collapsed : Visibility.Visible;
+        ((TextBlock)root.FindName("WifiMenuTarget")).Text = target.Text;
+    }
+
     internal static void ShowOperation(FrameworkElement root, string message, string? action, string brush)
     {
         var panel = (DockPanel)root.FindName("WifiOperationPanel");

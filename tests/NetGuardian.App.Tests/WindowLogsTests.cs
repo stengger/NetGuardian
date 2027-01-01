@@ -127,6 +127,9 @@ public sealed class WindowLogsTests : IDisposable
                 var controls = DesktopFixture.Descendants(dialog).ToList();
                 Assert.Contains(controls.OfType<TextBlock>(), t => t.IsVisible && t.ActualHeight > 0 &&
                     t.Text.Contains(language == "zh-CN" ? "未脱敏" : "unredacted"));
+                var next = controls.OfType<System.Windows.Controls.Button>().Single(button => button.IsDefault);
+                Assert.Contains(localizer.T("UiLastSevenDays"), next.Content.ToString());
+                DesktopFixture.Save(dialog, $"logs-recent-{language}-{theme}.png");
                 var checks = controls.OfType<CheckBox>().ToArray();
                 Assert.False(checks[1].IsEnabled);
                 controls.OfType<RadioButton>().Last().IsChecked = true;
@@ -134,6 +137,8 @@ public sealed class WindowLogsTests : IDisposable
                 Assert.True(checks[1].IsEnabled);
                 checks[1].IsChecked = true;
                 Assert.Equal(new LogExportOptions(true, true, true), dialog.Options);
+                Assert.Contains(localizer.T("LogExportWithCrashes"), next.Content.ToString());
+                Assert.Contains(localizer.T("IncidentAllLogs"), next.Content.ToString());
                 dialog.UpdateLayout();
                 DesktopFixture.Save(dialog, $"WindowLogs-{language}-{theme}.png");
                 checks[0].IsChecked = false;

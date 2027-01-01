@@ -104,7 +104,7 @@
                     <StackPanel>
                         <DockPanel LastChildFill="True">
                             <TextBlock x:Name="ElapsedText" DockPanel.Dock="Right" Style="{StaticResource Secondary}" Margin="{DynamicResource SpacingElapsedTime}" />
-                            <TextBlock x:Name="StatusText" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="{DynamicResource FontSection}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
                         </DockPanel>
                         <TextBlock x:Name="StatusHint" Style="{StaticResource Secondary}" Margin="{DynamicResource SpacingProcessHint}" />
                         <UniformGrid Columns="3">

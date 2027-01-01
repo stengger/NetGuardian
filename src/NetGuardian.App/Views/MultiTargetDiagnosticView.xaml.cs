@@ -41,6 +41,7 @@ public partial class MultiTargetDiagnosticView : UserControl
     private Localizer _localizer = new();
     private MultiTargetDiagnosticReport? _report;
     private bool _isBusy;
+    private bool _showingPendingTarget;
     private bool _isCancelling;
     private bool _syncingAutoRun;
 
@@ -51,6 +52,7 @@ public partial class MultiTargetDiagnosticView : UserControl
         InitializeComponent();
         ResultsGrid.ItemsSource = _rows;
         CustomTargetsList.ItemsSource = _customTargets;
+        CustomTargetTextBox.TextChanged += (_, _) => ShowValidationMessage(null);
     }
 
     public void ApplyLocalization(Localizer localizer)
@@ -77,6 +79,7 @@ public partial class MultiTargetDiagnosticView : UserControl
         AvgP95Column.Header = localizer.T("MultiTargetColLatency");
         RatingColumn.Header = localizer.T("MultiTargetColRating");
         FooterHintText.Text = localizer.T("MultiTargetNonRecoveryDisclaimer");
+        ShowValidationMessage(null);
         RenderState();
     }
 
@@ -96,6 +99,9 @@ public partial class MultiTargetDiagnosticView : UserControl
 
     public void ShowValidationMessage(string? message)
     {
+        _showingPendingTarget = string.IsNullOrEmpty(message) && !string.IsNullOrWhiteSpace(CustomTargetTextBox.Text);
+        if (_showingPendingTarget)
+            message = _localizer.T(_isBusy ? "MultiTargetPendingBusy" : "MultiTargetPending");
         CustomTargetValidationText.Text = message ?? "";
         CustomTargetValidationText.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -103,6 +109,7 @@ public partial class MultiTargetDiagnosticView : UserControl
     public void SetBusy(bool busy, bool cancelling = false, string? statusOverride = null)
     {
         _isBusy = busy;
+        if (_showingPendingTarget) ShowValidationMessage(null);
         _isCancelling = cancelling;
         RunButton.IsEnabled = !busy;
         AddTargetButton.IsEnabled = !busy;

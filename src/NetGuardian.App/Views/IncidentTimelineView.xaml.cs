@@ -113,7 +113,7 @@ public partial class IncidentTimelineView : UserControl
             return;
         }
 
-        value.Text = $"{available:F2}%";
+        var rate = $"{available:F2}%";
         var duration = seconds switch
         {
             >= 86400 => _english ? $"{seconds / 86400:0.##} d" : $"{seconds / 86400:0.##} 天",
@@ -126,7 +126,9 @@ public partial class IncidentTimelineView : UserControl
         // 低覆盖标记只用于说明样本规模，不参与故障或恢复决策。
         var limited = summary.CoveragePercent < 5;
         var observed = _english ? $"Observed {duration}" : $"有效观测 {duration}";
-        coverage.Text = observed + (limited ? (_english ? " · Limited" : " · 样本有限") : "") + $"\n{label} {percent}";
+        value.Text = limited ? (_english ? "Low coverage" : "观测不足") : rate;
+        coverage.Text = observed + (limited ? (_english ? $" · Limited · {rate}" : $" · 样本有限 · {rate}") : "") +
+            $"\n{label} {percent}";
         coverage.ToolTip = limited ? (_english ? "Observed less than 5% of this period." : "有效观测时间不足本周期的 5%。") : null;
     }
 
