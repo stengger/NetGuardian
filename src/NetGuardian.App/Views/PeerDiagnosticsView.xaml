@@ -21,18 +21,20 @@
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <WrapPanel>
-            <Button x:Name="Stutter" Style="{DynamicResource PrimaryButtonStyle}" Click="MarkClick" Margin="0,0,8,6" />
-            <Button x:Name="Monitor" Style="{DynamicResource PrimaryButtonStyle}" Click="MonitorClick" Margin="0,0,8,6" />
-            <Button x:Name="GoToPair" Click="GoToPairClick" Margin="0,0,8,6"/>
-            <Button x:Name="ReviewHistory" Click="ReviewHistoryClick" Margin="0,0,8,6" />
-            <Button x:Name="GoToClips" Click="GoToClipsClick" Margin="0,0,8,6"/>
+            <Button x:Name="Stutter" Style="{DynamicResource PrimaryButtonStyle}" Click="MarkClick" Margin="0,0,8,4" />
+            <Button x:Name="Monitor" Style="{DynamicResource PrimaryButtonStyle}" Click="MonitorClick" Margin="0,0,8,4" />
+            <Button x:Name="GoToPair" Click="GoToPairClick" Margin="0,0,8,4"/>
+            <Button x:Name="ReviewHistory" Click="ReviewHistoryClick" Margin="0,0,8,4" />
+            <Button x:Name="GoToClips" Click="GoToClipsClick" Margin="0,0,8,4"/>
 
-            <ComboBox x:Name="OtherEvent" MinWidth="132" Margin="0,0,8,6"/>
-            <Button x:Name="Mark" Click="MarkClick" Margin="0,0,8,6" />
-            <Button x:Name="Mini" Click="MiniClick" Margin="0,0,8,6"/>
-            <CheckBox x:Name="CaptureAnomalies" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,6"/>
-            <Button x:Name="RetryClips" Click="RetryClipsClick" Margin="0,0,8,6" Visibility="Collapsed"/>
-            <TextBlock x:Name="Progress" VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
+            <ComboBox x:Name="OtherEvent" MinWidth="132" Margin="0,0,8,4"/>
+            <Button x:Name="Mark" Click="MarkClick" Margin="0,0,8,4" />
+            <Button x:Name="Mini" Click="MiniClick" Margin="0,0,8,4"/>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,2">
+                <CheckBox x:Name="CaptureAnomalies" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Button x:Name="RetryClips" Click="RetryClipsClick" Margin="0,0,8,0" Visibility="Collapsed"/>
+                <TextBlock x:Name="Progress" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+            </StackPanel>
         </WrapPanel>
         <ScrollViewer x:Name="Scroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="0,4,6,0">

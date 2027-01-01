@@ -93,6 +93,10 @@ public sealed class PeerPreparationTests
                     Assert.Contains("122.1 KiB/s", view.LocalText.Text);
                     Assert.Contains("↑ —", view.LocalText.Text);
                     UiTransitionWait.Settle(window);
+                    var progress = view.Progress.TranslatePoint(new Point(), window);
+                    var auto = view.CaptureAnomalies.TranslatePoint(new Point(), window);
+                    Assert.InRange(progress.Y, auto.Y, auto.Y + view.CaptureAnomalies.ActualHeight);
+                    Assert.InRange(progress.X + view.Progress.ActualWidth, 1, window.ActualWidth);
                     DesktopFixture.Save(window, $"sampling-{theme}-{english}.png");
                     view.LocalText.BringIntoView();
                     UiTransitionWait.Settle(window);

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using NetGuardian.App.Views;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
@@ -95,6 +96,7 @@ public sealed class PeerJournalViewTests
     [Theory]
     [InlineData(ApplicationTheme.Light, false, 1180)]
     [InlineData(ApplicationTheme.Dark, false, 960)]
+    [InlineData(ApplicationTheme.HighContrast, false, 960)]
     [InlineData(ApplicationTheme.HighContrast, true, 960)]
     [InlineData(ApplicationTheme.Light, true, 960)]
     public void 重开后从双端页回放和补标且不自动开始采样(ApplicationTheme theme, bool english, int width)
@@ -120,10 +122,27 @@ public sealed class PeerJournalViewTests
             journal.AppendBatch([data[0] with { Session = later, Frame = new(new(at.AddMinutes(1))) }], later);
             DesktopFixture.Run(window =>
             {
+                window.MinWidth = 960;
                 if (theme == ApplicationTheme.HighContrast)
-                    window.Resources.MergedDictionaries.Add(AppThemePolicy.CreatePalette(theme));
+                {
+                    // 仅模拟窗口资源。与正式入口一致地替换旧调色板，避免混用深色主题和系统浅色。
+                    var dictionaries = window.Resources.MergedDictionaries;
+                    var preset = english ? "HCBlack" : "HCWhite";
+                    dictionaries[0] = new ResourceDictionary
+                    { Source = new Uri($"pack://application:,,,/Wpf.Ui;component/Resources/Theme/{preset}.xaml") };
+                    var palette = AppThemePolicy.CreatePalette(theme);
+                    palette[SystemColors.WindowColorKey] = english ? Colors.Black : Colors.White;
+                    palette[SystemColors.WindowTextColorKey] = english ? Colors.White : Colors.Black;
+                    palette[SystemColors.HighlightColorKey] = english ? Colors.Yellow : Colors.Navy;
+                    palette[SystemColors.HighlightTextColorKey] = english ? Colors.Black : Colors.White;
+                    var previous = Assert.Single(dictionaries, d => d.Source?.OriginalString.Contains("Palette.") == true);
+                    dictionaries[dictionaries.IndexOf(previous)] = palette;
+                    ((Panel)window.Content).SetResourceReference(Panel.BackgroundProperty, "ApplicationBackgroundBrush");
+                    DesktopFixture.Layout(window, width, 760);
+                }
                 var labels = new Localizer();
                 labels.SetLanguage(english ? "en-US" : "zh-CN");
+                window.Language = System.Windows.Markup.XmlLanguage.GetLanguage(labels.Language);
                 UiAuditCaptureTests.PopulateLabels(window, labels);
                 var view = (PeerDiagnosticsView)window.FindName("PeerView");
                 view.LocalAddresses = () => ["127.0.0.1"];
@@ -137,6 +156,7 @@ public sealed class PeerJournalViewTests
                 {
                     PanelNavigationPresenter.Show(window, "PeerToolsTab", labels);
                     DesktopFixture.Layout(window, width, 760);
+                    Assert.Equal((double)width, window.ActualWidth);
                     using var frames = new UiTransitionWait.FrameRequests(window);
                     var review = Assert.IsType<Button>(view.FindName("ReviewHistory"));
                     Assert.True(review.IsVisible);
@@ -222,6 +242,9 @@ public sealed class PeerJournalViewTests
                     view.Playback.BringIntoView();
                     UiTransitionWait.Settle(window);
                     DesktopFixture.Save(window, $"replay-mark-{theme}-{english}.png");
+                    if (Environment.GetEnvironmentVariable("NETGUARDIAN_DESKTOP_PREVIEW_DIR") is { Length: > 0 } preview)
+                        foreach (var scale in new[] { 1.25, 1.5, 2 })
+                            UiAuditCaptureTests.Save(window, preview, $"replay-mark-{scale * 100:0}-{theme}-{english}.png", scale);
                     Click(replayMark);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 1, 5000));
                     var savedPosition = ClipStore.Read(Assert.Single(Directory.GetFiles(Path.Combine(dir.FullName, "clips"))));
@@ -239,10 +262,14 @@ public sealed class PeerJournalViewTests
                         $"逻辑焦点：{(focused as FrameworkElement)?.Name}，时间选区：{view.MarkTime.SelectionLength}");
                     Assert.Equal(view.MarkTime.Text, view.MarkTime.SelectedText);
                     Assert.Contains(at.ToLocalTime().ToString("HH:mm:ss.fff"), view.MarkTime.Text);
-                    view.MarkTime.Text = at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
-                    view.MarkTime.BringIntoView();
-                    UiTransitionWait.Settle(window);
+                    foreach (var field in new FrameworkElement[] { view.MarkTime, view.SavePast })
+                    {
+                        var point = field.TranslatePoint(new Point(), view.Scroll);
+                        Assert.InRange(point.Y, 0, view.Scroll.ViewportHeight - field.ActualHeight);
+                        Assert.InRange(point.X, 0, view.Scroll.ViewportWidth - field.ActualWidth);
+                    }
                     DesktopFixture.Save(window, $"specified-{theme}-{english}.png");
+                    view.MarkTime.Text = at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
                     Click(view.SavePast);
                     Assert.True(UiTransitionWait.UntilFrame(() => view.History.Items.Count == 2, 4000), view.JournalInfo.Text);
                     Assert.False(replayMark.IsVisible);
