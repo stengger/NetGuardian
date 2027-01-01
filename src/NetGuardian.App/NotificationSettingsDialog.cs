@@ -1,5 +1,7 @@
 using System;
 using System.Windows;
+using System.Windows.Automation;
+using System.Linq;
 using System.Windows.Controls;
 using NetGuardian.App.Presentation;
 using NetGuardian.Core.Localization;
@@ -20,6 +22,13 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
     private readonly Localizer _localizer;
     private readonly AlertNotificationService _notificationService;
     private readonly string? _currentSsid;
+
+    private readonly NotificationSettings _initial;
+    private readonly Button _clear;
+    internal TextBlock CredentialWarning { get; }
+    private int _revision;
+    private bool _closed;
+    private bool _sending;
 
     public CheckBox EnableCheckBox { get; }
     public ComboBox ChannelComboBox { get; }
@@ -45,6 +54,8 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
         _notificationService = notificationService;
         _currentSsid = currentSsid;
 
+        _initial = initial;
+        Closed += (_, _) => _closed = true;
         var copy = Clone(initial);
         copy.Normalize();
         ResultSettings = copy;
@@ -52,7 +63,7 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
         Title = _localizer.T("NotificationDialogTitle");
         Width = 540;
 
-        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var panel = new StackPanel { Margin = new Thickness(0, 0, 10, 4) };
 
         EnableCheckBox = new CheckBox
         {
@@ -60,7 +71,11 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
             IsChecked = copy.Enabled,
             Margin = new Thickness(0, 0, 0, 10)
         };
-        panel.Children.Add(EnableCheckBox);
+        CredentialWarning = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+            Text = localizer.T("NotificationSecretUnreadableWarning"),
+            Visibility = initial.WebhookSecretUnreadable ? Visibility.Visible : Visibility.Collapsed };
+        CredentialWarning.SetResourceReference(ForegroundProperty, "StatusWarningBrush");
+        panel.Children.Add(CredentialWarning);
 
         panel.Children.Add(new TextBlock
         {
@@ -88,20 +103,23 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
         };
         panel.Children.Add(WebhookUrlTextBox);
 
-        panel.Children.Add(new TextBlock
-        {
-            Text = _localizer.T("NotifyEventsLabel"),
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 2, 0, 6)
-        });
-        NotifyOfflineCheckBox = new CheckBox { Content = _localizer.T("NotifyOnOfflineCheck"), IsChecked = copy.NotifyOnOffline, Margin = new Thickness(0, 0, 0, 4) };
-        NotifyRecoveredCheckBox = new CheckBox { Content = _localizer.T("NotifyOnRecoveredCheck"), IsChecked = copy.NotifyOnRecovered, Margin = new Thickness(0, 0, 0, 4) };
-        NotifyFailedCheckBox = new CheckBox { Content = _localizer.T("NotifyOnFailedCheck"), IsChecked = copy.NotifyOnRecoveryFailed, Margin = new Thickness(0, 0, 0, 4) };
+        TestResultText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+        AutomationProperties.SetLiveSetting(TestResultText, AutomationLiveSetting.Polite);
+        panel.Children.Add(TestResultText);
+        var disclosure = new TextBlock { Text = localizer.T("AlertTestScope"), FontSize = 12,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+        disclosure.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        panel.Children.Add(disclosure);
+        panel.Children.Add(EnableCheckBox);
+        var events = new StackPanel();
+        NotifyOfflineCheckBox = new CheckBox { Content = _localizer.T("NotifyOnOfflineCheck"), IsChecked = copy.NotifyOnOffline, Margin = new Thickness(0, 0, 10, 4) };
+        NotifyRecoveredCheckBox = new CheckBox { Content = _localizer.T("NotifyOnRecoveredCheck"), IsChecked = copy.NotifyOnRecovered, Margin = new Thickness(0, 0, 10, 4) };
+        NotifyFailedCheckBox = new CheckBox { Content = _localizer.T("NotifyOnFailedCheck"), IsChecked = copy.NotifyOnRecoveryFailed, Margin = new Thickness(0, 0, 10, 4) };
         NotifyHighRiskCheckBox = new CheckBox { Content = _localizer.T("NotifyOnHighRiskCheck"), IsChecked = copy.NotifyOnHighRisk, Margin = new Thickness(0, 0, 0, 10) };
-        panel.Children.Add(NotifyOfflineCheckBox);
-        panel.Children.Add(NotifyRecoveredCheckBox);
-        panel.Children.Add(NotifyFailedCheckBox);
-        panel.Children.Add(NotifyHighRiskCheckBox);
+        events.Children.Add(NotifyOfflineCheckBox);
+        events.Children.Add(NotifyRecoveredCheckBox);
+        events.Children.Add(NotifyFailedCheckBox);
+        events.Children.Add(NotifyHighRiskCheckBox);
 
         var pendingCount = _notificationService.GetPendingSnapshot().Count;
         var queueHint = new TextBlock
@@ -112,17 +130,24 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
             Margin = new Thickness(0, 0, 0, 8)
         };
         queueHint.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        panel.Children.Add(queueHint);
-
-        TestResultText = new TextBlock
+        events.Children.Add(queueHint);
+        var section = new System.Windows.Controls.Expander { Content = events };
+        panel.Children.Add(section);
+        var choices = new[] { NotifyOfflineCheckBox, NotifyRecoveredCheckBox, NotifyFailedCheckBox, NotifyHighRiskCheckBox };
+        void CountEvents(object? sender, RoutedEventArgs? args) => section.Header = string.Format(
+            localizer.T("AlertEventCount"), choices.Count(box => box.IsChecked == true), pendingCount);
+        foreach (var choice in choices)
         {
-            Text = initial.WebhookSecretUnreadable ? _localizer.T("NotificationSecretUnreadableWarning") : string.Empty,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 4)
-        };
-        TestResultText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        panel.Children.Add(TestResultText);
-
+            choice.Checked += CountEvents;
+            choice.Unchecked += CountEvents;
+        }
+        CountEvents(null, null);
+        _clear = new Button { Content = localizer.T("AlertClear"), HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 10, 0, 0),
+            Visibility = initial.WebhookSecretUnreadable || initial.WebhookUrl.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+        _clear.SetResourceReference(StyleProperty, "DangerButtonStyle");
+        _clear.Click += (_, _) => Finish(clear: true);
+        panel.Children.Add(_clear);
         Body.Content = panel;
 
         TestSendButton = new Button
@@ -151,6 +176,9 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
         Actions.Children.Add(TestSendButton);
         Actions.Children.Add(SaveButton);
         Actions.Children.Add(CancelButton);
+        WebhookUrlTextBox.TextChanged += (_, _) => TargetChanged();
+        ChannelComboBox.SelectionChanged += (_, _) => TargetChanged();
+        TargetChanged();
     }
 
     private NotificationSettings BuildCandidate()
@@ -174,27 +202,85 @@ public sealed class NotificationSettingsDialog : FluentDialogWindow
         return candidate;
     }
 
+    private void Result(string message, string brush)
+    {
+        TestResultText.Text = message;
+        TestResultText.SetResourceReference(ForegroundProperty, brush);
+    }
+
+    private void TargetChanged()
+    {
+        _revision++;
+        var current = BuildCandidate();
+        var valid = current.ComputeTargetFingerprint().Length > 0;
+        var replacing = _initial.WebhookSecretUnreadable || _initial.WebhookUrl.Length > 0 &&
+            current.ComputeTargetFingerprint() != _initial.ComputeTargetFingerprint();
+        SaveButton.Content = _localizer.T(replacing ? "AlertReplace" : "SaveButtonText");
+        SaveButton.IsEnabled = !_sending && (valid || current.WebhookUrl.Length == 0 && !_initial.WebhookSecretUnreadable && _initial.WebhookUrl.Length == 0);
+        TestSendButton.IsEnabled = !_sending && valid;
+        _clear.IsEnabled = !_sending;
+        Result(_localizer.T(valid ? "AlertUntested" : "AlertEnterUrl"), "TextFillColorSecondaryBrush");
+    }
+
     private async void TestSend_Click(object sender, RoutedEventArgs e)
     {
-        TestSendButton.IsEnabled = false;
-        TestResultText.Text = _localizer.T("TestNotificationSending");
+        if (_sending || !TestSendButton.IsEnabled) return;
+        var revision = _revision;
+        _sending = true;
+        TestSendButton.IsEnabled = SaveButton.IsEnabled = _clear.IsEnabled = false;
+        Result(_localizer.T("TestNotificationSending"), "StatusInfoBrush");
         try
         {
-            var candidate = BuildCandidate();
-            var result = await _notificationService.SendTestAsync(candidate, _currentSsid);
-            TestResultText.Text = result.Succeeded
-                ? _localizer.T("TestNotificationSucceeded")
-                : string.Format(_localizer.T("TestNotificationFailed"), result.ErrorMessage ?? "Unknown");
+            var result = await _notificationService.SendTestAsync(BuildCandidate(), _currentSsid);
+            if (_closed || revision != _revision) return;
+            Result(result.Succeeded ? _localizer.T("TestNotificationSucceeded")
+                : string.Format(_localizer.T("TestNotificationFailed"), result.ErrorMessage ?? "—"),
+                result.Succeeded ? "StatusHealthyBrush" : "StatusDangerBrush");
+        }
+        catch (Exception)
+        {
+            if (!_closed && revision == _revision) Result(_localizer.T("AlertUnconfirmed"), "StatusDangerBrush");
         }
         finally
         {
-            TestSendButton.IsEnabled = true;
+            _sending = false;
+            if (!_closed)
+            {
+                if (revision != _revision) TargetChanged();
+                else TestSendButton.IsEnabled = SaveButton.IsEnabled = _clear.IsEnabled = true;
+            }
         }
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private void Save_Click(object sender, RoutedEventArgs e) => Finish(clear: false);
+
+    private void Finish(bool clear)
     {
-        ResultSettings = BuildCandidate();
+        if (_sending || _closed || !clear && !SaveButton.IsEnabled) return;
+        var candidate = clear ? Clone(_initial) : BuildCandidate();
+        if (clear)
+        {
+            candidate.Enabled = false;
+            candidate.WebhookUrl = "";
+        }
+        if (candidate.Enabled && !candidate.IsConfigured())
+        {
+            Result(_localizer.T("AlertEnterUrl"), "StatusDangerBrush");
+            return;
+        }
+        var next = candidate.ComputeTargetFingerprint();
+        var changed = next != _initial.ComputeTargetFingerprint();
+        var removed = !candidate.Enabled || changed ? _notificationService.GetPendingSnapshot().Count(item =>
+            !candidate.Enabled || !string.Equals(item.TargetFingerprint, next, StringComparison.OrdinalIgnoreCase)) : 0;
+        if (clear || removed > 0 || _initial.Enabled && (!candidate.Enabled || changed))
+        {
+            var action = clear ? _localizer.T("AlertClear") : (string)SaveButton.Content;
+            var prompt = (clear ? _localizer.T("AlertClearWarning") + "\n\n" : "") +
+                string.Format(_localizer.T("AlertDiscard"), removed);
+            if (DialogPresentation.Show(this, action, prompt, action, _localizer.T("Cancel"),
+                    dangerous: true, defaultCancel: true) != Wpf.Ui.Controls.MessageBoxResult.Primary) return;
+        }
+        ResultSettings = candidate;
         DialogResult = true;
     }
 

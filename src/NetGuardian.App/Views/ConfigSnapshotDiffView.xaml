@@ -30,25 +30,28 @@
                         <TextBlock x:Name="StatusText" Margin="{DynamicResource SpacingValidationGap}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                     <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <Button x:Name="SaveBaselineButton" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveBaseline_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="SaveBaselineButton" Style="{DynamicResource PrimaryButtonStyle}" Click="SaveBaseline_Click" Margin="{DynamicResource SpacingInlineGap}" />
                         <Button x:Name="CopyButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Copy_Click" IsEnabled="False" Margin="{DynamicResource SpacingInlineGap}" />
                         <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButtonStyle}" Click="Cancel_Click" Visibility="Collapsed" Margin="{DynamicResource SpacingInlineGap}" />
                         <Button x:Name="CompareButton" Style="{DynamicResource PrimaryButtonStyle}" Click="Compare_Click" />
                     </WrapPanel>
                 </Grid>
 
-                <Grid Margin="{DynamicResource SpacingBlockStart}">
+                <Grid x:Name="SelectorRow" Margin="{DynamicResource SpacingBlockStart}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="BaselineSelectLabel" VerticalAlignment="Center" Margin="{DynamicResource SpacingInlineGap}" />
-                    <ComboBox x:Name="BaselineComboBox" Grid.Column="1" MinWidth="220" DisplayMemberPath="DisplayTitle" SelectionChanged="BaselineComboBox_SelectionChanged" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="SaveHistoryButton" Grid.Column="2" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveHistory_Click" Margin="{DynamicResource SpacingInlineGap}" />
-                    <Button x:Name="ClearHistoryButton" Grid.Column="3" Style="{DynamicResource SecondaryButtonStyle}" Click="ClearHistory_Click" />
+                    <ComboBox x:Name="BaselineComboBox" Grid.Column="1" DisplayMemberPath="DisplayTitle" SelectionChanged="BaselineComboBox_SelectionChanged" />
                 </Grid>
+                <Expander x:Name="ManageSnapshots" Style="{DynamicResource ContentExpanderStyle}" Margin="{DynamicResource SpacingBlockStart}">
+                    <WrapPanel>
+                        <Button x:Name="SaveHistoryButton" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveHistory_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="ReplaceBaselineButton" Style="{DynamicResource SecondaryButtonStyle}" Click="SaveBaseline_Click" Margin="{DynamicResource SpacingInlineGap}" />
+                        <Button x:Name="ClearHistoryButton" Style="{DynamicResource DangerButtonStyle}" Click="ClearHistory_Click" />
+                    </WrapPanel>
+                </Expander>
             </StackPanel>
         </Border>
 
@@ -116,12 +119,14 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <Border x:Name="EmptyState" Style="{StaticResource EmptyStateStyle}" Visibility="Visible">
+            <ScrollViewer x:Name="EmptyState" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border Style="{StaticResource EmptyStateStyle}" VerticalAlignment="Center">
                 <StackPanel>
                     <ui:SymbolIcon Symbol="History24" FontSize="{DynamicResource FontMetric}" HorizontalAlignment="Center" Foreground="{DynamicResource StatusInfoBrush}" />
                     <TextBlock x:Name="EmptyText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="{DynamicResource SpacingEmptyCaption}" />
                 </StackPanel>
-            </Border>
+                </Border>
+            </ScrollViewer>
         </Grid>
 
         <TextBlock x:Name="FooterFeedbackText" Grid.Row="4" Margin="{DynamicResource SpacingValidationGap}" FontSize="{DynamicResource FontCaption}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />

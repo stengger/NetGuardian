@@ -42,6 +42,7 @@ public partial class ConfigSnapshotDiffView : UserControl
     private bool _isBusy;
     private bool _isCancelling;
 
+    internal NetworkConfigSnapshotCollection Snapshots => _collection;
     public string RedactedSummary { get; private set; } = "";
 
     public ConfigSnapshotDiffView()
@@ -57,6 +58,7 @@ public partial class ConfigSnapshotDiffView : UserControl
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(localizer.Language);
         IntroText.Text = localizer.T("ConfigDiffIntro");
         SaveBaselineButton.Content = localizer.T("ConfigDiffSaveBaseline");
+        ReplaceBaselineButton.Content = localizer.T("ConfigDiffReplace");
         SaveHistoryButton.Content = localizer.T("ConfigDiffSaveHistory");
         ClearHistoryButton.Content = localizer.T("ConfigDiffClearHistory");
         CopyButton.Content = localizer.T("CopyRedactedSummary");
@@ -88,7 +90,9 @@ public partial class ConfigSnapshotDiffView : UserControl
         _isBusy = busy;
         _isCancelling = cancelling;
         SaveBaselineButton.IsEnabled = !busy;
+        ReplaceBaselineButton.IsEnabled = !busy;
         SaveHistoryButton.IsEnabled = !busy;
+        CopyButton.IsEnabled = !busy && _report is not null;
         ClearHistoryButton.IsEnabled = !busy && _collection.History.Count > 0;
         CompareButton.IsEnabled = !busy && _options.Count > 0;
         BaselineComboBox.IsEnabled = !busy && _options.Count > 0;
@@ -112,6 +116,9 @@ public partial class ConfigSnapshotDiffView : UserControl
     {
         if (!IsInitialized || BaselineComboBox is null) return;
         var selectedId = (BaselineComboBox.SelectedItem as SnapshotOptionItem)?.Snapshot.SnapshotId;
+        ManageSnapshots.Header = string.Format(_localizer.T("ConfigDiffManage"), _collection.History.Count, NetworkConfigSnapshotStore.MaxHistoryCount);
+        SaveBaselineButton.Visibility = _collection.PinnedBaseline is null ? Visibility.Visible : Visibility.Collapsed;
+        ReplaceBaselineButton.Visibility = _collection.PinnedBaseline is null ? Visibility.Collapsed : Visibility.Visible;
         _options.Clear();
         if (_collection.PinnedBaseline is { } pinned)
         {
@@ -126,6 +133,9 @@ public partial class ConfigSnapshotDiffView : UserControl
                 $"{item.CapturedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {item.Label}"));
         }
         BaselineComboBox.SelectedItem = _options.FirstOrDefault(o => o.Snapshot.SnapshotId == selectedId) ?? _options.FirstOrDefault();
+        SelectorRow.Visibility = _options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CompareButton.Visibility = _options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CopyButton.Visibility = _options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         CompareButton.IsEnabled = !_isBusy && _options.Count > 0;
         BaselineComboBox.IsEnabled = !_isBusy && _options.Count > 0;
         ClearHistoryButton.IsEnabled = !_isBusy && _collection.History.Count > 0;
@@ -159,7 +169,7 @@ public partial class ConfigSnapshotDiffView : UserControl
             return;
         }
 
-        CopyButton.IsEnabled = true;
+        CopyButton.IsEnabled = !_isBusy;
         StatusText.Text = statusOverride ?? string.Format(
             _localizer.T("ConfigDiffComparedStatus"),
             _report.Baseline.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),

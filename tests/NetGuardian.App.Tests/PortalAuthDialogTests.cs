@@ -217,7 +217,29 @@ public sealed class PortalAuthDialogTests
 
                     var clear = DesktopFixture.Descendants(dialog).OfType<Button>().Single(b => b.Name == "PortalClearButton");
                     Assert.True(clear.IsVisible);
-                    clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    void Confirm(bool approve)
+                    {
+                        dialog.Dispatcher.BeginInvoke(() =>
+                        {
+                            var prompt = dialog.OwnedWindows.OfType<FluentConfirmationDialog>().Single();
+                            try
+                            {
+                                var buttons = DesktopFixture.Descendants(prompt).OfType<Button>().ToList();
+                                Assert.True(buttons.Single(b => b.IsCancel).IsDefault);
+                                Assert.Contains(DesktopFixture.Descendants(prompt).OfType<TextBlock>(), b => b.Text.Contains("CampusNet"));
+                                DesktopFixture.Save(prompt, "portal-clear.png");
+                                buttons.Single(b => Equals(b.Content, localizer.T(approve ? "PortalClearButton" : "Cancel")))
+                                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            }
+                            catch (Exception e) { failure = e; prompt.Close(); }
+                        }, DispatcherPriority.ContextIdle);
+                        clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    Confirm(false);
+                    Assert.False(dialog.ClearRequested);
+                    Assert.True(dialog.IsVisible);
+                    Confirm(true);
+                    if (dialog.IsVisible) dialog.Close();
                 }
                 catch (Exception ex)
                 {

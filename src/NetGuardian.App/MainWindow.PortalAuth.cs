@@ -67,8 +67,9 @@ public partial class MainWindow
         UpdateWifiSelectionUi();
         var committed = saved.Profiles.Single(item => item.Ssid == profile.Ssid).PortalAuth;
         Log($"{DisplaySsid(profile.Ssid)}：{SelectedPortalPresentation.Configuration(committed, _localizer)}");
-        if (committed?.CanAutoAuthenticate == true)
-            ShowFeedback(_localizer.T("PortalAuthTitle"), _localizer.T("PortalTestPassed"), FeedbackSeverity.Success);
+        var scope = _localizer.T(_portalCredentials.UsesMachineScope ? "PortalShared" : "PortalPersonal");
+        var outcome = committed is null ? "PortalCleared" : committed.CanAutoAuthenticate ? "PortalVerifiedSaved" : "PortalPendingSaved";
+        ShowFeedback($"{DisplaySsid(profile.Ssid)} · {scope}", _localizer.T(outcome), FeedbackSeverity.Success);
     }
 
     private async Task<PortalDetectionFeedback> DetectPortalForProfileAsync(string ssid, bool allowInsecureHttp, CancellationToken token)

@@ -47,6 +47,12 @@ internal sealed class FluentConfirmationDialog : FluentDialogWindow
         string cancel, string? secondary, bool dangerous, bool defaultCancel)
     {
         Owner = owner;
+        // 独立窗口宿主可能只在父窗加载主题，WPF 的 Owner 不参与资源查找。
+        if (TryFindResource("DialogMinHeight") is null)
+        {
+            foreach (var dictionary in owner.Resources.MergedDictionaries)
+                Resources.MergedDictionaries.Add(dictionary);
+        }
         Title = title;
         Language = owner.Language;
         var body = new StackPanel();

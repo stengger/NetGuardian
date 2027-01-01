@@ -20,6 +20,26 @@ public sealed class NetworkConfigSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void 快照变更后不能覆盖或清理未经确认的对象()
+    {
+        var store = new NetworkConfigSnapshotStore(Path.Combine(_tempDir, "snapshots.json"));
+        var other = new NetworkConfigSnapshotStore(store.Path);
+        var initial = store.Load();
+        var pin = MakeSnapshot("p", DateTimeOffset.UtcNow, "基准", true);
+        other.SavePinnedBaseline(pin);
+        Assert.Throws<SnapshotChangedException>(() => store.SavePinnedBaseline(pin with { SnapshotId = "old" }, initial));
+        var expected = store.AppendHistory(pin with { SnapshotId = "h1" }, store.Load());
+        other.ClearHistoryKeepPinned();
+        other.AppendHistory(pin with { SnapshotId = "h2" });
+        var conflict = Assert.Throws<SnapshotChangedException>(() => store.ClearHistoryKeepPinned(expected));
+        Assert.Equal("h2", Assert.Single(conflict.Current.History).SnapshotId);
+        Assert.Throws<SnapshotChangedException>(() => store.AppendHistory(pin, expected));
+        Assert.Equal("h2", Assert.Single(store.Load().History).SnapshotId);
+        Assert.Equal("p", store.ClearHistoryKeepPinned(conflict.Current).PinnedBaseline?.SnapshotId);
+        Assert.Empty(other.Load().History);
+    }
+
+    [Fact]
     public void SnapshotStore_PersistsPinnedBaselineAndEnforcesHistoryLimit()
     {
         Directory.CreateDirectory(_tempDir);

@@ -28,6 +28,9 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 {
     private readonly Localizer _localizer;
     private readonly string _ssid;
+    private readonly string _scope;
+    private readonly StackPanel _selectorFields = new();
+    private readonly Expander _advanced = new();
     private readonly PortalAuthConfig? _initialConfig;
     private readonly bool _hasExistingCredential;
     private readonly string? _existingAccount;
@@ -73,6 +76,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     {
         _localizer = localizer;
         _ssid = ssid;
+        _scope = machineScope is null ? "" : localizer.T(machineScope.Value ? "PortalShared" : "PortalPersonal");
         _initialConfig = existingConfig;
         _hasExistingCredential = hasExistingCredential;
         _existingAccount = existingAccount;
@@ -86,7 +90,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         root.SetResourceReference(MarginProperty, "SpacingInlineGroupGap");
         Body.Content = root;
 
-        var title = new TextBlock { Text = $"{localizer.T("PortalAuthTitle")} · {ssid}", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var title = new TextBlock { Text = ssid, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         title.SetResourceReference(FontSizeProperty, "FontSubtitle");
         title.SetResourceReference(MarginProperty, "SpacingSectionGap");
         root.Children.Add(title);
@@ -95,7 +99,15 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _statusBanner.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         _statusBanner.Text = SelectedPortalPresentation.Describe(existingConfig, localizer,
             machine: machineScope, loaded: hasExistingCredential);
-        root.Children.Add(_statusBanner);
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
+        var needsCredentials = existingConfig is { Mode: PortalAuthMode.CredentialsForm } && !hasExistingCredential;
+        var state = needsCredentials ? localizer.T("PortalLoadFailed") : existingConfig?.Paused == true
+            ? localizer.T("PortalEditPaused") : localizer.T("PortalCheckAddress");
+        summary.Text = _scope.Length == 0 ? state : $"{_scope} · {state}";
+        if (needsCredentials) summary.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarningBrush");
+        root.Children.Add(summary);
+        var options = new StackPanel();
+        var modeRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 6) };
 
         _detectButton = new Wpf.Ui.Controls.Button
         {
@@ -105,23 +117,29 @@ public sealed class PortalAuthDialog : FluentDialogWindow
             HorizontalAlignment = HorizontalAlignment.Left
         };
         _detectButton.SetResourceReference(StyleProperty, "DialogButtonStyle");
-        _detectButton.SetResourceReference(MarginProperty, "SpacingFieldGap");
         _detectButton.IsEnabled = detectHandler is not null;
         _detectButton.Click += async (_, _) => await DetectAsync();
-        root.Children.Add(_detectButton);
+        DockPanel.SetDock(_detectButton, Dock.Right);
+        _detectButton.Margin = new Thickness(8, 0, 0, 0);
+        modeRow.Children.Add(_detectButton);
 
         _modeBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalModeCredentials"), Tag = PortalAuthMode.CredentialsForm });
         _modeBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalModeConsent"), Tag = PortalAuthMode.OneClickConsent });
         _modeBox.SetResourceReference(StyleProperty, "DialogComboBoxStyle");
         _modeBox.SelectedIndex = existingConfig?.Mode == PortalAuthMode.OneClickConsent ? 1 : 0;
         _modeBox.SelectionChanged += (_, _) => UpdateModeVisibility();
-        AddField(root, localizer.T("PortalModeLabel"), _modeBox);
+        var modeLabel = new TextBlock { Text = localizer.T("PortalModeLabel"), VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0) };
+        AutomationProperties.SetLabeledBy(_modeBox, modeLabel);
+        modeRow.Children.Add(modeLabel);
+        modeRow.Children.Add(_modeBox);
+        root.Children.Add(modeRow);
 
         _strategyBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalFillPlaceholder"), Tag = PortalFillStrategy.PlaceholderSubstitution });
         _strategyBox.Items.Add(new ComboBoxItem { Content = localizer.T("PortalFillScopedBrowser"), Tag = PortalFillStrategy.ScopedBrowserFill });
         _strategyBox.SetResourceReference(StyleProperty, "DialogComboBoxStyle");
         _strategyBox.SelectedIndex = existingConfig?.FillStrategy == PortalFillStrategy.ScopedBrowserFill ? 1 : 0;
-        AddField(root, localizer.T("PortalFillStrategyLabel"), _strategyBox);
+        AddField(options, localizer.T("PortalFillStrategyLabel"), _strategyBox);
 
         _originBox.SetResourceReference(StyleProperty, "DialogTextBoxStyle");
         _originBox.Text = existingConfig?.AllowedOrigin ?? "";
@@ -129,11 +147,11 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
         _loginPathBox.SetResourceReference(StyleProperty, "DialogTextBoxStyle");
         _loginPathBox.Text = string.IsNullOrWhiteSpace(existingConfig?.AllowedLoginPath) ? "/" : existingConfig.AllowedLoginPath;
-        AddField(root, localizer.T("PortalLoginPathLabel"), _loginPathBox);
+        AddField(options, localizer.T("PortalLoginPathLabel"), _loginPathBox);
 
         _submitPathBox.SetResourceReference(StyleProperty, "DialogTextBoxStyle");
         _submitPathBox.Text = existingConfig?.AllowedSubmitPath ?? "";
-        AddField(root, localizer.T("PortalSubmitPathLabel"), _submitPathBox);
+        AddField(options, localizer.T("PortalSubmitPathLabel"), _submitPathBox);
 
         _allowHttpCheck.Content = new TextBlock { Text = localizer.T("PortalAllowHttpCheck"), TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetName(_allowHttpCheck, localizer.T("PortalAllowHttpCheck"));
@@ -157,11 +175,12 @@ public sealed class PortalAuthDialog : FluentDialogWindow
 
         AddField(_credentialsGroup, localizer.T("PortalAccountLabel"), _accountBox);
         AddField(_credentialsGroup, localizer.T("Password"), _passwordBox);
-        AddField(_credentialsGroup, localizer.T("PortalUsernameSelectorLabel"), _userSelectorBox);
-        AddField(_credentialsGroup, localizer.T("PortalPasswordSelectorLabel"), _passSelectorBox);
+        AddField(_selectorFields, localizer.T("PortalUsernameSelectorLabel"), _userSelectorBox);
+        AddField(_selectorFields, localizer.T("PortalPasswordSelectorLabel"), _passSelectorBox);
         root.Children.Add(_credentialsGroup);
+        options.Children.Add(_selectorFields);
 
-        AddField(root, localizer.T("PortalSubmitSelectorLabel"), _submitSelectorBox);
+        AddField(options, localizer.T("PortalSubmitSelectorLabel"), _submitSelectorBox);
 
         _selectSelectorBox.SetResourceReference(StyleProperty, "DialogComboBoxStyle");
         _selectValueBox.SetResourceReference(StyleProperty, "DialogComboBoxStyle");
@@ -169,8 +188,15 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         _selectSelectorBox.Text = firstSelect?.Selector ?? "";
         _selectValueBox.Text = firstSelect?.Value ?? "";
         _selectSelectorBox.SelectionChanged += (_, _) => PopulateSelectValues();
-        AddField(root, localizer.T("PortalSelectSelectorLabel"), _selectSelectorBox);
-        AddField(root, localizer.T("PortalSelectValueLabel"), _selectValueBox);
+        AddField(options, localizer.T("PortalSelectSelectorLabel"), _selectSelectorBox);
+        AddField(options, localizer.T("PortalSelectValueLabel"), _selectValueBox);
+
+        root.Children.Add(new TextBlock { Text = localizer.T("PortalPendingHint"), TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+        _advanced.Header = localizer.T("PortalAdvanced");
+        _advanced.Content = options;
+        _advanced.Margin = new Thickness(0, 8, 0, 6);
+        root.Children.Add(_advanced);
+        root.Children.Add(_statusBanner);
 
         _feedbackText.SetResourceReference(MarginProperty, "SpacingValidationGap");
         AutomationProperties.SetLiveSetting(_feedbackText, AutomationLiveSetting.Polite);
@@ -193,7 +219,6 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         {
             Name = "PortalClearButton",
             Content = localizer.T("PortalClearButton"),
-            Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary,
             Visibility = existingConfig is not null ? Visibility.Visible : Visibility.Collapsed
         };
         _cancelButton = new Wpf.Ui.Controls.Button
@@ -204,7 +229,11 @@ public sealed class PortalAuthDialog : FluentDialogWindow
             IsCancel = true
         };
 
-        foreach (var button in new[] { _testButton, _savePendingButton, _clearButton, _cancelButton })
+        _clearButton.SetResourceReference(StyleProperty, "DangerButtonStyle");
+        _clearButton.Margin = new Thickness(0, 10, 0, 0);
+        _clearButton.HorizontalAlignment = HorizontalAlignment.Left;
+        root.Children.Add(_clearButton);
+        foreach (var button in new[] { _testButton, _savePendingButton, _cancelButton })
         {
             button.SetResourceReference(StyleProperty, "DialogButtonStyle");
             button.SetResourceReference(MarginProperty, "SpacingLeadingGap");
@@ -233,7 +262,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private void UpdateModeVisibility()
     {
         var isCredentials = SelectedMode == PortalAuthMode.CredentialsForm;
-        _credentialsGroup.Visibility = isCredentials ? Visibility.Visible : Visibility.Collapsed;
+        _selectorFields.Visibility = _credentialsGroup.Visibility = isCredentials ? Visibility.Visible : Visibility.Collapsed;
         _strategyBox.IsEnabled = !_isBusy && isCredentials;
     }
 
@@ -245,6 +274,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var feedback = await _detectHandler(cts.Token);
+            if (!IsVisible) return;
             if (feedback.DiscoveredEntryUri is not null) _discoveredEntryUri = feedback.DiscoveredEntryUri;
 
             if (!feedback.Found || feedback.Inspection is null)
@@ -257,7 +287,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
             if (!string.IsNullOrWhiteSpace(info.Origin)) _originBox.Text = info.Origin;
             if (!string.IsNullOrWhiteSpace(info.LoginPath)) _loginPathBox.Text = info.LoginPath;
             if (!string.IsNullOrWhiteSpace(info.SubmitPath)) _submitPathBox.Text = info.SubmitPath;
-            _allowHttpCheck.IsChecked = !info.IsHttps;
+            // 发现明文门户不能代替用户对明文传输的授权。
+            if (!info.IsHttps) _allowHttpCheck.IsChecked = false;
 
             _userSelectorBox.ItemsSource = info.UsernameCandidates.Select(c => c.Selector).ToArray();
             _passSelectorBox.ItemsSource = info.PasswordCandidates.Select(c => c.Selector).ToArray();
@@ -404,6 +435,7 @@ public sealed class PortalAuthDialog : FluentDialogWindow
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             var result = await _testHandler(draft, credential, _discoveredEntryUri, cts.Token);
+            if (!IsVisible) return;
             if (!result.Success)
             {
                 ShowBanner(string.Format(_localizer.T("PortalTestFailed"), result.Message), isError: true);
@@ -439,6 +471,10 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private void ClearSetup()
     {
         if (_isBusy) return;
+        var message = string.Format(_localizer.T("PortalClearConfirm"), _ssid, _scope.Length > 0 ? $"（{_scope}）" : "");
+        if (DialogPresentation.Show(this, _localizer.T("PortalClearButton"), message,
+                _localizer.T("PortalClearButton"), _localizer.T("Cancel"), dangerous: true, defaultCancel: true)
+            != Wpf.Ui.Controls.MessageBoxResult.Primary) return;
         ClearRequested = true;
         ResultConfig = null;
         ResultCredential = null;
@@ -448,6 +484,8 @@ public sealed class PortalAuthDialog : FluentDialogWindow
     private void SetBusy(bool busy, string? statusMessage, bool isError)
     {
         _isBusy = busy;
+        _originBox.IsEnabled = _modeBox.IsEnabled = _allowHttpCheck.IsEnabled =
+            _credentialsGroup.IsEnabled = _advanced.IsEnabled = !busy;
         _detectButton.IsEnabled = !busy && _detectHandler is not null;
         _testButton.IsEnabled = !busy && _testHandler is not null;
         _savePendingButton.IsEnabled = !busy;

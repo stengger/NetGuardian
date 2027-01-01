@@ -422,6 +422,9 @@ public partial class MainWindow
                 svc.ClearPending(_settings.Notifications.Enabled ? nextTarget : null);
             }
             UpdateOperationsSupportUi();
+            ShowFeedback(_localizer.T("NotificationDialogTitle"),
+                _localizer.T(_settings.Notifications.Enabled ? "AlertSavedEnabled" :
+                    _settings.Notifications.WebhookUrl.Length > 0 ? "AlertSavedDisabled" : "AlertSavedEmpty"), FeedbackSeverity.Success);
         }
     }
 

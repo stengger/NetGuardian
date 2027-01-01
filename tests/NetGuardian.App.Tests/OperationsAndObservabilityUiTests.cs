@@ -63,7 +63,7 @@ public sealed class OperationsAndObservabilityUiTests
             Assert.False(supportCard.IsVisible);
 
             var localizer = new Localizer();
-            var svc = new AlertNotificationService(System.IO.Path.GetTempPath());
+            var svc = new AlertNotificationService(System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N")));
             var initial = new NotificationSettings { Channel = NotificationChannelType.GenericWebhook };
             var dialog = new NotificationSettingsDialog(initial, localizer, svc, "Lab-WiFi")
             {
@@ -120,7 +120,8 @@ public sealed class OperationsAndObservabilityUiTests
             {
                 warnDialog.Resources.MergedDictionaries.Add(dictionary);
             }
-            Assert.Contains("无法", warnDialog.TestResultText.Text);
+            Assert.Contains("无法", warnDialog.CredentialWarning.Text);
+            Assert.False(warnDialog.SaveButton.IsEnabled);
 
             Exception? warnFailure = null;
             warnDialog.Dispatcher.BeginInvoke(() =>
@@ -128,6 +129,20 @@ public sealed class OperationsAndObservabilityUiTests
                 try
                 {
                     warnDialog.WebhookUrlTextBox.Text = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fresh";
+                    warnDialog.Dispatcher.BeginInvoke(() =>
+                    {
+                        var confirm = warnDialog.OwnedWindows.OfType<FluentConfirmationDialog>().Single();
+                        try
+                        {
+                            var buttons = DesktopFixture.Descendants(confirm).OfType<Button>().ToList();
+                            Assert.True(buttons.Single(b => b.IsCancel).IsDefault);
+                            Assert.Contains(DesktopFixture.Descendants(confirm).OfType<TextBlock>(), b => b.Text.Contains("0 条"));
+                            DesktopFixture.Save(confirm, "alert-replace.png");
+                            buttons.Single(b => Equals(b.Content, localizer.T("AlertReplace")))
+                                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
+                        catch (Exception ex) { warnFailure = ex; confirm.Close(); warnDialog.Close(); }
+                    }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                     warnDialog.SaveButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 }
                 catch (Exception ex)

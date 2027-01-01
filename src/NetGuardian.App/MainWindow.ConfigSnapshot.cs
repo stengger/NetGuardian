@@ -45,9 +45,30 @@ public partial class MainWindow
         }
     }
 
+    private bool ConfirmSnapshotChange(string actionKey, string promptKey, object scope)
+    {
+        var action = _localizer.T(actionKey);
+        return DialogPresentation.Show(this, action, string.Format(_localizer.T(promptKey), scope),
+            action, _localizer.T("Cancel"), dangerous: true, defaultCancel: true)
+            == Wpf.Ui.Controls.MessageBoxResult.Primary && !_resourcesCleaned && !_isConfigSnapshotBusy;
+    }
+
+    private void RefreshAfterConflict(SnapshotChangedException conflict)
+    {
+        ConfigDiffView.SetSnapshots(conflict.Current, _localizer, clearDiff: true);
+        ConfigDiffView.ShowFooterFeedback(_localizer.T("ConfigDiffStale"));
+    }
+
     private async Task CaptureAndSaveConfigSnapshotAsync(bool isPinned)
     {
         if (_resourcesCleaned || _isConfigSnapshotBusy) return;
+        var expected = ConfigDiffView.Snapshots;
+        if (isPinned && expected.PinnedBaseline is { } pinned &&
+            !ConfirmSnapshotChange("ConfigDiffReplace", "ConfigDiffReplacePrompt",
+                pinned.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"))) return;
+        if (!isPinned && expected.History.Count >= NetworkConfigSnapshotStore.MaxHistoryCount &&
+            !ConfirmSnapshotChange("ConfigDiffSaveHistory", "ConfigDiffRollPrompt",
+                expected.History[^1].CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"))) return;
         var version = Interlocked.Increment(ref _configSnapshotOpVersion);
         _isConfigSnapshotBusy = true;
         _configSnapshotCts = new CancellationTokenSource();
@@ -62,8 +83,8 @@ public partial class MainWindow
             if (_resourcesCleaned || version != _configSnapshotOpVersion) return;
 
             var updated = isPinned
-                ? _configSnapshotStore.SavePinnedBaseline(snapshot)
-                : _configSnapshotStore.AppendHistory(snapshot);
+                ? _configSnapshotStore.SavePinnedBaseline(snapshot, expected)
+                : _configSnapshotStore.AppendHistory(snapshot, expected);
             if (_resourcesCleaned || version != _configSnapshotOpVersion) return;
 
             _configSnapshotsLoaded = true;
@@ -72,10 +93,15 @@ public partial class MainWindow
             ConfigDiffView.ShowFooterFeedback(msg);
             DiagnosticLog(msg, UiLogLevel.Information);
         }
+        catch (SnapshotChangedException conflict)
+        {
+            RefreshAfterConflict(conflict);
+        }
         catch (OperationCanceledException)
         {
             if (!_resourcesCleaned && version == _configSnapshotOpVersion)
             {
+                ConfigDiffView.SetSnapshots(expected, _localizer);
                 ConfigDiffView.ShowFooterFeedback(_localizer.T("DiagnosticCancelled"));
             }
         }
@@ -83,6 +109,7 @@ public partial class MainWindow
         {
             if (!_resourcesCleaned && version == _configSnapshotOpVersion)
             {
+                ConfigDiffView.SetSnapshots(expected, _localizer);
                 ConfigDiffView.ShowFooterFeedback(ex.Message);
             }
         }
@@ -147,12 +174,18 @@ public partial class MainWindow
 
     private void ClearConfigSnapshotHistory()
     {
-        if (_isConfigSnapshotBusy) return;
+        var expected = ConfigDiffView.Snapshots;
+        if (_resourcesCleaned || _isConfigSnapshotBusy || expected.History.Count == 0 ||
+            !ConfirmSnapshotChange("ConfigDiffClearHistory", "ConfigDiffClearPrompt", expected.History.Count)) return;
         try
         {
-            var updated = _configSnapshotStore.ClearHistoryKeepPinned();
+            var updated = _configSnapshotStore.ClearHistoryKeepPinned(expected);
             ConfigDiffView.SetSnapshots(updated, _localizer, clearDiff: true);
-            ConfigDiffView.ShowFooterFeedback(_localizer.T("ConfigDiffHistoryCleared"));
+            ConfigDiffView.ShowFooterFeedback(string.Format(_localizer.T("ConfigDiffHistoryCleared"), expected.History.Count));
+        }
+        catch (SnapshotChangedException conflict)
+        {
+            RefreshAfterConflict(conflict);
         }
         catch (Exception ex)
         {

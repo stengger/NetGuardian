@@ -284,6 +284,30 @@ public sealed class NewDiagnosticViewsTests
             Assert.Empty(DesktopFixture.Descendants(diffView).OfType<DataGrid>());
             SaveAuditPng(window, auditDir, $"v182-ConfigDiff-{theme}.png");
 
+            var minWidth = window.MinWidth;
+            var minHeight = window.MinHeight;
+            window.MinWidth = window.MinHeight = 0;
+            diffView.SetSnapshots(new(), localizer, clearDiff: true);
+            DesktopFixture.Layout(window, 960, 500);
+            Assert.True(diffView.SaveBaselineButton.IsVisible);
+            Assert.False(diffView.CompareButton.IsVisible);
+            SaveAuditPng(window, auditDir, $"config-empty-{theme}.png");
+            diffView.SetSnapshots(new() { PinnedBaseline = baseSnap,
+                History = Enumerable.Range(0, 10).Select(i => curSnap with { SnapshotId = i.ToString() }).ToList() }, localizer);
+            diffView.ManageSnapshots.IsExpanded = true;
+            DesktopFixture.Layout(window, 960, 500);
+            Assert.True(diffView.ReplaceBaselineButton.IsVisible);
+            Assert.False(diffView.SaveBaselineButton.IsVisible);
+            Assert.Contains("10/10", diffView.ManageSnapshots.Header.ToString());
+            SaveAuditPng(window, auditDir, $"config-manage-{theme}.png");
+            diffView.SetBusy(true);
+            Assert.False(diffView.ClearHistoryButton.IsEnabled);
+            Assert.False(diffView.ReplaceBaselineButton.IsEnabled);
+            diffView.SetBusy(false);
+            window.MinWidth = minWidth;
+            window.MinHeight = minHeight;
+            DesktopFixture.Layout(window, 1180, 760);
+
             // 5. 设置页更新说明 + 更新后弹窗（Markdown 渲染核验）
             const string sampleMarkdown = "# NetGuardian v1.8.2 更新说明\n\n本版本重点修复更新日志 Markdown 渲染、深色主题表格样式及多目标诊断误判。\n\n## 核心修复\n\n- **多目标上游判定修复**: 当本地 DNS 为 `223.5.5.5` 且仅 `1.1.1.1` 丢包时，不再误报整体上游故障。\n- **发布说明 Markdown 渲染**: 弹窗与设置页共用 `ReleaseNotesView`，支持标题、粗体、行内代码与列表。";
             PanelNavigationPresenter.Show(window, "SettingsPanel", localizer);

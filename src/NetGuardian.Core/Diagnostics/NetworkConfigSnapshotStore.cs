@@ -9,6 +9,11 @@ public sealed record SnapshotLoadResult(
     bool FileExists,
     string? Error = null);
 
+public sealed class SnapshotChangedException(NetworkConfigSnapshotCollection current) : InvalidOperationException
+{
+    public NetworkConfigSnapshotCollection Current { get; } = current;
+}
+
 /// <summary>网络配置基准与历史快照持久化存储（带跨进程锁、损坏保护及原子写入，保留 1 份固定基准 + 最多 10 份历史快照）。</summary>
 public sealed class NetworkConfigSnapshotStore
 {
@@ -40,13 +45,13 @@ public sealed class NetworkConfigSnapshotStore
 
     public NetworkConfigSnapshotCollection Load() => LoadDetailed().Collection;
 
-    public NetworkConfigSnapshotCollection SavePinnedBaseline(NetworkConfigSnapshot snapshot)
+    public NetworkConfigSnapshotCollection SavePinnedBaseline(NetworkConfigSnapshot snapshot, NetworkConfigSnapshotCollection? expected = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return Mutate(collection => collection.PinnedBaseline = snapshot with { IsPinnedBaseline = true });
+        return Mutate(collection => collection.PinnedBaseline = snapshot with { IsPinnedBaseline = true }, expected);
     }
 
-    public NetworkConfigSnapshotCollection AppendHistory(NetworkConfigSnapshot snapshot)
+    public NetworkConfigSnapshotCollection AppendHistory(NetworkConfigSnapshot snapshot, NetworkConfigSnapshotCollection? expected = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         return Mutate(collection =>
@@ -56,11 +61,11 @@ public sealed class NetworkConfigSnapshotStore
                 .OrderByDescending(item => item.CapturedAtUtc)
                 .Take(MaxHistoryCount)
                 .ToList();
-        });
+        }, expected);
     }
 
-    public NetworkConfigSnapshotCollection ClearHistoryKeepPinned() =>
-        Mutate(collection => collection.History.Clear());
+    public NetworkConfigSnapshotCollection ClearHistoryKeepPinned(NetworkConfigSnapshotCollection? expected = null) =>
+        Mutate(collection => collection.History.Clear(), expected);
 
     public void Save(NetworkConfigSnapshotCollection collection)
     {
@@ -72,7 +77,7 @@ public sealed class NetworkConfigSnapshotStore
         }
     }
 
-    private NetworkConfigSnapshotCollection Mutate(Action<NetworkConfigSnapshotCollection> updater)
+    private NetworkConfigSnapshotCollection Mutate(Action<NetworkConfigSnapshotCollection> updater, NetworkConfigSnapshotCollection? expected)
     {
         lock (_syncRoot)
         {
@@ -83,6 +88,14 @@ public sealed class NetworkConfigSnapshotStore
             {
                 throw new InvalidOperationException(
                     $"现有快照文件无法读取或已损坏，已阻止覆盖以保护原有基准和历史（{loaded.Error}）。请检查或备份后手动移走：{Path}");
+            }
+
+            // 在同一把跨进程锁下核对确认时的对象，防止采集或确认期间另一窗口更新快照。
+            if (expected is not null &&
+                (expected.PinnedBaseline?.SnapshotId != loaded.Collection.PinnedBaseline?.SnapshotId ||
+                 !expected.History.Select(h => h.SnapshotId).SequenceEqual(loaded.Collection.History.Select(h => h.SnapshotId))))
+            {
+                throw new SnapshotChangedException(loaded.Collection);
             }
 
             updater(loaded.Collection);
