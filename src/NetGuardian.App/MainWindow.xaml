@@ -875,7 +875,7 @@
                                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                             <TextBlock Grid.Column="0" x:Name="IntervalLabel" TextWrapping="Wrap" Margin="{DynamicResource SpacingFieldCaptionGap}" />
                                             <Grid Grid.Row="1" Grid.Column="0">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" MinWidth="110" /></Grid.ColumnDefinitions>
                                                 <ui:NumberBox x:Name="IntervalTextBox" Minimum="1" ClearButtonEnabled="False" SpinButtonPlacementMode="Compact" AutomationProperties.LabeledBy="{Binding ElementName=IntervalLabel}" />
                                                 <ComboBox x:Name="IntervalUnitComboBox" Grid.Column="1" Margin="{DynamicResource SpacingLeadingGap}" AutomationProperties.LabeledBy="{Binding ElementName=IntervalLabel}">
                                                     <ComboBoxItem Tag="1" /><ComboBoxItem Tag="60" /><ComboBoxItem Tag="3600" />
@@ -885,7 +885,7 @@
                                             <ui:NumberBox Grid.Row="1" Grid.Column="2" x:Name="FailuresTextBox" Minimum="1" Maximum="100" ClearButtonEnabled="False" SpinButtonPlacementMode="Compact" AutomationProperties.LabeledBy="{Binding ElementName=FailuresBeforeRecoveryLabel}" />
                                             <TextBlock Grid.Column="4" x:Name="CooldownLabel" TextWrapping="Wrap" Margin="{DynamicResource SpacingFieldCaptionGap}" />
                                             <Grid Grid.Row="1" Grid.Column="4">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" MinWidth="110" /></Grid.ColumnDefinitions>
                                                 <ui:NumberBox x:Name="CooldownTextBox" Minimum="1" ClearButtonEnabled="False" SpinButtonPlacementMode="Compact" AutomationProperties.LabeledBy="{Binding ElementName=CooldownLabel}" />
                                                 <ComboBox x:Name="CooldownUnitComboBox" Grid.Column="1" Margin="{DynamicResource SpacingLeadingGap}" AutomationProperties.LabeledBy="{Binding ElementName=CooldownLabel}">
                                                     <ComboBoxItem Tag="1" /><ComboBoxItem Tag="60" /><ComboBoxItem Tag="3600" />

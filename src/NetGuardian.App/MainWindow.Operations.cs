@@ -352,7 +352,7 @@ public partial class MainWindow
 
         _pauseSavedAt = DateTimeOffset.UtcNow;
         UpdatePauseRecoveryBannerUi();
-        ShowFeedback(_localizer.T("PolicyOpsTitle"), PauseRecoveryStatusText.Text, FeedbackSeverity.Info);
+        ShowFeedback(_localizer.T("GuardStatusTitle"), PauseRecoveryStatusText.Text, FeedbackSeverity.Info);
     }
 
     private void UpdateOperationsSupportUi()

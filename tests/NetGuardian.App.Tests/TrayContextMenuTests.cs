@@ -59,6 +59,11 @@ public sealed class TrayContextMenuTests
                 using var file = File.Create(Path.Combine(directory, $"tray-menu-{theme}-{language}.png"));
                 encoder.Save(file);
             }
+            foreach (var running in new[] { true, false })
+            {
+                TrayMonitorPresenter.Apply(tray, menu, MonitorStatusPresentation.Create(running, false, null, now, localizer), localizer);
+                Assert.Equal(localizer.T(running ? "TrayExitForeground" : "TrayExitScope"), menu.GetCommand("Exit").ToolTip);
+            }
         }, theme);
     }
 
